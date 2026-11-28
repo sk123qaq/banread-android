@@ -239,6 +239,7 @@ internal object ReaderCssGenerator {
             }
             figure {
                 margin: 1.4em 0;
+                break-inside: avoid;
             }
             img {
                 max-width: 100% !important;
@@ -250,6 +251,8 @@ internal object ReaderCssGenerator {
             figure img {
                 display: block;
                 width: 100%;
+                max-height: 62vh;
+                object-fit: contain;
             }
             figcaption {
                 margin-top: 7px;
@@ -297,6 +300,16 @@ internal object ReaderCssGenerator {
                 background: $accentSoft;
                 box-shadow: inset 2px 0 0 $accent;
             }
+            .book-chapter-head.is-active {
+                border-radius: 0;
+                background: transparent;
+                box-shadow: none;
+            }
+            figure.reader-block.is-active {
+                border-radius: 0;
+                background: transparent;
+                box-shadow: none;
+            }
             details.pin-note {
                 margin: -0.35em 0 1em;
                 padding: 6px 10px 6px 12px;
@@ -318,29 +331,14 @@ internal object ReaderCssGenerator {
                 text-indent: 0;
             }
             hr.section-break {
-                position: relative;
-                width: 4px;
+                width: 44px;
                 height: 4px;
                 margin: 1.8em auto;
                 border: 0;
-                border-radius: 50%;
-                background: $accent;
-            }
-            hr.section-break::before,
-            hr.section-break::after {
-                content: "";
-                position: absolute;
-                top: 0;
-                width: 4px;
-                height: 4px;
-                border-radius: 50%;
-                background: $accent;
-            }
-            hr.section-break::before {
-                left: -20px;
-            }
-            hr.section-break::after {
-                right: -20px;
+                background:
+                    radial-gradient(circle at 2px 50%, $accent 2px, transparent 2.5px) 0 0/4px 4px no-repeat,
+                    radial-gradient(circle at 2px 50%, $accent 2px, transparent 2.5px) 20px 0/4px 4px no-repeat,
+                    radial-gradient(circle at 2px 50%, $accent 2px, transparent 2.5px) 40px 0/4px 4px no-repeat;
             }
             """.trimIndent(),
         )

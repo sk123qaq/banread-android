@@ -324,7 +324,7 @@ private fun ReaderSheetFrame(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp),
         color = palette.surface,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 10.dp, bottomEnd = 10.dp),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),

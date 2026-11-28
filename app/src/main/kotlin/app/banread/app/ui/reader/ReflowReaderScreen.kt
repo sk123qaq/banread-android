@@ -128,7 +128,8 @@ fun ReflowReaderScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .padding(top = if (state.hudVisible) 50.dp else 30.dp, bottom = 64.dp),
             factory = { ctx ->
                 val tapSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
                 var downX = 0f
@@ -400,7 +401,10 @@ fun ReflowReaderScreen(
                 }
                 ReaderBottomHud(
                     activeSheet = state.activeSheet,
-                    onBackToToc = onBackToDetail,
+                    onBackToToc = {
+                        viewModel.dismissSheet()
+                        onBackToDetail()
+                    },
                     onToggleTypography = viewModel::toggleTypographySheet,
                     onToggleTheme = viewModel::toggleThemeSheet,
                     onToggleMore = viewModel::toggleMoreSheet,

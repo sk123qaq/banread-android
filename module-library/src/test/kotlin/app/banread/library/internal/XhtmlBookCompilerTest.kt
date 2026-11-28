@@ -81,6 +81,42 @@ class XhtmlBookCompilerTest {
         assertTrue(xhtml.contains("""<hr class="section-break" """))
     }
 
+    @Test
+    fun `normalizes image paths from epub hrefs without doubling the images prefix`() {
+        val chapter = RoleAndSplit.FinalizedChapter(
+            ordinal = 1,
+            originalOrdinal = 1,
+            n = "1",
+            title = "插图",
+            role = ChapterRole.BODY,
+            merged = false,
+            sourceFiles = listOf("ch1.md"),
+            contentSha256 = "",
+            chars = 0,
+            blocks = listOf(
+                block(0, MarkdownBlockKind.IMAGE, "", imageRel = "OEBPS/images/pic.png", imageAlt = "图注"),
+            ),
+            virtualSplitParentOrdinal = null,
+            oldToNewBlockMap = emptyMap(),
+        )
+        val compiled = File(tempFolder.root, "compiled-image")
+        XhtmlBookCompiler.compile(
+            compiled,
+            XhtmlBookCompiler.CompileInput(
+                workId = "test-image",
+                title = "插图",
+                author = "测试",
+                chapters = listOf(chapter),
+                inlineTargets = emptyMap(),
+                images = mapOf("OEBPS/images/pic.png" to byteArrayOf(1, 2, 3)),
+            ),
+        )
+
+        val xhtml = File(compiled, "OEBPS/ch_01.xhtml").readText()
+        assertTrue(xhtml.contains("""<img src="images/pic.png" alt="图注"/>"""))
+        assertTrue(File(compiled, "OEBPS/images/pic.png").exists())
+    }
+
     private fun block(
         index: Int,
         kind: MarkdownBlockKind,

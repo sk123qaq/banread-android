@@ -25,9 +25,7 @@ internal object XhtmlBookCompiler {
 
         val copiedImages = mutableListOf<String>()
         for ((relPath, bytes) in input.images) {
-            val cleanRel = relPath.trimStart('/').let {
-                if (it.startsWith("images/")) it else "images/$it"
-            }
+            val cleanRel = normalizeImageRel(relPath)
             val dest = File(oebpsDir, cleanRel)
             val destCanonical = dest.canonicalFile.toPath()
             val rootCanonical = oebpsDir.canonicalFile.toPath()
@@ -59,6 +57,12 @@ internal object XhtmlBookCompiler {
             ),
             Charsets.UTF_8,
         )
+    }
+
+    internal fun normalizeImageRel(raw: String): String {
+        val clean = raw.trimStart('/').removePrefix("./")
+        val marker = clean.lastIndexOf("images/")
+        return if (marker >= 0) clean.substring(marker) else "images/$clean"
     }
 
     private fun buildContainerXml(): String = buildString {
@@ -232,9 +236,7 @@ internal object XhtmlBookCompiler {
                     appendLine("""  <pre class="reader-block reader-block-code" $idAttr><code$langAttr>${xmlEscape(blk.cleanText)}</code></pre>""")
                 }
                 MarkdownBlockKind.IMAGE -> {
-                    val src = blk.imageRel.trimStart('/').let {
-                        if (it.startsWith("images/") || it.startsWith("../")) it else "images/$it"
-                    }
+                    val src = normalizeImageRel(blk.imageRel)
                     val caption = if (blk.imageAlt.isNotBlank()) {
                         """<figcaption>${xmlEscape(blk.imageAlt)}</figcaption>"""
                     } else {

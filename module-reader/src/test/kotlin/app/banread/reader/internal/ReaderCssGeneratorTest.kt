@@ -34,6 +34,9 @@ class ReaderCssGeneratorTest {
         assertTrue(css.contains("mark, .hl-hit"))
         assertTrue(css.contains("details.pin-note"))
         assertTrue(css.contains("hr.section-break"))
+        assertTrue(css.contains("width: 44px"))
+        assertTrue(css.contains("break-inside: avoid"))
+        assertTrue(css.contains("figure.reader-block.is-active"))
     }
 
     @Test
