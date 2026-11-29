@@ -61,6 +61,8 @@ fun TypographySheet(
     onUpdateTypography: (TypographyProfile) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onPreviewTypography: (TypographyProfile) -> Unit = onUpdateTypography,
+    onCommitTypography: () -> Unit = {},
 ) {
     val typo = state.typography
     ReaderSheetFrame(
@@ -76,7 +78,9 @@ fun TypographySheet(
             range = 12f..36f,
             step = 1f,
             display = typo.fontSizeSp.roundToInt().toString(),
-            onValueChange = { onUpdateTypography(typo.copy(fontSizeSp = it)) },
+            onValueChange = { onPreviewTypography(typo.copy(fontSizeSp = it)) },
+            onStepChange = { onUpdateTypography(typo.copy(fontSizeSp = it)) },
+            onValueChangeFinished = onCommitTypography,
         )
         TypoSliderRow(
             label = "行高",
@@ -84,7 +88,9 @@ fun TypographySheet(
             range = 1.2f..2.4f,
             step = 0.02f,
             display = String.format(Locale.US, "%.2f", typo.lineHeightMultiplier),
-            onValueChange = { onUpdateTypography(typo.copy(lineHeightMultiplier = it)) },
+            onValueChange = { onPreviewTypography(typo.copy(lineHeightMultiplier = it)) },
+            onStepChange = { onUpdateTypography(typo.copy(lineHeightMultiplier = it)) },
+            onValueChangeFinished = onCommitTypography,
         )
         TypoSliderRow(
             label = "段距",
@@ -92,7 +98,9 @@ fun TypographySheet(
             range = 0f..28f,
             step = 1f,
             display = typo.paragraphSpacingDp.roundToInt().toString(),
-            onValueChange = { onUpdateTypography(typo.copy(paragraphSpacingDp = it)) },
+            onValueChange = { onPreviewTypography(typo.copy(paragraphSpacingDp = it)) },
+            onStepChange = { onUpdateTypography(typo.copy(paragraphSpacingDp = it)) },
+            onValueChangeFinished = onCommitTypography,
         )
         TypoSliderRow(
             label = "页边距",
@@ -100,7 +108,9 @@ fun TypographySheet(
             range = 8f..40f,
             step = 1f,
             display = typo.horizontalMarginDp.roundToInt().toString(),
-            onValueChange = { onUpdateTypography(typo.copy(horizontalMarginDp = it)) },
+            onValueChange = { onPreviewTypography(typo.copy(horizontalMarginDp = it)) },
+            onStepChange = { onUpdateTypography(typo.copy(horizontalMarginDp = it)) },
+            onValueChangeFinished = onCommitTypography,
         )
     }
 }
@@ -408,6 +418,8 @@ private fun TypoSliderRow(
     step: Float,
     display: String,
     onValueChange: (Float) -> Unit,
+    onStepChange: (Float) -> Unit = onValueChange,
+    onValueChangeFinished: () -> Unit = {},
 ) {
     val palette = BanReadTheme.palette
     val clamped = value.coerceIn(range.start, range.endInclusive)
@@ -430,11 +442,12 @@ private fun TypoSliderRow(
             add = false,
             enabled = clamped > range.start,
             description = "减小$label",
-            onClick = { onValueChange((clamped - step).coerceIn(range.start, range.endInclusive)) },
+            onClick = { onStepChange((clamped - step).coerceIn(range.start, range.endInclusive)) },
         )
         Slider(
             value = clamped,
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = range,
             steps = (((range.endInclusive - range.start) / step).roundToInt() - 1).coerceAtLeast(0),
             colors = SliderDefaults.colors(
@@ -450,7 +463,7 @@ private fun TypoSliderRow(
             add = true,
             enabled = clamped < range.endInclusive,
             description = "增大$label",
-            onClick = { onValueChange((clamped + step).coerceIn(range.start, range.endInclusive)) },
+            onClick = { onStepChange((clamped + step).coerceIn(range.start, range.endInclusive)) },
         )
         Text(
             text = display,

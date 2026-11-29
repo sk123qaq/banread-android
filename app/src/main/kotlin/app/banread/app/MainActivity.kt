@@ -11,6 +11,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -18,7 +21,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.banread.app.di.BanReadAppContainer
 import app.banread.app.ui.bookshelf.BookshelfScreen
@@ -26,6 +34,7 @@ import app.banread.app.ui.bookshelf.BookshelfViewModel
 import app.banread.app.ui.companion.CompanionDetent
 import app.banread.app.ui.companion.CompanionScopeChoice
 import app.banread.app.ui.companion.CompanionSheetOverlay
+import app.banread.app.ui.companion.CompanionUiState
 import app.banread.app.ui.companion.CompanionViewModel
 import app.banread.app.ui.detail.BookDetailScreen
 import app.banread.app.ui.detail.BookDetailViewModel
@@ -37,10 +46,16 @@ import app.banread.app.ui.settings.SettingsScreen
 import app.banread.app.ui.settings.SettingsViewModel
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.model.ChapterOrdinal
+import app.banread.model.LibraryVault
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
+import app.banread.model.ToolId
 import app.banread.model.WorkId
+import app.banread.model.registry.ProfileRegistry
 import app.banread.reader.VolumeKeyPager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 sealed interface BanReadRoute {
     data object Bookshelf : BanReadRoute
@@ -68,6 +83,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         appContainer = (application as BanReadApplication).container
+        appContainer.warmupOnBackground()
         extractIncomingShareOrPair(intent)?.let { pendingExternalPayload.value = it }
 
         setContent {
@@ -132,6 +148,22 @@ class MainActivity : ComponentActivity() {
         return null
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (::appContainer.isInitialized) {
+            lifecycleScope.launch {
+                appContainer.flushPendingProgressIfInitialized()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (::appContainer.isInitialized) {
+            appContainer.releaseActivityViews()
+        }
+        super.onDestroy()
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (volumeKeyPager.onKeyDown(keyCode)) {
             return true
@@ -139,6 +171,15 @@ class MainActivity : ComponentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 }
+
+private data class PendingCompanionOpenRequest(
+    val workId: WorkId,
+    val ordinal: ChapterOrdinal,
+    val selectionAnchor: ReadingAnchor?,
+    val selectedText: String,
+    val toolId: ToolId?,
+    val onJumpedToReader: (ReadingAnchor) -> Unit,
+)
 
 @Composable
 private fun BanReadAppRoot(
@@ -155,6 +196,7 @@ private fun BanReadAppRoot(
 ) {
     val backStack = remember { mutableStateListOf<BanReadRoute>(BanReadRoute.Bookshelf) }
     val currentRoute = backStack.last()
+    val context = LocalContext.current
 
     LaunchedEffect(incomingExternalPayload) {
         if (!incomingExternalPayload.isNullOrBlank()) {
@@ -164,17 +206,48 @@ private fun BanReadAppRoot(
         }
     }
 
-    val companionVm: CompanionViewModel = viewModel(
-        key = "companion_shared",
-        factory = CompanionViewModel.factory(
-            companionEngine = container.companionEngine,
-            libraryVault = container.libraryVault,
-            readerEngine = container.reflowReaderEngine,
-            profileRegistry = container.profileRegistry,
-            vizHostController = container.vizHostController,
-        ),
-    )
-    val companionState by companionVm.uiState.collectAsState()
+    val bookshelfDeps by produceState<Pair<LibraryVault, ProfileRegistry>?>(
+        initialValue = container.bookshelfDepsIfReady(),
+        container,
+    ) {
+        if (value == null) {
+            value = container.awaitBookshelfDeps()
+        }
+    }
+
+    var companionActivated by remember { mutableStateOf(false) }
+    var pendingCompanionOpen by remember { mutableStateOf<PendingCompanionOpenRequest?>(null) }
+    val companionVm: CompanionViewModel? = if (companionActivated) {
+        viewModel(
+            key = "companion_shared",
+            factory = CompanionViewModel.factory(
+                companionEngine = container.companionEngine,
+                libraryVault = container.libraryVault,
+                readerEngine = container.reflowReaderEngine,
+                profileRegistry = container.profileRegistry,
+                vizHostController = container.vizHostController,
+            ),
+        )
+    } else {
+        null
+    }
+    val emptyCompanionFlow = remember { MutableStateFlow(CompanionUiState()) }
+    val companionState by (companionVm?.uiState ?: emptyCompanionFlow).collectAsState()
+
+    LaunchedEffect(companionVm, pendingCompanionOpen) {
+        val vm = companionVm ?: return@LaunchedEffect
+        val req = pendingCompanionOpen ?: return@LaunchedEffect
+        pendingCompanionOpen = null
+        vm.openSheet(
+            workId = req.workId,
+            currentOrdinal = req.ordinal,
+            detent = CompanionDetent.HALF,
+            selectionAnchor = req.selectionAnchor,
+            selectedText = req.selectedText,
+            initialToolId = req.toolId,
+            onJumpedToReader = req.onJumpedToReader,
+        )
+    }
 
     fun navigateTo(route: BanReadRoute) {
         if (route == BanReadRoute.Bookshelf) {
@@ -192,13 +265,14 @@ private fun BanReadAppRoot(
     }
 
     BackHandler(enabled = backStack.size > 1 || companionState.detent != CompanionDetent.CLOSED) {
+        val vm = companionVm
         when {
-            companionState.isFullscreenVizOpen -> companionVm.setFullscreenVizOpen(false)
-            companionState.detent == CompanionDetent.FULL || companionState.detent == CompanionDetent.HALF -> {
-                companionVm.setDetent(CompanionDetent.PEEK)
+            vm != null && companionState.isFullscreenVizOpen -> vm.setFullscreenVizOpen(false)
+            vm != null && (companionState.detent == CompanionDetent.FULL || companionState.detent == CompanionDetent.HALF) -> {
+                vm.setDetent(CompanionDetent.PEEK)
             }
-            companionState.detent == CompanionDetent.PEEK -> {
-                companionVm.setDetent(CompanionDetent.CLOSED)
+            vm != null && companionState.detent == CompanionDetent.PEEK -> {
+                vm.setDetent(CompanionDetent.CLOSED)
             }
             else -> popBack()
         }
@@ -213,80 +287,110 @@ private fun BanReadAppRoot(
 
     when (val route = currentRoute) {
         BanReadRoute.Bookshelf -> {
-            val bookshelfVm: BookshelfViewModel = viewModel(
-                key = "bookshelf",
-                factory = BookshelfViewModel.factory(
-                    libraryVault = container.libraryVault,
-                    profileRegistry = container.profileRegistry,
-                ),
-            )
-            BookshelfScreen(
-                viewModel = bookshelfVm,
-                onOpenBook = { summary ->
-                    if (ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
-                        ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
-                    ) {
-                        navigateTo(BanReadRoute.PdfReader(summary.workId))
-                    } else {
-                        navigateTo(BanReadRoute.BookDetail(summary.workId))
-                    }
-                },
-                onOpenSettings = {
-                    if (currentRoute != BanReadRoute.Settings) {
-                        navigateTo(BanReadRoute.Settings)
-                    }
-                },
-            )
+            val loadedDeps = bookshelfDeps
+            if (loadedDeps == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(BanReadTheme.palette.paper),
+                )
+            } else {
+                val (vault, registry) = loadedDeps
+                val bookshelfVm: BookshelfViewModel = viewModel(
+                    key = "bookshelf",
+                    factory = BookshelfViewModel.factory(
+                        libraryVault = vault,
+                        profileRegistry = registry,
+                    ),
+                )
+                BookshelfScreen(
+                    viewModel = bookshelfVm,
+                    onOpenBook = { summary ->
+                        if (ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
+                            ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
+                        ) {
+                            navigateTo(BanReadRoute.PdfReader(summary.workId))
+                        } else {
+                            navigateTo(BanReadRoute.BookDetail(summary.workId))
+                        }
+                    },
+                    onOpenSettings = {
+                        if (currentRoute != BanReadRoute.Settings) {
+                            navigateTo(BanReadRoute.Settings)
+                        }
+                    },
+                )
+            }
         }
 
         BanReadRoute.Settings -> {
-            val settingsVm: SettingsViewModel = viewModel(
-                key = "settings",
-                factory = SettingsViewModel.factory(
-                    aiRuntime = container.aiRuntime,
-                    fontManager = container.fontManager,
-                    appPreferences = container.appPreferences,
-                    syncCoordinator = container.syncCoordinator,
-                    shareCoordinator = container.shareCoordinator,
-                    libraryVault = container.libraryVault,
-                ),
-            )
-            LaunchedEffect(incomingExternalPayload) {
-                if (!incomingExternalPayload.isNullOrBlank()) {
-                    settingsVm.handleIncomingExternalUri(incomingExternalPayload)
-                    onConsumeIncomingPayload()
+            val loadedDeps = bookshelfDeps
+            if (loadedDeps == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(BanReadTheme.palette.paper),
+                )
+            } else {
+                val settingsVm: SettingsViewModel = viewModel(
+                    key = "settings",
+                    factory = SettingsViewModel.factory(
+                        aiRuntime = container.aiRuntime,
+                        fontManager = container.fontManager,
+                        appPreferences = container.appPreferences,
+                        syncCoordinator = container.syncCoordinator,
+                        shareCoordinator = container.shareCoordinator,
+                        libraryVault = loadedDeps.first,
+                    ),
+                )
+                LaunchedEffect(incomingExternalPayload) {
+                    if (!incomingExternalPayload.isNullOrBlank()) {
+                        settingsVm.handleIncomingExternalUri(incomingExternalPayload)
+                        onConsumeIncomingPayload()
+                    }
                 }
+                SettingsScreen(
+                    viewModel = settingsVm,
+                    onOpenBookshelf = { navigateTo(BanReadRoute.Bookshelf) },
+                )
             }
-            SettingsScreen(
-                viewModel = settingsVm,
-                onOpenBookshelf = { navigateTo(BanReadRoute.Bookshelf) },
-            )
         }
 
         is BanReadRoute.BookDetail -> {
-            val detailVm: BookDetailViewModel = viewModel(
-                key = "detail_${route.workId.raw}",
-                factory = BookDetailViewModel.factory(
-                    workId = route.workId,
-                    libraryVault = container.libraryVault,
-                    readerEngine = container.reflowReaderEngine,
-                    profileRegistry = container.profileRegistry,
-                ),
-            )
-            LaunchedEffect(route.workId) {
-                detailVm.refresh()
+            val loadedDeps = bookshelfDeps
+            if (loadedDeps == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(BanReadTheme.palette.paper),
+                )
+            } else {
+                val (vault, registry) = loadedDeps
+                val detailVm: BookDetailViewModel = viewModel(
+                    key = "detail_${route.workId.raw}",
+                    factory = BookDetailViewModel.factory(
+                        workId = route.workId,
+                        libraryVault = vault,
+                        readerEngine = container.reflowReaderEngine,
+                        profileRegistry = registry,
+                    ),
+                )
+                LaunchedEffect(route.workId) {
+                    container.foliateWebAdapter.prewarm(context)
+                    detailVm.refresh()
+                }
+                BookDetailScreen(
+                    viewModel = detailVm,
+                    onBack = { popBack() },
+                    onNavigateToReader = { mode ->
+                        if (mode == ReadingSurfaceMode.PDF_FIXED) {
+                            navigateTo(BanReadRoute.PdfReader(route.workId))
+                        } else {
+                            navigateTo(BanReadRoute.ReflowReader(route.workId))
+                        }
+                    },
+                )
             }
-            BookDetailScreen(
-                viewModel = detailVm,
-                onBack = { popBack() },
-                onNavigateToReader = { mode ->
-                    if (mode == ReadingSurfaceMode.PDF_FIXED) {
-                        navigateTo(BanReadRoute.PdfReader(route.workId))
-                    } else {
-                        navigateTo(BanReadRoute.ReflowReader(route.workId))
-                    }
-                },
-            )
         }
 
         is BanReadRoute.ReflowReader -> {
@@ -348,28 +452,48 @@ private fun BanReadAppRoot(
                 viewModel = readerVm,
                 foliateWebAdapter = container.foliateWebAdapter,
                 onBackToDetail = {
-                    companionVm.setDetent(CompanionDetent.CLOSED)
+                    companionVm?.setDetent(CompanionDetent.CLOSED)
                     popBack()
                 },
-                onReaderChapterChanged = companionVm::onReaderChapterChanged,
+                onReaderChapterChanged = { ordinal ->
+                    companionVm?.onReaderChapterChanged(ordinal)
+                },
                 onOpenCompanion = { ordinal, selAnchor, selText, toolId ->
-                    companionVm.openSheet(
-                        workId = route.workId,
-                        currentOrdinal = ordinal,
-                        detent = CompanionDetent.HALF,
-                        selectionAnchor = selAnchor,
-                        selectedText = selText,
-                        initialToolId = toolId,
-                        onJumpedToReader = {
-                            readerVm.markJumpedFromCompanion()
-                        },
-                    )
+                    val existingVm = companionVm
+                    if (existingVm != null) {
+                        existingVm.openSheet(
+                            workId = route.workId,
+                            currentOrdinal = ordinal,
+                            detent = CompanionDetent.HALF,
+                            selectionAnchor = selAnchor,
+                            selectedText = selText,
+                            initialToolId = toolId,
+                            onJumpedToReader = {
+                                readerVm.markJumpedFromCompanion()
+                            },
+                        )
+                    } else {
+                        companionActivated = true
+                        pendingCompanionOpen = PendingCompanionOpenRequest(
+                            workId = route.workId,
+                            ordinal = ordinal,
+                            selectionAnchor = selAnchor,
+                            selectedText = selText,
+                            toolId = toolId,
+                            onJumpedToReader = {
+                                readerVm.markJumpedFromCompanion()
+                            },
+                        )
+                    }
                 },
                 companionOverlay = {
-                    CompanionSheetOverlay(
-                        viewModel = companionVm,
-                        vizHostController = container.vizHostController,
-                    )
+                    val activeCompanionVm = companionVm
+                    if (activeCompanionVm != null) {
+                        CompanionSheetOverlay(
+                            viewModel = activeCompanionVm,
+                            vizHostController = container.vizHostController,
+                        )
+                    }
                 },
             )
         }

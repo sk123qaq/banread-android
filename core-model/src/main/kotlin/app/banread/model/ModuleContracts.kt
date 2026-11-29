@@ -98,6 +98,16 @@ interface ReaderEngine {
     suspend fun goTo(anchor: ReadingAnchor, highlightPulseMs: Long = 0L)
     suspend fun applyTypography(profile: TypographyProfile)
     suspend fun applyTheme(theme: ReaderTheme)
+    suspend fun applyAppearance(
+        theme: ReaderTheme,
+        profile: TypographyProfile,
+        paginationMode: PaginationMode? = null,
+    ) {
+        applyTheme(theme)
+        applyTypography(profile)
+    }
+    suspend fun flushPendingProgress() {}
+    suspend fun invalidateFontCache() {}
     suspend fun saveAnnotation(workId: WorkId, anchor: ReadingAnchor, colorToken: String, comment: String)
     suspend fun snapshotProgress(workId: WorkId): DeviceProgressShard? = null
     suspend fun listNoteLogEntries(workId: WorkId, includeDeleted: Boolean = true): List<NoteLogEntry> = emptyList()
@@ -141,6 +151,13 @@ enum class ReaderTheme {
     SLATE_NIGHT,
     AMOLED_BLACK,
     EINK_HIGH_CONTRAST,
+}
+
+enum class PaginationMode {
+    SLIDE,
+    COVER,
+    NONE,
+    VERTICAL_SCROLL,
 }
 
 

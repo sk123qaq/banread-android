@@ -6,12 +6,7 @@ import app.banread.model.NormalizedRect
 import app.banread.model.ReaderTheme
 import app.banread.model.ReadingAnchor
 
-enum class PaginationMode {
-    SLIDE,
-    COVER,
-    NONE,
-    VERTICAL_SCROLL,
-}
+typealias PaginationMode = app.banread.model.PaginationMode
 
 enum class TextAlignment {
     LEFT,

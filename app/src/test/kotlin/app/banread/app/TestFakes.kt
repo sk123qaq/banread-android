@@ -172,6 +172,7 @@ internal class FakeReaderEngine : ReaderEngine {
 
     var initialOrdinalByWork = mutableMapOf<String, ChapterOrdinal>()
     var openCalls = 0
+    var applyAppearanceCalls = 0
     val appliedThemes = mutableListOf<ReaderTheme>()
     val appliedTypographies = mutableListOf<TypographyProfile>()
     val goToCalls = mutableListOf<Pair<ReadingAnchor, Long>>()
@@ -213,6 +214,16 @@ internal class FakeReaderEngine : ReaderEngine {
 
     override suspend fun applyTheme(theme: ReaderTheme) {
         appliedThemes += theme
+    }
+
+    override suspend fun applyAppearance(
+        theme: ReaderTheme,
+        profile: TypographyProfile,
+        paginationMode: PaginationMode?,
+    ) {
+        applyAppearanceCalls++
+        appliedThemes += theme
+        appliedTypographies += profile
     }
 
     override suspend fun saveAnnotation(

@@ -28,12 +28,34 @@ import app.banread.sync.DefaultSyncCoordinator
 import app.banread.sync.ShareCoordinator
 import app.banread.sync.SyncCoordinatorFactory
 import app.banread.viz.WebViewVizHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class BanReadAppContainer(context: Context) : Closeable {
     private val appContext: Context = context.applicationContext ?: context
-    val filesRoot: File = File(appContext.filesDir, "banread").apply { mkdirs() }
+    private val warmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val profileRegistryInitialized = AtomicBoolean(false)
+    private val libraryVaultInitialized = AtomicBoolean(false)
+    private val fontManagerInitialized = AtomicBoolean(false)
+    private val foliateAdapterInitialized = AtomicBoolean(false)
+    private val pdfiumAdapterInitialized = AtomicBoolean(false)
+    private val reflowEngineInitialized = AtomicBoolean(false)
+    private val pdfEngineInitialized = AtomicBoolean(false)
+    private val companionEngineInitialized = AtomicBoolean(false)
+    private val shareCoordinatorInitialized = AtomicBoolean(false)
+    private val webViewVizHostInitialized = AtomicBoolean(false)
+
+    val filesRoot: File by lazy {
+        File(appContext.filesDir, "banread").apply { mkdirs() }
+    }
 
     val appPreferences: AppPreferencesPort by lazy {
         SharedPrefsAppPreferencesStore(appContext)
@@ -51,7 +73,9 @@ class BanReadAppContainer(context: Context) : Closeable {
         val json = appContext.assets.open("profiles.generated.json")
             .bufferedReader(Charsets.UTF_8)
             .use { it.readText() }
-        ProfileRegistry.fromJson(json)
+        ProfileRegistry.fromJson(json).also {
+            profileRegistryInitialized.set(true)
+        }
     }
 
     val libraryVault: LibraryVault by lazy {
@@ -60,7 +84,9 @@ class BanReadAppContainer(context: Context) : Closeable {
             filesRoot = filesRoot,
             profileRegistry = profileRegistry,
             allowInMemory = false,
-        )
+        ).also {
+            libraryVaultInitialized.set(true)
+        }
     }
 
     val fontManager: FontManager by lazy {
@@ -68,15 +94,21 @@ class BanReadAppContainer(context: Context) : Closeable {
             context = appContext,
             filesRoot = filesRoot,
             allowInMemory = false,
-        )
+        ).also {
+            fontManagerInitialized.set(true)
+        }
     }
 
     val foliateWebAdapter: FoliateWebAdapter by lazy {
-        FoliateWebAdapter(appContext, filesRoot)
+        FoliateWebAdapter(appContext, filesRoot).also {
+            foliateAdapterInitialized.set(true)
+        }
     }
 
     val pdfiumPageAdapter: PdfiumPageAdapter by lazy {
-        PdfiumPageAdapter()
+        PdfiumPageAdapter().also {
+            pdfiumAdapterInitialized.set(true)
+        }
     }
 
     val reflowSurfaceController: ReflowSurfaceController by lazy {
@@ -96,7 +128,9 @@ class BanReadAppContainer(context: Context) : Closeable {
             deviceId = deviceId,
             allowInMemory = false,
             fontManager = fontManager,
-        )
+        ).also {
+            reflowEngineInitialized.set(true)
+        }
     }
 
     val pdfReaderEngine: ReaderEngine by lazy {
@@ -108,7 +142,9 @@ class BanReadAppContainer(context: Context) : Closeable {
             deviceId = deviceId,
             allowInMemory = false,
             fontManager = fontManager,
-        )
+        ).also {
+            pdfEngineInitialized.set(true)
+        }
     }
 
     val aiRuntime: AiRuntime by lazy {
@@ -139,7 +175,9 @@ class BanReadAppContainer(context: Context) : Closeable {
             context = appContext,
             filesRoot = filesRoot,
             allowInMemoryDb = false,
-        )
+        ).also {
+            companionEngineInitialized.set(true)
+        }
     }
 
     val shareCoordinator: ShareCoordinator by lazy {
@@ -151,26 +189,68 @@ class BanReadAppContainer(context: Context) : Closeable {
             companionEngine = companionEngine,
             secretVault = secretVault,
             deviceId = deviceId,
-        )
+        ).also {
+            shareCoordinatorInitialized.set(true)
+        }
     }
 
     val webViewVizHost: WebViewVizHost by lazy {
-        WebViewVizHost(appContext)
+        WebViewVizHost(appContext).also {
+            webViewVizHostInitialized.set(true)
+        }
     }
 
     val vizHostController: VizHostController by lazy {
         WebViewVizHostController(webViewVizHost)
     }
 
+    fun warmupOnBackground() {
+        warmupScope.launch {
+            appPreferences
+            profileRegistry
+            libraryVault
+        }
+    }
+
+    fun bookshelfDepsIfReady(): Pair<LibraryVault, ProfileRegistry>? {
+        if (!libraryVaultInitialized.get() || !profileRegistryInitialized.get()) {
+            return null
+        }
+        return libraryVault to profileRegistry
+    }
+
+    suspend fun awaitBookshelfDeps(): Pair<LibraryVault, ProfileRegistry> = withContext(Dispatchers.IO) {
+        libraryVault to profileRegistry
+    }
+
+    suspend fun flushPendingProgressIfInitialized() {
+        if (reflowEngineInitialized.get()) {
+            runCatching { reflowReaderEngine.flushPendingProgress() }
+        }
+        if (pdfEngineInitialized.get()) {
+            runCatching { pdfReaderEngine.flushPendingProgress() }
+        }
+    }
+
+    fun releaseActivityViews() {
+        if (foliateAdapterInitialized.get()) {
+            runCatching { foliateWebAdapter.destroyPooledWebView() }
+        }
+        if (webViewVizHostInitialized.get()) {
+            runCatching { webViewVizHost.release() }
+        }
+    }
+
     override fun close() {
-        runCatching { shareCoordinator.close() }
-        runCatching { webViewVizHost.release() }
-        runCatching { foliateWebAdapter.detachWebView() }
-        runCatching { pdfiumPageAdapter.close() }
-        runCatching { (reflowReaderEngine as? Closeable)?.close() }
-        runCatching { (pdfReaderEngine as? Closeable)?.close() }
-        runCatching { fontManager.close() }
-        runCatching { (companionEngine as? Closeable)?.close() }
-        runCatching { (libraryVault as? Closeable)?.close() }
+        warmupScope.cancel()
+        if (shareCoordinatorInitialized.get()) runCatching { shareCoordinator.close() }
+        if (webViewVizHostInitialized.get()) runCatching { webViewVizHost.release() }
+        if (foliateAdapterInitialized.get()) runCatching { foliateWebAdapter.destroyPooledWebView() }
+        if (pdfiumAdapterInitialized.get()) runCatching { pdfiumPageAdapter.close() }
+        if (reflowEngineInitialized.get()) runCatching { (reflowReaderEngine as? Closeable)?.close() }
+        if (pdfEngineInitialized.get()) runCatching { (pdfReaderEngine as? Closeable)?.close() }
+        if (fontManagerInitialized.get()) runCatching { fontManager.close() }
+        if (companionEngineInitialized.get()) runCatching { (companionEngine as? Closeable)?.close() }
+        if (libraryVaultInitialized.get()) runCatching { (libraryVault as? Closeable)?.close() }
     }
 }

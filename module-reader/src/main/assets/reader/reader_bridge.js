@@ -95,8 +95,12 @@
         gapRenderer: null,
         appliedMarginAttr: null,
         appliedGapAttr: null,
+        appliedPaginationRenderer: null,
+        appliedPaginationMode: null,
+        stylesAppliedToView: null,
         annotations: [],
         annotationsById: new Map(),
+        hasRenderedPinNotes: false,
         openSeq: 0,
         activeBlockId: null,
         activePulseTimer: null,
@@ -306,6 +310,11 @@
         var renderer = state.view && state.view.renderer;
         if (!renderer) return;
         applyGapMargin();
+        if (state.appliedPaginationRenderer === renderer && state.appliedPaginationMode === state.paginationMode) {
+            return;
+        }
+        state.appliedPaginationRenderer = renderer;
+        state.appliedPaginationMode = state.paginationMode;
         if (state.paginationMode === 'VERTICAL_SCROLL') {
             renderer.setAttribute('flow', 'scrolled');
             renderer.removeAttribute('animated');
@@ -389,29 +398,62 @@
         setActiveBlock(null);
     }
 
+    function resetTransientState() {
+        if (state.selectionTimer) {
+            clearTimeout(state.selectionTimer);
+            state.selectionTimer = null;
+        }
+        if (state.activePulseTimer) {
+            clearTimeout(state.activePulseTimer);
+            state.activePulseTimer = null;
+        }
+        forEachLoadedDoc(function (doc) {
+            try {
+                var sel = doc.defaultView && doc.defaultView.getSelection ? doc.defaultView.getSelection() : null;
+                if (sel && typeof sel.removeAllRanges === 'function') sel.removeAllRanges();
+            } catch (_) {}
+        });
+        clearActiveBlock();
+    }
+
     function renderPinNotes(doc) {
         if (!doc || typeof doc.querySelectorAll !== 'function') return;
         var wanted = {};
+        var hasWanted = false;
         for (var i = 0; i < state.annotations.length; i++) {
             var item = state.annotations[i];
-            if (item && item.comment && item.blockId) wanted[item.noteId || item.blockId] = true;
+            if (item && item.comment && item.blockId) {
+                wanted[item.noteId || item.blockId] = true;
+                hasWanted = true;
+            }
+        }
+        if (!hasWanted && !state.hasRenderedPinNotes && !doc.__banreadHasPinNotes) {
+            return;
         }
         var rendered = doc.querySelectorAll('details.pin-note[data-pin-for]');
         var present = {};
+        var remainingCount = 0;
         for (var r = 0; r < rendered.length; r++) {
             var renderedKey = rendered[r].getAttribute('data-pin-for');
             if (!wanted[renderedKey] && rendered[r].parentNode) {
                 rendered[r].parentNode.removeChild(rendered[r]);
             } else if (wanted[renderedKey]) {
                 present[renderedKey] = true;
+                remainingCount++;
             }
         }
+        if (!hasWanted) {
+            doc.__banreadHasPinNotes = false;
+            state.hasRenderedPinNotes = false;
+            return;
+        }
+        var blocks = null;
         for (var n = 0; n < state.annotations.length; n++) {
             var note = state.annotations[n];
             if (!note || !note.comment || !note.blockId) continue;
             var key = note.noteId || note.blockId;
             if (present[key]) continue;
-            var blocks = doc.querySelectorAll('[data-block-id]');
+            if (!blocks) blocks = doc.querySelectorAll('[data-block-id]');
             var target = null;
             for (var k = 0; k < blocks.length; k++) {
                 if (blocks[k].getAttribute('data-block-id') === note.blockId) {
@@ -431,7 +473,11 @@
             details.appendChild(body);
             target.insertAdjacentElement('afterend', details);
             present[key] = true;
+            remainingCount++;
         }
+        var anyRendered = remainingCount > 0;
+        doc.__banreadHasPinNotes = anyRendered;
+        state.hasRenderedPinNotes = anyRendered;
     }
 
     function applyAllAnnotationsToCurrentOverlay(index) {
@@ -518,6 +564,15 @@
         state.pendingAnchor = null;
         state.activeBlockId = null;
         state.navChain = Promise.resolve();
+        state.gapRenderer = null;
+        state.appliedMarginAttr = null;
+        state.appliedGapAttr = null;
+        state.appliedPaginationRenderer = null;
+        state.appliedPaginationMode = null;
+        state.stylesAppliedToView = null;
+        state.annotations = [];
+        state.annotationsById.clear();
+        state.hasRenderedPinNotes = false;
         var view = null;
 
         var openTask = (async function () {
@@ -542,6 +597,7 @@
                     applyPaginationMode(state.paginationMode);
                     if (state.currentCss && view.renderer && view.renderer.setStyles) {
                         view.renderer.setStyles(state.currentCss);
+                        state.stylesAppliedToView = view;
                     }
                     attachDocListeners(detail.doc, detail.index);
                 });
@@ -657,8 +713,9 @@
 
                 state.viewReady = true;
                 applyPaginationMode(state.paginationMode);
-                if (state.currentCss && view.renderer && view.renderer.setStyles) {
+                if (state.currentCss && state.stylesAppliedToView !== view && view.renderer && view.renderer.setStyles) {
                     view.renderer.setStyles(state.currentCss);
+                    state.stylesAppliedToView = view;
                 }
 
                 // 若在 openBook 异步加载期间已有 TOC/锚点跳转入队，直接跳到目标章节，跳过旧的 initialAnchorJson。
@@ -755,14 +812,31 @@
     }
 
     function updateStyles(cssPayload, paginationMode, horizontalMarginPx) {
-        state.currentCss = cssPayload || '';
-        if (typeof horizontalMarginPx === 'number' && Number.isFinite(horizontalMarginPx) && horizontalMarginPx >= 0) {
-            state.horizontalMarginPx = horizontalMarginPx;
+        var nextCss = cssPayload || '';
+        var nextMode = paginationMode || state.paginationMode || 'SLIDE';
+        var nextMargin = (typeof horizontalMarginPx === 'number'
+            && Number.isFinite(horizontalMarginPx)
+            && horizontalMarginPx >= 0)
+            ? horizontalMarginPx
+            : state.horizontalMarginPx;
+        if (state.currentCss === nextCss &&
+            state.paginationMode === nextMode &&
+            state.horizontalMarginPx === nextMargin &&
+            state.stylesAppliedToView === state.view &&
+            state.view &&
+            state.view.renderer) {
+            return;
         }
-        applyGapMargin();
-        if (paginationMode) applyPaginationMode(paginationMode);
+        state.currentCss = nextCss;
+        state.horizontalMarginPx = nextMargin;
+        if (paginationMode) {
+            applyPaginationMode(nextMode);
+        } else {
+            applyGapMargin();
+        }
         if (state.view && state.view.renderer && state.view.renderer.setStyles) {
             state.view.renderer.setStyles(state.currentCss);
+            state.stylesAppliedToView = state.view;
         }
     }
 
@@ -796,8 +870,14 @@
                 try { await state.view.addAnnotation(item); } catch (_) {}
             }
         }
-        var current = resolveCurrentDoc();
-        renderPinNotes(current ? current.doc : null);
+        if (state.hasRenderedPinNotes) {
+            forEachLoadedDoc(function (doc) {
+                renderPinNotes(doc);
+            });
+        } else {
+            var current = resolveCurrentDoc();
+            renderPinNotes(current ? current.doc : null);
+        }
     }
 
     function prevPage() {
@@ -815,6 +895,7 @@
         renderDecorations: renderDecorations,
         setActiveBlock: setActiveBlock,
         clearActiveBlock: clearActiveBlock,
+        resetTransientState: resetTransientState,
         prevPage: prevPage,
         nextPage: nextPage,
         isReady: function () { return Boolean(globalThis.Foliate); }

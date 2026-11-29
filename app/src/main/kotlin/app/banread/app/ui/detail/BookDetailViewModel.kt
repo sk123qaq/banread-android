@@ -17,6 +17,7 @@ import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +45,7 @@ class BookDetailViewModel(
 ) : ViewModel() {
 
     private val deduplicatedProfiles = profileRegistry.profiles.distinctBy { it.readType }
+    private var refreshJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         BookDetailUiState(
@@ -58,7 +60,8 @@ class BookDetailViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
             runCatching {
                 val summary = libraryVault.getWorkSummary(workId)
