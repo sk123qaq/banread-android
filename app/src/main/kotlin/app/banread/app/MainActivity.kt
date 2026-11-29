@@ -1,11 +1,13 @@
 package app.banread.app
 
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,6 +24,7 @@ import app.banread.app.di.BanReadAppContainer
 import app.banread.app.ui.bookshelf.BookshelfScreen
 import app.banread.app.ui.bookshelf.BookshelfViewModel
 import app.banread.app.ui.companion.CompanionDetent
+import app.banread.app.ui.companion.CompanionScopeChoice
 import app.banread.app.ui.companion.CompanionSheetOverlay
 import app.banread.app.ui.companion.CompanionViewModel
 import app.banread.app.ui.detail.BookDetailScreen
@@ -32,7 +35,9 @@ import app.banread.app.ui.reader.ReflowReaderScreen
 import app.banread.app.ui.reader.ReflowReaderViewModel
 import app.banread.app.ui.settings.SettingsScreen
 import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.WorkId
 import app.banread.reader.VolumeKeyPager
@@ -68,6 +73,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by appContainer.appPreferences.state.collectAsState()
             val incomingPayload by pendingExternalPayload
+            val isDarkTheme = BanReadPalettes.forTheme(prefs.theme).isDark
+
+            LaunchedEffect(isDarkTheme) {
+                val barStyle = if (isDarkTheme) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+            }
 
             BanReadTheme(readerTheme = prefs.theme) {
                 BanReadAppRoot(
@@ -307,6 +325,23 @@ private fun BanReadAppRoot(
                 onDispose {
                     onBindReaderVolumePager(false, volumeTurnEnabled, null, null)
                 }
+            }
+
+            val companionHighlightBlockId = if (
+                companionState.detent != CompanionDetent.CLOSED &&
+                companionState.workId == route.workId &&
+                companionState.scopeChoice == CompanionScopeChoice.SELECTION
+            ) {
+                when (val anchor = companionState.selectionAnchor) {
+                    is ReadingAnchor.ReflowCfi -> anchor.blockId
+                    is ReadingAnchor.BlockOffset -> anchor.blockId
+                    else -> null
+                }
+            } else {
+                null
+            }
+            LaunchedEffect(companionHighlightBlockId) {
+                readerVm.setActiveHighlightBlock(companionHighlightBlockId)
             }
 
             ReflowReaderScreen(

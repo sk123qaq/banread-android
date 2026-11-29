@@ -215,4 +215,53 @@ class BookDetailAndReaderViewModelTest {
         assertEquals(ChapterOrdinal(3), targetAnchor.ordinal)
         assertEquals("OEBPS/ch_03.xhtml", targetAnchor.href)
     }
+
+    @Test
+    fun `ReflowReaderViewModel activeHighlightBlockId stays null on open and page turns and clears on close or navigation`() = runTest {
+        val workId = WorkId("w_active_block")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "局部伴读高亮测试"))
+        }
+        val reader = FakeReaderEngine()
+        val surface = FakeReflowSurfaceController()
+        val prefs = InMemoryAppPreferencesStore()
+
+        val vm = ReflowReaderViewModel(workId, vault, reader, surface, null, prefs)
+        assertNull(vm.uiState.value.activeHighlightBlockId)
+
+        vm.onNextPage()
+        assertNull(vm.uiState.value.activeHighlightBlockId)
+        vm.onPrevPage()
+        assertNull(vm.uiState.value.activeHighlightBlockId)
+
+        val selAnchor = ReadingAnchor.ReflowCfi(
+            ordinal = ChapterOrdinal(2),
+            href = "OEBPS/ch_02.xhtml",
+            progression = 0.35f,
+            totalProgression = 0.2f,
+            cfi = "epubcfi(/6/4!/4/6)",
+            textQuote = TextQuote("", "选中段落", ""),
+            blockId = BlockId("B05"),
+        )
+        vm.setActiveHighlightForAnchor(selAnchor)
+        assertEquals(BlockId("B05"), vm.uiState.value.activeHighlightBlockId)
+
+        vm.onNextPage()
+        assertNull(vm.uiState.value.activeHighlightBlockId)
+
+        vm.setActiveHighlightBlock(BlockId("B06"))
+        assertEquals(BlockId("B06"), vm.uiState.value.activeHighlightBlockId)
+        vm.onPrevPage()
+        assertNull(vm.uiState.value.activeHighlightBlockId)
+
+        vm.setActiveHighlightBlock(BlockId("B07"))
+        assertEquals(BlockId("B07"), vm.uiState.value.activeHighlightBlockId)
+        reader.goTo(vault.resolveAnchor(workId, ChapterOrdinal(3), BlockId("B01")))
+        assertNull(vm.uiState.value.activeHighlightBlockId)
+
+        vm.setActiveHighlightBlock(BlockId("B08"))
+        assertEquals(BlockId("B08"), vm.uiState.value.activeHighlightBlockId)
+        vm.setActiveHighlightBlock(null)
+        assertNull(vm.uiState.value.activeHighlightBlockId)
+    }
 }

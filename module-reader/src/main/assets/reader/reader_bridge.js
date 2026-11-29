@@ -98,6 +98,7 @@
         annotations: [],
         annotationsById: new Map(),
         openSeq: 0,
+        activeBlockId: null,
         activePulseTimer: null,
         selectionTimer: null
     };
@@ -151,6 +152,16 @@
         if (!state.view || !state.view.renderer || !state.view.renderer.getContents) return null;
         var contents = state.view.renderer.getContents();
         return contents && contents.length ? contents[0] : null;
+    }
+
+    function forEachLoadedDoc(fn) {
+        if (!state.view || !state.view.renderer || !state.view.renderer.getContents) return;
+        var contents = state.view.renderer.getContents() || [];
+        for (var i = 0; i < contents.length; i++) {
+            if (contents[i] && contents[i].doc) {
+                fn(contents[i].doc, contents[i]);
+            }
+        }
     }
 
     function findBlockIdForNode(node) {
@@ -364,6 +375,20 @@
         }
     }
 
+    function setActiveBlock(blockId) {
+        var normalized = (blockId != null && String(blockId).trim()) ? String(blockId).trim() : '';
+        state.activeBlockId = normalized || null;
+        var current = resolveCurrentDoc();
+        var currentDoc = current ? current.doc : null;
+        forEachLoadedDoc(function (doc) {
+            applyActiveBlock(doc, doc === currentDoc ? state.activeBlockId : null);
+        });
+    }
+
+    function clearActiveBlock() {
+        setActiveBlock(null);
+    }
+
     function renderPinNotes(doc) {
         if (!doc || typeof doc.querySelectorAll !== 'function') return;
         var wanted = {};
@@ -491,6 +516,7 @@
         var seq = ++state.openSeq;
         state.viewReady = false;
         state.pendingAnchor = null;
+        state.activeBlockId = null;
         state.navChain = Promise.resolve();
         var view = null;
 
@@ -532,8 +558,10 @@
                     var section = view.book && view.book.sections ? view.book.sections[sectionIdx] : null;
                     var href = section ? section.id : ('OEBPS/ch_' + String(ordinal).padStart(2, '0') + '.xhtml');
                     var blockId = detail.range ? findBlockIdForNode(detail.range.startContainer) : null;
-                    state.currentBlockId = blockId || '';
-                    applyActiveBlock(doc, state.currentBlockId);
+                    state.activeBlockId = null;
+                    forEachLoadedDoc(function (loadedDoc) {
+                        applyActiveBlock(loadedDoc, null);
+                    });
                     renderPinNotes(doc);
                     var textQuote = extractTextQuoteFromRange(detail.range);
                     var totalProgression = finiteUnit(detail.fraction);
@@ -785,6 +813,8 @@
         goToAnchor: goToAnchor,
         updateStyles: updateStyles,
         renderDecorations: renderDecorations,
+        setActiveBlock: setActiveBlock,
+        clearActiveBlock: clearActiveBlock,
         prevPage: prevPage,
         nextPage: nextPage,
         isReady: function () { return Boolean(globalThis.Foliate); }

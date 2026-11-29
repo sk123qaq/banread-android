@@ -3,6 +3,7 @@ package app.banread.app
 import androidx.compose.ui.graphics.Color
 import app.banread.app.data.OfflineDesktopSyncCoordinator
 import app.banread.app.ui.theme.BanReadPalettes
+import app.banread.app.ui.theme.isLightSystemBars
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.CoverDisplayMode
@@ -14,7 +15,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 class ThemeAndCoverRoutingTest {
 
@@ -94,5 +97,59 @@ class ThemeAndCoverRoutingTest {
             .map { it.path }
             .toList()
         assertTrue("Forbidden combined halt+palt CSS found in: $violations", violations.isEmpty())
+    }
+
+    @Test
+    fun `system bar light-dark mapping covers all 5 ReaderThemes`() {
+        assertTrue(isLightSystemBars(ReaderTheme.SEPIA_WARM))
+        assertTrue(isLightSystemBars(ReaderTheme.PAPER_LIGHT))
+        assertTrue(isLightSystemBars(ReaderTheme.EINK_HIGH_CONTRAST))
+        assertFalse(isLightSystemBars(ReaderTheme.SLATE_NIGHT))
+        assertFalse(isLightSystemBars(ReaderTheme.AMOLED_BLACK))
+    }
+
+    @Test
+    fun `manifest binds NoActionBar Theme_BanRead without native ActionBar`() {
+        val manifestFile = resolveAppFile("src/main/AndroidManifest.xml")
+        val themesFile = resolveAppFile("src/main/res/values/themes.xml")
+        assertTrue("Missing ${manifestFile.path}", manifestFile.isFile)
+        assertTrue("Missing ${themesFile.path}", themesFile.isFile)
+
+        val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val manifestDoc = dbf.newDocumentBuilder().parse(manifestFile)
+        val appEl = manifestDoc.getElementsByTagName("application").item(0) as Element
+        assertEquals(
+            "@style/Theme.BanRead",
+            appEl.getAttributeNS("http://schemas.android.com/apk/res/android", "theme"),
+        )
+
+        val themesDoc = dbf.newDocumentBuilder().parse(themesFile)
+        val styles = themesDoc.getElementsByTagName("style")
+        var banReadStyle: Element? = null
+        for (i in 0 until styles.length) {
+            val el = styles.item(i) as Element
+            if (el.getAttribute("name") == "Theme.BanRead") {
+                banReadStyle = el
+                break
+            }
+        }
+        assertTrue("Theme.BanRead must be declared in themes.xml", banReadStyle != null)
+        assertEquals("android:Theme.Material.Light.NoActionBar", banReadStyle!!.getAttribute("parent"))
+
+        val items = banReadStyle.getElementsByTagName("item")
+        val itemMap = mutableMapOf<String, String>()
+        for (i in 0 until items.length) {
+            val item = items.item(i) as Element
+            itemMap[item.getAttribute("name")] = item.textContent.trim()
+        }
+        assertEquals("false", itemMap["android:windowActionBar"])
+        assertEquals("true", itemMap["android:windowNoTitle"])
+        assertEquals("#F4F1E8", itemMap["android:windowBackground"])
+    }
+
+    private fun resolveAppFile(relativeToApp: String): File {
+        val direct = File(relativeToApp)
+        if (direct.isFile) return direct
+        return File("app", relativeToApp)
     }
 }

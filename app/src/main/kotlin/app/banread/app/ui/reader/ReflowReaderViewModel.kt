@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.banread.app.data.AppPreferencesPort
 import app.banread.app.reader.ReflowSurfaceController
+import app.banread.model.BlockId
 import app.banread.model.ChapterOrdinal
 import app.banread.model.FootnoteDetail
 import app.banread.model.LibraryVault
@@ -47,6 +48,7 @@ data class ReflowReaderUiState(
     val volumeKeyPageTurn: Boolean = true,
     val registeredFonts: List<RegisteredFont> = emptyList(),
     val activeSelection: TextSelectionEvent? = null,
+    val activeHighlightBlockId: BlockId? = null,
     val showNoteComposerForSelection: Boolean = false,
     val activeFootnote: FootnoteDetail? = null,
     val preFootnoteReturnAnchor: ReadingAnchor? = null,
@@ -85,12 +87,16 @@ class ReflowReaderViewModel(
     }
 
     private fun observeEngineAndSurface() {
+        var lastObservedCursor: ReadingAnchor? = readerEngine.activeState.value.currentCursor
         viewModelScope.launch {
             readerEngine.activeState.collect { session ->
                 val chTitle = resolveChapterTitle(session.currentCursor?.ordinal)
+                val cursorChanged = session.currentCursor != lastObservedCursor
+                lastObservedCursor = session.currentCursor
                 _uiState.value = _uiState.value.copy(
                     sessionState = session,
                     currentChapterTitle = chTitle,
+                    activeHighlightBlockId = if (cursorChanged) null else _uiState.value.activeHighlightBlockId,
                 )
             }
         }
@@ -235,11 +241,29 @@ class ReflowReaderViewModel(
     }
 
     fun onPrevPage() {
+        setActiveHighlightBlock(null)
         surfaceController.prevPage()
     }
 
     fun onNextPage() {
+        setActiveHighlightBlock(null)
         surfaceController.nextPage()
+    }
+
+    fun setActiveHighlightBlock(blockId: BlockId?) {
+        if (_uiState.value.activeHighlightBlockId != blockId) {
+            _uiState.value = _uiState.value.copy(activeHighlightBlockId = blockId)
+        }
+    }
+
+    fun setActiveHighlightForAnchor(anchor: ReadingAnchor?) {
+        setActiveHighlightBlock(extractBlockId(anchor))
+    }
+
+    private fun extractBlockId(anchor: ReadingAnchor?): BlockId? = when (anchor) {
+        is ReadingAnchor.ReflowCfi -> anchor.blockId
+        is ReadingAnchor.BlockOffset -> anchor.blockId
+        is ReadingAnchor.PdfPage, null -> null
     }
 
     fun openSheet(sheet: ReaderSheet) {
