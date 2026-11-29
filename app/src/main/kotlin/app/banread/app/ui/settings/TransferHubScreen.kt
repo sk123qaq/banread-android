@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,9 @@ import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.model.WorkId
 import app.banread.model.WorkSummary
 import app.banread.sync.ShareChannel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class TransferHubTab(val label: String, val glyph: String) {
     SCAN("扫码", "⊞"),
@@ -184,26 +188,19 @@ internal fun TransferHubContent(
 
     var torchEnabled by remember { mutableStateOf(false) }
     var showManualPaste by remember { mutableStateOf(false) }
+    val appScope = rememberCoroutineScope()
 
     val albumQrLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
         if (uri != null) {
-            val decoded = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.let { bmp ->
-                        try {
-                            QrCodeGenerator.decodeFromBitmap(bmp)
-                        } finally {
-                            bmp.recycle()
-                        }
-                    }
+            appScope.launch {
+                val decoded = decodeQrFromAlbumUri(context, uri)
+                if (!decoded.isNullOrBlank()) {
+                    onParseReceive(decoded)
+                } else {
+                    onNotify("未在所选图片中识别到二维码")
                 }
-            }.getOrNull()
-            if (!decoded.isNullOrBlank()) {
-                onParseReceive(decoded)
-            } else {
-                onNotify("未在所选图片中识别到二维码")
             }
         }
     }
@@ -1307,4 +1304,30 @@ private fun shareTextViaSystem(context: Context, text: String) {
         putExtra(Intent.EXTRA_TEXT, text)
     }
     context.startActivity(Intent.createChooser(intent, "分享伴读链接"))
+}
+
+private suspend fun decodeQrFromAlbumUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val opts = BitmapFactory.Options().apply { inSampleSize = albumQrSampleSize(bounds) }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)?.let { bmp ->
+                try {
+                    QrCodeGenerator.decodeFromBitmap(bmp)
+                } finally {
+                    bmp.recycle()
+                }
+            }
+        }
+    }.getOrNull()
+}
+
+/** 相册原图可能非常大：按最长边 ≤ 1024px 降采样解码，避免主线程卡顿与 OOM。 */
+private fun albumQrSampleSize(opts: BitmapFactory.Options, maxDim: Int = 1024): Int {
+    val largest = maxOf(opts.outWidth, opts.outHeight)
+    if (largest <= maxDim) return 1
+    var sample = 1
+    while (largest / (sample * 2) >= maxDim) sample *= 2
+    return sample
 }

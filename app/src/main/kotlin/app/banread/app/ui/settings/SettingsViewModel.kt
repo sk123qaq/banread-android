@@ -1312,9 +1312,12 @@ class SettingsViewModel(
             )
             var lastPath: String? = null
             var lastManifest: ShareManifest? = null
+            var lastSuccessAsBcShare = false
             var totalBytes = 0L
             var exportedCount = 0
             var firstError: String? = null
+            val failedTitles = mutableListOf<String>()
+            val titleById = _uiState.value.shareWorks.associate { it.workId to it.title }
             for ((workId, asBcShare) in selectedPairs) {
                 share.exportOfflinePackage(
                     workId = workId,
@@ -1332,37 +1335,57 @@ class SettingsViewModel(
                         totalBytes += res.uploadedBytes
                         lastPath = res.packageFilePath
                         lastManifest = res.manifest
+                        lastSuccessAsBcShare = asBcShare
                     },
                     onFailure = { err ->
+                        failedTitles += titleById[workId] ?: workId.raw
                         if (firstError == null) firstError = err.message ?: "导出离线包失败"
                     },
                 )
             }
-            if (exportedCount > 0 && lastPath != null) {
-                val summaryLog = if (exportedCount == 1 && lastManifest != null) {
-                    val ext = if (selectedPairs.first().second) ".bcshare" else ".bcnote"
-                    "最近传输：已导出《${lastManifest!!.title}》$ext (${formatBytesShort(totalBytes)})"
-                } else {
-                    "最近传输：已批量导出 $exportedCount 本书离线包 (${formatBytesShort(totalBytes)})"
+            when {
+                exportedCount > 0 && failedTitles.isEmpty() && lastPath != null -> {
+                    val summaryLog = if (exportedCount == 1 && lastManifest != null) {
+                        val ext = if (lastSuccessAsBcShare) ".bcshare" else ".bcnote"
+                        "最近传输：已导出《${lastManifest!!.title}》$ext (${formatBytesShort(totalBytes)})"
+                    } else {
+                        "最近传输：已批量导出 $exportedCount 本书离线包 (${formatBytesShort(totalBytes)})"
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        shareSend = _uiState.value.shareSend.copy(
+                            isBusy = false,
+                            exportedPackagePath = lastPath,
+                            pendingSystemSharePath = lastPath,
+                            previewManifest = lastManifest ?: cur.previewManifest,
+                            errorMessage = null,
+                        ),
+                        lastShareLog = summaryLog,
+                        snackbarMessage = if (exportedCount > 1) "已导出 $exportedCount 本书离线包" else null,
+                    )
                 }
-                _uiState.value = _uiState.value.copy(
-                    shareSend = _uiState.value.shareSend.copy(
-                        isBusy = false,
-                        exportedPackagePath = lastPath,
-                        pendingSystemSharePath = lastPath,
-                        previewManifest = lastManifest ?: cur.previewManifest,
-                        errorMessage = firstError,
-                    ),
-                    lastShareLog = summaryLog,
-                    snackbarMessage = if (exportedCount > 1) "已导出 $exportedCount 本书离线包" else null,
-                )
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    shareSend = _uiState.value.shareSend.copy(
-                        isBusy = false,
-                        errorMessage = firstError ?: "导出离线包失败",
-                    ),
-                )
+                exportedCount > 0 -> {
+                    // 部分失败：不再静默把"最后一本"挂到系统分享，明确列出失败书目
+                    _uiState.value = _uiState.value.copy(
+                        shareSend = _uiState.value.shareSend.copy(
+                            isBusy = false,
+                            exportedPackagePath = lastPath,
+                            pendingSystemSharePath = null,
+                            previewManifest = lastManifest ?: cur.previewManifest,
+                            errorMessage = "已导出 $exportedCount 本；${failedTitles.size} 本失败：《${failedTitles.joinToString("》《")}》· ${firstError ?: "导出失败"}",
+                        ),
+                        lastShareLog = "最近传输：批量导出 $exportedCount 成功 / ${failedTitles.size} 失败",
+                        snackbarMessage = "已导出 $exportedCount 本，${failedTitles.size} 本失败",
+                    )
+                }
+                else -> {
+                    _uiState.value = _uiState.value.copy(
+                        shareSend = _uiState.value.shareSend.copy(
+                            isBusy = false,
+                            pendingSystemSharePath = null,
+                            errorMessage = firstError ?: "导出离线包失败",
+                        ),
+                    )
+                }
             }
         }
     }
