@@ -29,7 +29,7 @@ file. The app returns to the shelf with the new card.
 ## Driving it with `ui.py`
 
 ```bash
-V=.pi/skills/verify-banread/bin/banread-verify
+V=.agents/skills/verify-banread/bin/banread-verify
 $V up            # or: already running, then $V doctor
 $V reset         # empty shelf: 个人藏书（0） / 空状态文案
 $V import-local  # builds+pushed /tmp/verify-sample.epub, then drives the picker

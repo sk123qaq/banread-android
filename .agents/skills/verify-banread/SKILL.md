@@ -12,7 +12,7 @@ verification needs a real file on the device and real taps.
 Everything below runs from the repo root. `$V` is the helper:
 
 ```bash
-V=.pi/skills/verify-banread/bin/banread-verify
+V=.agents/skills/verify-banread/bin/banread-verify
 ```
 
 Feature journeys live in `features/` — read the one you are proving
@@ -172,7 +172,7 @@ ls "$($V run-dir)"
 
 ## Helpers
 
-Shipped in `.pi/skills/verify-banread/bin/`, all executable:
+Shipped in `.agents/skills/verify-banread/bin/`, all executable:
 
 - `banread-verify` — the driver described above. `--help` prints the command
   list. Commands: `doctor`, `up [--build]`, `down`, `open`, `reset`, `shot`,

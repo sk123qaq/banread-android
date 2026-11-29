@@ -23,7 +23,7 @@ system back again returns to the shelf.
 ## Driving it with `ui.py`
 
 ```bash
-V=.pi/skills/verify-banread/bin/banread-verify
+V=.agents/skills/verify-banread/bin/banread-verify
 $V ui tap "验证之书 封面" --desc      # content-desc of the cover, not the title
 $V wait "书页详情与目录"
 $V assert "《验证之书》" "BanRead QA" "正文 3 章" "第一章 春汛" "第二章 守闸人" "第三章 灯盏"

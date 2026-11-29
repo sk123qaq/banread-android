@@ -24,7 +24,7 @@ Shelf → tap cover → `继续阅读 →`. Or shelf → cover → tap a chapter
 ## Driving it with `ui.py`
 
 ```bash
-V=.pi/skills/verify-banread/bin/banread-verify
+V=.agents/skills/verify-banread/bin/banread-verify
 $V ui tap "继续阅读 →"
 $V wait "BanRead Reader Host" --timeout 30
 $V ui wait "河面在三月的夜里解冻" --timeout 30   # WebView text lands in the a11y tree

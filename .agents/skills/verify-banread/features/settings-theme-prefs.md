@@ -25,7 +25,7 @@ Bottom nav, right item `设置`. From anywhere in the app; the top bar reads
 ## Driving it with `ui.py`
 
 ```bash
-V=.pi/skills/verify-banread/bin/banread-verify
+V=.agents/skills/verify-banread/bin/banread-verify
 $V back-to 书架            # leave the reader/detail first; back presses get swallowed mid-animation
 $V ui tap 设置
 $V wait "设置中心"

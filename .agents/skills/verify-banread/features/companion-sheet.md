@@ -25,7 +25,7 @@ The sheet slides up over the page.
 ## Driving it with `ui.py`
 
 ```bash
-V=.pi/skills/verify-banread/bin/banread-verify
+V=.agents/skills/verify-banread/bin/banread-verify
 $V ui tap "继续阅读 →"
 $V ui wait "BanRead Reader Host" --timeout 30
 $V ui tap "✦ 伴读"
