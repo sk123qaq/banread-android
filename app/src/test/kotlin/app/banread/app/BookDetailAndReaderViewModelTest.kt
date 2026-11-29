@@ -20,7 +20,11 @@ import app.banread.reader.FootnoteClickEvent
 import app.banread.reader.SelectionRect
 import app.banread.reader.TextSelectionEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -263,5 +267,65 @@ class BookDetailAndReaderViewModelTest {
         assertEquals(BlockId("B08"), vm.uiState.value.activeHighlightBlockId)
         vm.setActiveHighlightBlock(null)
         assertNull(vm.uiState.value.activeHighlightBlockId)
+    }
+
+    @Test
+    fun `ReflowReaderViewModel throttles slider previewTypography, flushes on commitTypography, and skips redundant syncPreferencesAndOutline`() = runTest {
+        val workId = WorkId("w_slider_throttle")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "滑块节流测试"))
+        }
+        val reader = FakeReaderEngine()
+        val surface = FakeReflowSurfaceController()
+        val prefs = InMemoryAppPreferencesStore()
+
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        kotlinx.coroutines.Dispatchers.setMain(testDispatcher)
+
+        val vm = ReflowReaderViewModel(
+            workId = workId,
+            libraryVault = vault,
+            readerEngine = reader,
+            surfaceController = surface,
+            fontManager = null,
+            appPreferences = prefs,
+            typoThrottleMs = 60L,
+        )
+        advanceUntilIdle()
+
+        // First syncPreferencesAndOutline with unchanged prefs must not emit duplicate applyAppearance.
+        val appearanceCallsAfterOpen = reader.applyAppearanceCalls
+        assertEquals(1, appearanceCallsAfterOpen)
+        vm.syncPreferencesAndOutline()
+        advanceUntilIdle()
+        assertEquals(1, reader.applyAppearanceCalls)
+
+        // Rapid slider drags update UI immediately while coalescing CSS pushes to 60ms window.
+        reader.appliedTypographies.clear()
+        val base = vm.uiState.value.typography
+        vm.previewTypography(base.copy(fontSizeSp = 19f))
+        assertEquals(19f, vm.uiState.value.typography.fontSizeSp, 0.01f)
+        advanceTimeBy(20L)
+
+        vm.previewTypography(base.copy(fontSizeSp = 21f))
+        assertEquals(21f, vm.uiState.value.typography.fontSizeSp, 0.01f)
+        advanceTimeBy(20L)
+
+        vm.previewTypography(base.copy(fontSizeSp = 24f))
+        assertEquals(24f, vm.uiState.value.typography.fontSizeSp, 0.01f)
+        assertEquals("Should not push mid-window before 60ms", 0, reader.appliedTypographies.size)
+
+        advanceTimeBy(30L)
+        advanceUntilIdle()
+        assertEquals(1, reader.appliedTypographies.size)
+        assertEquals(24f, reader.appliedTypographies.single().fontSizeSp, 0.01f)
+
+        // commitTypography immediately pushes the final value on finger lift.
+        vm.previewTypography(base.copy(fontSizeSp = 26f))
+        vm.commitTypography()
+        advanceUntilIdle()
+        assertEquals(2, reader.appliedTypographies.size)
+        assertEquals(26f, reader.appliedTypographies.last().fontSizeSp, 0.01f)
+        assertEquals(26f, prefs.state.value.typography.fontSizeSp, 0.01f)
     }
 }

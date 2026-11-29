@@ -2,9 +2,12 @@ package app.banread.reader
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -40,6 +43,7 @@ class FoliateWebAdapter(
 ) : BookRendererPort {
 
     private val appContext = context.applicationContext ?: context
+    private val contextWrapper = MutableContextWrapper(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val json = Json {
         ignoreUnknownKeys = true
@@ -56,6 +60,12 @@ class FoliateWebAdapter(
     val selectionEvents: Flow<TextSelectionEvent> = _selectionEvents.asSharedFlow()
 
     private val stateLock = Any()
+
+    private data class StyleDispatchKey(
+        val cssPayload: String,
+        val effectiveMode: PaginationMode,
+        val horizontalMarginDp: Float,
+    )
 
     private sealed interface RendererState {
         val pendingScripts: List<String>
@@ -74,6 +84,12 @@ class FoliateWebAdapter(
     private var rendererState: RendererState = RendererState.Detached()
 
     @Volatile
+    private var pooledWebView: WebView? = null
+
+    @Volatile
+    private var pooledBridgeReady: Boolean = false
+
+    @Volatile
     private var requestedPaginationMode = PaginationMode.SLIDE
 
     @Volatile
@@ -84,6 +100,9 @@ class FoliateWebAdapter(
 
     @Volatile
     private var horizontalMarginDp = 20f
+
+    @Volatile
+    private var lastDispatchedStyleKey: StyleDispatchKey? = null
 
     private val assetLoader: WebViewAssetLoader = WebViewAssetLoader.Builder()
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(appContext))
@@ -103,8 +122,102 @@ class FoliateWebAdapter(
         )
     }
 
+    fun prewarm(context: Context) {
+        if (pooledWebView != null) return
+        val runnable = {
+            if (pooledWebView == null) {
+                acquireWebView(context.applicationContext ?: appContext)
+                contextWrapper.baseContext = appContext
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runnable()
+        } else {
+            mainHandler.post(runnable)
+        }
+    }
+
+    fun acquireWebView(context: Context): WebView {
+        contextWrapper.baseContext = context
+        val existing = pooledWebView
+        if (existing != null) {
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            val queued = synchronized(stateLock) {
+                val pending = rendererState.pendingScripts
+                val ready = pooledBridgeReady
+                rendererState = RendererState.Attached(
+                    webView = existing,
+                    bridgeReady = ready,
+                    pendingScripts = if (ready) emptyList() else pending,
+                )
+                if (ready) pending else emptyList()
+            }
+            if (queued.isNotEmpty()) {
+                runOnMain {
+                    for (next in queued) {
+                        if (!isLive(existing)) return@runOnMain
+                        existing.evaluateJavascript(next, null)
+                    }
+                }
+            }
+            return existing
+        }
+
+        val created = WebView(contextWrapper).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        pooledWebView = created
+        pooledBridgeReady = false
+        attachWebView(created)
+        return created
+    }
+
+    fun releaseToPool(webView: WebView) {
+        webView.setOnTouchListener(null)
+        if (isLive(webView) && pooledBridgeReady) {
+            runOnMain {
+                if (isLive(webView)) {
+                    webView.evaluateJavascript(
+                        "window.BanReadBridge && window.BanReadBridge.resetTransientState && window.BanReadBridge.resetTransientState();",
+                        null,
+                    )
+                }
+            }
+        }
+        synchronized(stateLock) {
+            if ((rendererState as? RendererState.Attached)?.webView === webView) {
+                rendererState = RendererState.Detached()
+            }
+        }
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        contextWrapper.baseContext = appContext
+    }
+
+    fun destroyPooledWebView() {
+        mainHandler.removeCallbacksAndMessages(null)
+        val existing = pooledWebView
+        pooledWebView = null
+        pooledBridgeReady = false
+        lastDispatchedStyleKey = null
+        if (existing != null) {
+            synchronized(stateLock) {
+                if ((rendererState as? RendererState.Attached)?.webView === existing) {
+                    rendererState = RendererState.Detached()
+                }
+            }
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            runCatching {
+                existing.removeJavascriptInterface("BanReadNative")
+                existing.stopLoading()
+                existing.destroy()
+            }
+        }
+        contextWrapper.baseContext = appContext
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     fun attachWebView(webView: WebView) {
+        lastDispatchedStyleKey = null
         synchronized(stateLock) {
             rendererState = RendererState.Attached(
                 webView = webView,
@@ -141,17 +254,27 @@ class FoliateWebAdapter(
             rendererState = RendererState.Detached()
         }
         mainHandler.removeCallbacksAndMessages(null)
-        webView?.removeJavascriptInterface("BanReadNative")
+        if (webView !== pooledWebView) {
+            lastDispatchedStyleKey = null
+            webView?.removeJavascriptInterface("BanReadNative")
+        }
     }
 
     fun setPaginationMode(mode: PaginationMode) {
         requestedPaginationMode = mode
         val effective = ThemePalette.effectivePaginationMode(activeTheme, mode)
         if (lastCssPayload.isNotEmpty()) {
+            val key = StyleDispatchKey(lastCssPayload, effective, horizontalMarginDp)
+            if (key == lastDispatchedStyleKey) return
+            lastDispatchedStyleKey = key
             evaluateBridge(
                 "window.BanReadBridge && window.BanReadBridge.updateStyles(${JSONObject.quote(lastCssPayload)}, ${JSONObject.quote(effective.name)}, $horizontalMarginDp);",
             )
         }
+    }
+
+    internal fun setPaginationModeContext(mode: PaginationMode) {
+        requestedPaginationMode = mode
     }
 
     internal fun setThemeContext(theme: ReaderTheme) {
@@ -203,6 +326,9 @@ class FoliateWebAdapter(
     override suspend fun updateStyles(cssPayload: String) {
         lastCssPayload = cssPayload
         val effectiveMode = ThemePalette.effectivePaginationMode(activeTheme, requestedPaginationMode)
+        val key = StyleDispatchKey(cssPayload, effectiveMode, horizontalMarginDp)
+        if (key == lastDispatchedStyleKey) return
+        lastDispatchedStyleKey = key
         evaluateBridge(
             "window.BanReadBridge && window.BanReadBridge.updateStyles(${JSONObject.quote(cssPayload)}, ${JSONObject.quote(effectiveMode.name)}, $horizontalMarginDp);",
         )
@@ -242,6 +368,9 @@ class FoliateWebAdapter(
     }
 
     private fun flushPendingScriptsOnMain(webView: WebView) {
+        if (webView === pooledWebView) {
+            pooledBridgeReady = true
+        }
         val queued = synchronized(stateLock) {
             val state = rendererState as? RendererState.Attached ?: return
             if (state.webView !== webView) return

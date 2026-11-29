@@ -151,7 +151,7 @@ fun ReflowReaderScreen(
                 var downX = 0f
                 var downY = 0f
                 var downTimeMs = 0L
-                WebView(ctx).apply {
+                foliateWebAdapter.acquireWebView(ctx).apply {
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     setOnTouchListener { view, event ->
                         when (event.actionMasked) {
@@ -190,15 +190,12 @@ fun ReflowReaderScreen(
                         }
                         false
                     }
-                    foliateWebAdapter.attachWebView(this)
                     readerWebViewRef.set(this)
                 }
             },
             onRelease = {
-                foliateWebAdapter.detachWebView()
                 readerWebViewRef.getAndSet(null)?.let { webView ->
-                    webView.stopLoading()
-                    webView.destroy()
+                    foliateWebAdapter.releaseToPool(webView)
                 }
             },
         )
@@ -396,6 +393,8 @@ fun ReflowReaderScreen(
                     ReaderSheet.TYPOGRAPHY -> TypographySheet(
                         state = state,
                         onUpdateTypography = viewModel::updateTypography,
+                        onPreviewTypography = viewModel::previewTypography,
+                        onCommitTypography = viewModel::commitTypography,
                         onClose = viewModel::dismissSheet,
                         modifier = Modifier.weight(1f),
                     )

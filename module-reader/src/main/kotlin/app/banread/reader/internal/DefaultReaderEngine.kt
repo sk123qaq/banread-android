@@ -18,6 +18,7 @@ import app.banread.model.ReadingSurfaceMode
 import app.banread.model.TextQuote
 import app.banread.model.TypographyProfile
 import app.banread.model.WorkId
+import app.banread.reader.PaginationMode
 import app.banread.reader.RegisteredFont
 import app.banread.reader.TextAlignment
 import kotlinx.coroutines.CoroutineDispatcher
@@ -27,10 +28,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -48,12 +51,19 @@ internal class DefaultReaderEngine(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     collectorDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val ownsDatabase: Boolean = false,
+    private val progressDebounceMs: Long = DEFAULT_PROGRESS_DEBOUNCE_MS,
 ) : ReaderEngine, Closeable {
 
     private val dao = db.readerDao()
     private val mutex = Mutex()
+    private val ioWriteMutex = Mutex()
     private val engineScope = CoroutineScope(SupervisorJob() + collectorDispatcher)
     private var locationCollectorJob: Job? = null
+
+    private val pendingProgressLock = Any()
+    private val pendingProgressByWork = linkedMapOf<String, PendingProgressWrite>()
+    private val pendingDebounceJobs = linkedMapOf<String, Job>()
+    private var nextProgressSeq: Long = 0L
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -73,6 +83,9 @@ internal class DefaultReaderEngine(
     )
     private var currentTheme = ReaderTheme.PAPER_LIGHT
     private var currentAlignment = TextAlignment.JUSTIFY
+    private var currentPaginationMode: PaginationMode? = null
+    private var hasPushedInitialStyles = false
+    private var cachedFonts: List<RegisteredFont>? = null
 
     override suspend fun open(
         workId: WorkId,
@@ -94,6 +107,8 @@ internal class DefaultReaderEngine(
         }
 
         return mutex.withLock {
+            flushPendingProgressInternal()
+            cachedFonts = null
             val saved = withContext(ioDispatcher) { dao.findProgress(workId.raw) }
             val resolvedInitial: ReadingAnchor
 
@@ -181,6 +196,7 @@ internal class DefaultReaderEngine(
         }
 
         mutex.withLock {
+            flushPendingProgressInternal()
             val saved = withContext(ioDispatcher) { dao.findProgress(workId.raw) }
             val isActive = _activeState.value.workId == workId
             val currentOrd = if (isActive) {
@@ -244,6 +260,7 @@ internal class DefaultReaderEngine(
 
     override suspend fun applyTypography(profile: TypographyProfile) {
         mutex.withLock {
+            if (hasPushedInitialStyles && currentTypography == profile) return@withLock
             currentTypography = profile
             pushStylesToRendererLocked()
         }
@@ -251,8 +268,38 @@ internal class DefaultReaderEngine(
 
     override suspend fun applyTheme(theme: ReaderTheme) {
         mutex.withLock {
+            if (hasPushedInitialStyles && currentTheme == theme) return@withLock
             currentTheme = theme
             pushStylesToRendererLocked()
+        }
+    }
+
+    override suspend fun applyAppearance(
+        theme: ReaderTheme,
+        profile: TypographyProfile,
+        paginationMode: PaginationMode?,
+    ) {
+        mutex.withLock {
+            val effectiveMode = paginationMode ?: currentPaginationMode
+            val unchanged = hasPushedInitialStyles &&
+                currentTheme == theme &&
+                currentTypography == profile &&
+                currentPaginationMode == effectiveMode
+            if (unchanged) return@withLock
+            currentTheme = theme
+            currentTypography = profile
+            currentPaginationMode = effectiveMode
+            pushStylesToRendererLocked()
+        }
+    }
+
+    override suspend fun flushPendingProgress() {
+        flushPendingProgressInternal()
+    }
+
+    override suspend fun invalidateFontCache() {
+        mutex.withLock {
+            cachedFonts = null
         }
     }
 
@@ -281,10 +328,12 @@ internal class DefaultReaderEngine(
     }
 
     override suspend fun snapshotProgress(workId: WorkId): DeviceProgressShard? = mutex.withLock {
+        val pending = synchronized(pendingProgressLock) { pendingProgressByWork[workId.raw] }
         val current = _activeState.value
-        val saved = withContext(ioDispatcher) { dao.findProgress(workId.raw) }
         if (current.workId == workId && current.currentCursor != null) {
-            val ts = saved?.updatedAtMs ?: System.currentTimeMillis()
+            val ts = pending?.updatedAtMs
+                ?: withContext(ioDispatcher) { dao.findProgress(workId.raw) }?.updatedAtMs
+                ?: System.currentTimeMillis()
             return@withLock DeviceProgressShard(
                 workId = workId,
                 deviceId = deviceId,
@@ -292,7 +341,15 @@ internal class DefaultReaderEngine(
                 updatedAtEpochMs = ts,
             )
         }
-        if (saved == null) return@withLock null
+        if (pending != null) {
+            return@withLock DeviceProgressShard(
+                workId = workId,
+                deviceId = deviceId,
+                cursor = pending.anchor,
+                updatedAtEpochMs = pending.updatedAtMs,
+            )
+        }
+        val saved = withContext(ioDispatcher) { dao.findProgress(workId.raw) } ?: return@withLock null
         return@withLock DeviceProgressShard(
             workId = workId,
             deviceId = deviceId,
@@ -376,6 +433,7 @@ internal class DefaultReaderEngine(
     override suspend fun migrateWorkState(fromWorkId: WorkId, toWorkId: WorkId) {
         if (fromWorkId == toWorkId) return
         mutex.withLock {
+            flushPendingProgressInternal()
             withContext(ioDispatcher) {
                 val oldProgress = dao.findProgress(fromWorkId.raw)
                 val targetProgress = dao.findProgress(toWorkId.raw)
@@ -417,28 +475,94 @@ internal class DefaultReaderEngine(
         }
     }
 
-    private suspend fun applyCursorObservationLocked(workId: WorkId, anchor: ReadingAnchor) {
+    private fun applyCursorObservationLocked(workId: WorkId, anchor: ReadingAnchor) {
         val current = _activeState.value
         if (current.workId != workId) return
-
-        withContext(ioDispatcher) {
-            dao.upsertProgress(
-                ReadingProgressEntity(
-                    workId = workId.raw,
-                    surfaceMode = current.mode.name,
-                    cursorJson = encodeAnchor(anchor),
-                    updatedAtMs = System.currentTimeMillis(),
-                ),
-            )
-        }
 
         _activeState.value = current.copy(
             currentCursor = anchor,
         )
+        scheduleDebouncedProgressPersist(workId, current.mode, anchor)
     }
 
-    private suspend fun pushStylesToRendererLocked() {
-        val registeredFonts = withContext(ioDispatcher) {
+    private fun scheduleDebouncedProgressPersist(
+        workId: WorkId,
+        mode: ReadingSurfaceMode,
+        anchor: ReadingAnchor,
+    ) {
+        val workIdRaw = workId.raw
+        val now = System.currentTimeMillis()
+        val prevJob: Job?
+        synchronized(pendingProgressLock) {
+            val seq = ++nextProgressSeq
+            pendingProgressByWork[workIdRaw] = PendingProgressWrite(
+                workId = workId,
+                mode = mode,
+                anchor = anchor,
+                updatedAtMs = now,
+                seq = seq,
+            )
+            prevJob = pendingDebounceJobs.remove(workIdRaw)
+            pendingDebounceJobs[workIdRaw] = engineScope.launch {
+                if (progressDebounceMs > 0L) {
+                    delay(progressDebounceMs)
+                }
+                flushWorkProgress(workIdRaw)
+            }
+        }
+        prevJob?.cancel()
+    }
+
+    private suspend fun flushPendingProgressInternal() {
+        val workIdsToFlush: List<String>
+        val jobsToCancel: List<Job>
+        synchronized(pendingProgressLock) {
+            workIdsToFlush = pendingProgressByWork.keys.toList()
+            jobsToCancel = pendingDebounceJobs.values.toList()
+            pendingDebounceJobs.clear()
+        }
+        jobsToCancel.forEach { it.cancel() }
+        for (workIdRaw in workIdsToFlush) {
+            flushWorkProgress(workIdRaw)
+        }
+    }
+
+    private suspend fun flushWorkProgress(workIdRaw: String) {
+        ioWriteMutex.withLock {
+            val snapshot = synchronized(pendingProgressLock) {
+                pendingProgressByWork[workIdRaw]
+            } ?: return@withLock
+
+            val cursorJson = encodeAnchor(snapshot.anchor)
+            withContext(ioDispatcher) {
+                dao.upsertProgress(
+                    ReadingProgressEntity(
+                        workId = snapshot.workId.raw,
+                        surfaceMode = snapshot.mode.name,
+                        cursorJson = cursorJson,
+                        updatedAtMs = snapshot.updatedAtMs,
+                    ),
+                )
+            }
+
+            synchronized(pendingProgressLock) {
+                val latest = pendingProgressByWork[workIdRaw]
+                if (latest != null && latest.seq == snapshot.seq) {
+                    pendingProgressByWork.remove(workIdRaw)
+                }
+            }
+        }
+    }
+
+    private suspend fun loadRegisteredFontsCached(): List<RegisteredFont> {
+        val cached = cachedFonts
+        if (cached != null) {
+            val family = currentTypography.fontFamily
+            if (family in BUILTIN_FONT_FAMILIES || cached.any { it.cssFontFamily == family }) {
+                return cached
+            }
+        }
+        val loaded = withContext(ioDispatcher) {
             dao.listFonts().map { entity ->
                 val fileName = File(entity.filePath).name
                 RegisteredFont(
@@ -449,6 +573,12 @@ internal class DefaultReaderEngine(
                 )
             }
         }
+        cachedFonts = loaded
+        return loaded
+    }
+
+    private suspend fun pushStylesToRendererLocked() {
+        val registeredFonts = loadRegisteredFontsCached()
         val css = ReaderCssGenerator.generate(
             typography = currentTypography,
             theme = currentTheme,
@@ -458,12 +588,37 @@ internal class DefaultReaderEngine(
         if (rendererPort is app.banread.reader.FoliateWebAdapter) {
             rendererPort.setThemeContext(currentTheme)
             rendererPort.setHorizontalMarginDp(currentTypography.horizontalMarginDp)
+            currentPaginationMode?.let { rendererPort.setPaginationModeContext(it) }
         }
+        hasPushedInitialStyles = true
         rendererPort.updateStyles(css)
     }
 
     override fun close() {
         locationCollectorJob?.cancel()
+        val remaining = synchronized(pendingProgressLock) {
+            pendingDebounceJobs.values.forEach { it.cancel() }
+            pendingDebounceJobs.clear()
+            pendingProgressByWork.values.toList().also { pendingProgressByWork.clear() }
+        }
+        if (remaining.isNotEmpty()) {
+            runCatching {
+                runBlocking {
+                    ioWriteMutex.withLock {
+                        for (item in remaining) {
+                            dao.upsertProgress(
+                                ReadingProgressEntity(
+                                    workId = item.workId.raw,
+                                    surfaceMode = item.mode.name,
+                                    cursorJson = encodeAnchor(item.anchor),
+                                    updatedAtMs = item.updatedAtMs,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         engineScope.cancel()
         if (ownsDatabase) {
             db.close()
@@ -543,4 +698,21 @@ internal class DefaultReaderEngine(
         val hasPdfFixed: Boolean,
         val pdfFile: File,
     )
+
+    private data class PendingProgressWrite(
+        val workId: WorkId,
+        val mode: ReadingSurfaceMode,
+        val anchor: ReadingAnchor,
+        val updatedAtMs: Long,
+        val seq: Long,
+    )
+
+    private companion object {
+        const val DEFAULT_PROGRESS_DEBOUNCE_MS = 350L
+        val BUILTIN_FONT_FAMILIES = setOf(
+            "Noto Serif CJK SC",
+            "LXGW WenKai",
+            "Noto Sans CJK SC",
+        )
+    }
 }

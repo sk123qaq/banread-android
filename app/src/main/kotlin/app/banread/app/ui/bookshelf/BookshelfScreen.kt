@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -62,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -484,10 +486,21 @@ fun AdaptiveBookCover(
     modifier: Modifier = Modifier,
 ) {
     val palette = BanReadTheme.palette
-    val coverBitmap by produceState<Bitmap?>(initialValue = null, key1 = work.coverFilePath, key2 = work.coverDisplayMode) {
+    val initialCached = remember(work.coverFilePath, work.coverDisplayMode) {
+        if (work.coverDisplayMode != CoverDisplayMode.CLOTH_FALLBACK) {
+            BookshelfCoverCache.peek(work.coverFilePath)
+        } else {
+            null
+        }
+    }
+    val coverBitmap by produceState<ImageBitmap?>(
+        initialValue = initialCached,
+        key1 = work.coverFilePath,
+        key2 = work.coverDisplayMode,
+    ) {
         value = if (work.coverDisplayMode != CoverDisplayMode.CLOTH_FALLBACK && !work.coverFilePath.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
-                decodeSampledCover(work.coverFilePath!!)
+                BookshelfCoverCache.getOrDecode(work.coverFilePath!!)
             }
         } else {
             null
@@ -505,7 +518,7 @@ fun AdaptiveBookCover(
         when (effectiveMode) {
             CoverDisplayMode.PORTRAIT_CROP -> {
                 Image(
-                    bitmap = coverBitmap!!.asImageBitmap(),
+                    bitmap = coverBitmap!!,
                     contentDescription = "${work.title} 封面",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -520,7 +533,7 @@ fun AdaptiveBookCover(
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
-                        bitmap = coverBitmap!!.asImageBitmap(),
+                        bitmap = coverBitmap!!,
                         contentDescription = "${work.title} 宽幅封面",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -645,6 +658,64 @@ private fun EmptyBookshelfPlaceholder(
             }
         }
     }
+}
+
+internal class CoverMemoryCache(
+    maxBytes: Int = DEFAULT_MAX_CACHE_BYTES,
+) {
+    private data class Entry(
+        val lastModified: Long,
+        val bitmap: ImageBitmap,
+        val byteCount: Int,
+    )
+
+    private val lru = object : LruCache<String, Entry>(maxBytes.coerceAtLeast(1024)) {
+        override fun sizeOf(key: String, value: Entry): Int = value.byteCount
+    }
+
+    fun peek(filePath: String?): ImageBitmap? {
+        if (filePath.isNullOrBlank()) return null
+        return lru.get(filePath)?.bitmap
+    }
+
+    fun getOrDecode(
+        filePath: String,
+        decoder: (File) -> Bitmap? = { decodeSampledCover(it.absolutePath) },
+    ): ImageBitmap? {
+        val file = File(filePath)
+        if (!file.isFile) {
+            lru.remove(filePath)
+            return null
+        }
+        val modTime = file.lastModified()
+        val existing = lru.get(filePath)
+        if (existing != null && existing.lastModified == modTime) {
+            return existing.bitmap
+        }
+        val decoded = decoder(file) ?: return null
+        val imageBitmap = decoded.asImageBitmap()
+        val byteCount = decoded.allocationByteCount.coerceAtLeast(1)
+        lru.put(filePath, Entry(lastModified = modTime, bitmap = imageBitmap, byteCount = byteCount))
+        return imageBitmap
+    }
+
+    fun clear() {
+        lru.evictAll()
+    }
+
+    companion object {
+        const val DEFAULT_MAX_CACHE_BYTES = 24 * 1024 * 1024
+    }
+}
+
+internal object BookshelfCoverCache {
+    private val delegate = CoverMemoryCache()
+
+    fun peek(filePath: String?): ImageBitmap? = delegate.peek(filePath)
+
+    fun getOrDecode(filePath: String): ImageBitmap? = delegate.getOrDecode(filePath)
+
+    fun clear() = delegate.clear()
 }
 
 private fun decodeSampledCover(filePath: String, maxDimPx: Int = 512): Bitmap? {

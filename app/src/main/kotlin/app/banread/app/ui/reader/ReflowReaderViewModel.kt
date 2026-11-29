@@ -23,6 +23,8 @@ import app.banread.reader.FontManager
 import app.banread.reader.PaginationMode
 import app.banread.reader.RegisteredFont
 import app.banread.reader.TextSelectionEvent
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,9 +68,14 @@ class ReflowReaderViewModel(
     private val fontManager: FontManager?,
     private val appPreferences: AppPreferencesPort,
     private val syncCoordinator: SyncCoordinator? = null,
+    private val typoThrottleMs: Long = DEFAULT_TYPO_THROTTLE_MS,
 ) : ViewModel() {
 
     private var cachedOutline: WorkOutline? = null
+    private var activeSessionJob: Job? = null
+    private var lastSyncedAppearance: Triple<ReaderTheme, TypographyProfile, PaginationMode>? = null
+    private var typoThrottleJob: Job? = null
+    private var pendingThrottledTypography: TypographyProfile? = null
 
     private val _uiState = MutableStateFlow(
         ReflowReaderUiState(
@@ -135,7 +142,7 @@ class ReflowReaderViewModel(
     }
 
     private fun openSession() {
-        viewModelScope.launch {
+        activeSessionJob = viewModelScope.launch {
             val active = readerEngine.activeState.value
             val needsOpen = active.workId != workId || active.mode != ReadingSurfaceMode.REFLOWABLE
             openOrSyncSession(callOpen = needsOpen)
@@ -143,22 +150,26 @@ class ReflowReaderViewModel(
     }
 
     fun reopenSurface() {
-        viewModelScope.launch {
+        activeSessionJob = viewModelScope.launch {
             openOrSyncSession(callOpen = true)
         }
     }
 
     fun syncPreferencesAndOutline() {
         viewModelScope.launch {
+            activeSessionJob?.join()
+            val prefs = appPreferences.state.value
+            val appearance = Triple(prefs.theme, prefs.typography, prefs.paginationMode)
+            if (cachedOutline != null && lastSyncedAppearance == appearance) {
+                return@launch
+            }
             val outline = runCatching { libraryVault.getWorkOutline(workId) }.getOrNull()
             if (outline != null) {
                 cachedOutline = outline
             }
             val fonts = runCatching { fontManager?.listFonts().orEmpty() }.getOrDefault(emptyList())
-            val prefs = appPreferences.state.value
-            readerEngine.applyTheme(prefs.theme)
-            readerEngine.applyTypography(prefs.typography)
-            surfaceController.setPaginationMode(prefs.paginationMode)
+            readerEngine.applyAppearance(prefs.theme, prefs.typography, prefs.paginationMode)
+            lastSyncedAppearance = appearance
             val chTitle = resolveChapterTitle(readerEngine.activeState.value.currentCursor?.ordinal)
             _uiState.value = _uiState.value.copy(
                 bookTitle = (outline ?: cachedOutline)?.title.orEmpty(),
@@ -177,9 +188,8 @@ class ReflowReaderViewModel(
         if (callOpen) {
             readerEngine.open(workId, ReadingSurfaceMode.REFLOWABLE)
         }
-        readerEngine.applyTheme(prefs.theme)
-        readerEngine.applyTypography(prefs.typography)
-        surfaceController.setPaginationMode(prefs.paginationMode)
+        readerEngine.applyAppearance(prefs.theme, prefs.typography, prefs.paginationMode)
+        lastSyncedAppearance = Triple(prefs.theme, prefs.typography, prefs.paginationMode)
 
         val chTitle = resolveChapterTitle(readerEngine.activeState.value.currentCursor?.ordinal)
         _uiState.value = _uiState.value.copy(
@@ -293,19 +303,60 @@ class ReflowReaderViewModel(
 
     fun applyTheme(theme: ReaderTheme) {
         appPreferences.setTheme(theme)
+        val cur = appPreferences.state.value
+        lastSyncedAppearance = Triple(theme, cur.typography, cur.paginationMode)
         viewModelScope.launch {
             readerEngine.applyTheme(theme)
         }
     }
 
-    fun updateTypography(profile: TypographyProfile) {
-        val clamped = profile.copy(
-            fontSizeSp = profile.fontSizeSp.coerceIn(12f, 36f),
-            lineHeightMultiplier = profile.lineHeightMultiplier.coerceIn(1.2f, 2.4f),
-            paragraphSpacingDp = profile.paragraphSpacingDp.coerceIn(0f, 28f),
-            horizontalMarginDp = profile.horizontalMarginDp.coerceIn(8f, 40f),
-        )
+    private fun clampTypography(profile: TypographyProfile): TypographyProfile = profile.copy(
+        fontSizeSp = profile.fontSizeSp.coerceIn(12f, 36f),
+        lineHeightMultiplier = profile.lineHeightMultiplier.coerceIn(1.2f, 2.4f),
+        paragraphSpacingDp = profile.paragraphSpacingDp.coerceIn(0f, 28f),
+        horizontalMarginDp = profile.horizontalMarginDp.coerceIn(8f, 40f),
+    )
+
+    fun previewTypography(profile: TypographyProfile) {
+        val clamped = clampTypography(profile)
+        _uiState.value = _uiState.value.copy(typography = clamped)
+        pendingThrottledTypography = clamped
+        if (typoThrottleJob?.isActive == true) return
+        typoThrottleJob = viewModelScope.launch {
+            if (typoThrottleMs > 0L) {
+                delay(typoThrottleMs)
+            }
+            val latest = pendingThrottledTypography ?: return@launch
+            pendingThrottledTypography = null
+            appPreferences.updateTypography(latest)
+            val cur = appPreferences.state.value
+            lastSyncedAppearance = Triple(cur.theme, latest, cur.paginationMode)
+            readerEngine.applyTypography(latest)
+        }
+    }
+
+    fun commitTypography() {
+        typoThrottleJob?.cancel()
+        typoThrottleJob = null
+        val finalProfile = pendingThrottledTypography ?: _uiState.value.typography
+        pendingThrottledTypography = null
+        val clamped = clampTypography(finalProfile)
         appPreferences.updateTypography(clamped)
+        val cur = appPreferences.state.value
+        lastSyncedAppearance = Triple(cur.theme, clamped, cur.paginationMode)
+        viewModelScope.launch {
+            readerEngine.applyTypography(clamped)
+        }
+    }
+
+    fun updateTypography(profile: TypographyProfile) {
+        typoThrottleJob?.cancel()
+        typoThrottleJob = null
+        pendingThrottledTypography = null
+        val clamped = clampTypography(profile)
+        appPreferences.updateTypography(clamped)
+        val cur = appPreferences.state.value
+        lastSyncedAppearance = Triple(cur.theme, clamped, cur.paginationMode)
         viewModelScope.launch {
             readerEngine.applyTypography(clamped)
         }
@@ -313,6 +364,8 @@ class ReflowReaderViewModel(
 
     fun setPaginationMode(mode: PaginationMode) {
         appPreferences.setPaginationMode(mode)
+        val cur = appPreferences.state.value
+        lastSyncedAppearance = Triple(cur.theme, cur.typography, mode)
         surfaceController.setPaginationMode(mode)
     }
 
@@ -326,6 +379,7 @@ class ReflowReaderViewModel(
             fm.importFont(sourceUri).fold(
                 onSuccess = { registered ->
                     val updatedList = fm.listFonts()
+                    readerEngine.invalidateFontCache()
                     _uiState.value = _uiState.value.copy(
                         registeredFonts = updatedList,
                         statusBanner = "已导入字体：${registered.displayName}",
@@ -428,6 +482,8 @@ class ReflowReaderViewModel(
     }
 
     companion object {
+        const val DEFAULT_TYPO_THROTTLE_MS = 60L
+
         fun factory(
             workId: WorkId,
             libraryVault: LibraryVault,

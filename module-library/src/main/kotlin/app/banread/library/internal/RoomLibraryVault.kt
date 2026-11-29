@@ -28,6 +28,7 @@ import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
 import app.banread.model.classifyCoverDisplayMode
 import app.banread.model.registry.ProfileRegistry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -44,6 +45,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.Closeable
 import java.io.File
+import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
@@ -58,6 +60,10 @@ internal class RoomLibraryVault private constructor(
 
     private val dao = db.libraryDao()
     private val recompileLocks = ConcurrentHashMap<String, Mutex>()
+    private val filesRootCanonicalPath: Path? by lazy {
+        runCatching { filesRoot.canonicalFile.toPath() }.getOrNull()
+    }
+    private val sandboxCanonicalPaths = ConcurrentHashMap<String, Path>()
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -103,6 +109,8 @@ internal class RoomLibraryVault private constructor(
             )
 
             Result.success(workEntity.toImportedWork(supersededWorkId = supersededWorkId?.let(::WorkId)))
+        } catch (ex: CancellationException) {
+            throw ex
         } catch (ex: AppFailureException) {
             Result.failure(ex)
         } catch (ex: Exception) {
@@ -287,6 +295,8 @@ internal class RoomLibraryVault private constructor(
                     AppFailureException(AppFailure.UnsupportedDrmOrFormat("Unsupported format: $format")),
                 )
             }
+        } catch (ex: CancellationException) {
+            throw ex
         } catch (ex: AppFailureException) {
             Result.failure(ex)
         } catch (ex: Exception) {
@@ -562,7 +572,7 @@ internal class RoomLibraryVault private constructor(
         val work = dao.findWorkById(workId.raw) ?: return@withContext null
         val path = work.originalFilePath.takeIf { it.isNotBlank() } ?: return@withContext null
         val file = File(path)
-        val rootCanonical = runCatching { filesRoot.canonicalFile.toPath() }.getOrNull() ?: return@withContext null
+        val rootCanonical = filesRootCanonicalPath ?: return@withContext null
         val fileCanonical = runCatching { file.canonicalFile.toPath() }.getOrNull() ?: return@withContext null
         if (!fileCanonical.startsWith(rootCanonical) || !file.isFile) null else file
     }
@@ -634,19 +644,24 @@ internal class RoomLibraryVault private constructor(
         val sandbox = workSandboxDir(workIdRaw)
         if (!sandbox.isDirectory) return null
         val candidate = File(sandbox, safeRel)
-        val sandboxCanonical = runCatching { sandbox.canonicalFile.toPath() }.getOrNull() ?: return null
+        val sandboxCanonical = sandboxCanonicalPaths[workIdRaw]
+            ?: runCatching { sandbox.canonicalFile.toPath() }.getOrNull()?.also {
+                sandboxCanonicalPaths[workIdRaw] = it
+            }
+            ?: return null
         val candCanonical = runCatching { candidate.canonicalFile.toPath() }.getOrNull() ?: return null
         if (!candCanonical.startsWith(sandboxCanonical) || !candidate.isFile) return null
         return candidate
     }
 
     private fun deleteWorkFilesOnDisk(workIdRaw: String, originalFilePath: String?) {
+        sandboxCanonicalPaths.remove(workIdRaw)
         workSandboxDir(workIdRaw).deleteRecursively()
         File(filesRoot, "compiled/$workIdRaw").deleteRecursively()
         File(filesRoot, "study_packs/$workIdRaw").deleteRecursively()
         val orig = originalFilePath?.takeIf { it.isNotBlank() }?.let(::File)
         if (orig != null && orig.exists()) {
-            val rootCanonical = runCatching { filesRoot.canonicalFile.toPath() }.getOrNull()
+            val rootCanonical = filesRootCanonicalPath
             val origCanonical = runCatching { orig.canonicalFile.toPath() }.getOrNull()
             if (rootCanonical != null && origCanonical != null && origCanonical.startsWith(rootCanonical)) {
                 orig.delete()
@@ -914,14 +929,18 @@ internal class RoomLibraryVault private constructor(
                         }
                     }
                     val sourceForCompile = if (storedDest.isFile && storedDest.canRead()) storedDest else origFile
-                    runCatching {
+                    try {
                         compileAndPersistEpub(
                             workIdRaw = latest.workId,
                             sourceSha256Hex = latest.bookSourceSha256,
                             epubFile = sourceForCompile,
                             existingWork = latest,
                         )
-                    }.getOrElse { latest }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        latest
+                    }
                 }
                 WorkFormat.BCBOOK -> {
                     val origFile = resolveSafeExistingFile(latest.originalFilePath)
@@ -943,6 +962,8 @@ internal class RoomLibraryVault private constructor(
                             existingWork = latest,
                             isRecompile = true,
                         ).first
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         latest
                     } finally {
@@ -957,7 +978,7 @@ internal class RoomLibraryVault private constructor(
     private fun resolveSafeExistingFile(path: String): File? {
         if (path.isBlank()) return null
         val file = File(path)
-        val rootCanonical = runCatching { filesRoot.canonicalFile.toPath() }.getOrNull() ?: return null
+        val rootCanonical = filesRootCanonicalPath ?: return null
         val fileCanonical = runCatching { file.canonicalFile.toPath() }.getOrNull() ?: return null
         return if (fileCanonical.startsWith(rootCanonical) && file.isFile && file.canRead()) file else null
     }
