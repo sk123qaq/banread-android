@@ -283,7 +283,7 @@ class CompanionViewModel(
             tools = updatedTools,
             activeToolId = picked,
         )
-        publish()
+        runToolInternal(picked, forceRefresh = false)
     }
 
     fun openPerspectivePicker() {
