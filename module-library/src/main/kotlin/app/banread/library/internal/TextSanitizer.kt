@@ -103,6 +103,11 @@ internal object TextSanitizer {
             .replace("&mdash;", "—")
             .replace("&ndash;", "–")
             .replace("&hellip;", "…")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+            .replace("&lsquo;", "‘")
+            .replace("&rsquo;", "’")
+            .replace("&middot;", "·")
             .replace("&amp;", "&")
         if ("&#" in out) {
             out = NUMERIC_ENTITY_RE.replace(out) { m ->
