@@ -193,9 +193,15 @@ interface CompanionEngine {
     ): List<CompanionBlockPin> = emptyList()
 }
 
+/** A tool result pinned under a paragraph, with the passage the result answered. */
+data class CompanionPinTool(
+    val toolId: ToolId,
+    val selectedText: String = "",
+)
+
 data class CompanionBlockPin(
     val blockId: BlockId,
-    val toolIds: List<ToolId>,
+    val tools: List<CompanionPinTool>,
     val qaCount: Int = 0,
 )
 

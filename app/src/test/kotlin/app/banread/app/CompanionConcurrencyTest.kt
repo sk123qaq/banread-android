@@ -172,6 +172,38 @@ class CompanionConcurrencyTest {
     }
 
     @Test
+    fun `reopening a pinned tool replays the answered passage instead of generating again`() = runTest {
+        val s = subject()
+        val anchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 2, "去")
+        s.vm.openSheet(
+            workId = workId,
+            currentOrdinal = ChapterOrdinal(1),
+            selectionAnchor = anchor,
+            selectedText = "去",
+            initialToolId = ToolId("explain"),
+        )
+        assertEquals(1, s.engine.runToolRequests.size)
+        s.engine.release(ToolId("explain"))
+        advanceUntilIdle()
+        assertEquals("工具 explain", s.vm.uiState.value.activeArtifact?.caption)
+
+        // A pinned chip carries the passage from its stored result, so reopening hits the
+        // cached task instead of paying for a second generation.
+        val pinAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 0, "")
+        s.vm.openSheet(
+            workId = workId,
+            currentOrdinal = ChapterOrdinal(1),
+            selectionAnchor = pinAnchor,
+            selectedText = "去",
+            initialToolId = ToolId("explain"),
+            selectedBlockIds = listOf(BlockId("B01")),
+        )
+
+        assertEquals(1, s.engine.runToolRequests.size)
+        assertEquals("工具 explain", s.vm.uiState.value.activeArtifact?.caption)
+    }
+
+    @Test
     fun `failure keeps the task retryable with a forced refresh`() = runTest {
         val s = subject()
         s.engine.failTools += "critique"

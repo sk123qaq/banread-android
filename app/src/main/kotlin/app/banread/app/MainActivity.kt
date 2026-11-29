@@ -487,6 +487,15 @@ private fun BanReadAppRoot(
                         charEnd = 0,
                         snippet = "",
                     )
+                    // Reuse the passage the pinned result answered; a blank one (legacy row or
+                    // the ask chip) keeps the block label so the sheet still has a scope.
+                    val pinText = companionState.pinnedBlocks
+                        .firstOrNull { it.blockId == blockId }
+                        ?.tools
+                        ?.firstOrNull { it.toolId == toolId }
+                        ?.selectedText
+                        .orEmpty()
+                    val pinSelectedText = pinText.ifBlank { "[${blockId.value}]" }
                     val existingVm = companionVm
                     if (existingVm != null) {
                         existingVm.openSheet(
@@ -494,7 +503,7 @@ private fun BanReadAppRoot(
                             currentOrdinal = ordinal,
                             detent = CompanionDetent.HALF,
                             selectionAnchor = pinAnchor,
-                            selectedText = "[${blockId.value}]",
+                            selectedText = pinSelectedText,
                             initialToolId = toolId,
                             selectedBlockIds = listOf(blockId),
                             onJumpedToReader = { readerVm.markJumpedFromCompanion() },
@@ -505,7 +514,7 @@ private fun BanReadAppRoot(
                             workId = route.workId,
                             ordinal = ordinal,
                             selectionAnchor = pinAnchor,
-                            selectedText = "[${blockId.value}]",
+                            selectedText = pinSelectedText,
                             toolId = toolId,
                             selectedBlockIds = listOf(blockId),
                             onJumpedToReader = { readerVm.markJumpedFromCompanion() },
@@ -605,10 +614,10 @@ private fun encodeCompanionPinsJson(pins: List<app.banread.model.CompanionBlockP
     val arr = org.json.JSONArray()
     for (pin in pins) {
         val chips = org.json.JSONArray()
-        for (tool in pin.toolIds) {
+        for (tool in pin.tools) {
             val chip = org.json.JSONObject()
-            chip.put("toolId", tool.raw)
-            chip.put("label", labelMap[tool.raw] ?: tool.raw)
+            chip.put("toolId", tool.toolId.raw)
+            chip.put("label", labelMap[tool.toolId.raw] ?: tool.toolId.raw)
             chips.put(chip)
         }
         if (pin.qaCount > 0) {
