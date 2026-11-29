@@ -108,25 +108,29 @@ internal object ReaderCssGenerator {
             p:not(.no-indent) {
                 text-indent: 0 !important;
             }
-            h1, h2, h3, h4, h5, h6 {
-                color: ${palette.foregroundHex};
-                font-weight: 700;
-                line-height: 1.28;
-                text-indent: 0;
-                margin: 1.1em 0 0.55em;
+            h1, h2, h3, h4, h5, h6, .reader-block-heading {
+                color: ${palette.foregroundHex} !important;
+                font-weight: 700 !important;
+                line-height: 1.32 !important;
+                text-align: left;
+                text-indent: 0 !important;
+                margin: 1.35em 0 0.6em;
+                break-after: avoid;
             }
             h1 {
-                font-size: 1.72em;
+                font-size: 1.72em !important;
             }
             h2 {
-                font-size: 1.22em;
-                margin-top: 1.35em;
+                font-size: 1.35em !important;
+                margin-top: 1.5em;
             }
             h3 {
-                font-size: 1.08em;
+                font-size: 1.22em !important;
+                margin-top: 1.35em;
             }
             h4, h5, h6 {
-                font-size: 1em;
+                font-size: 1.12em !important;
+                margin-top: 1.2em;
             }
             .book-chapter-head {
                 margin: 0 0 1.5em;

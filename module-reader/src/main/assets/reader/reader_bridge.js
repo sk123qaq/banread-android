@@ -110,7 +110,10 @@
         touchTrackingActive: false,
         touchDragged: false,
         touchStartX: 0,
-        touchStartY: 0
+        touchStartY: 0,
+        touchLastX: 0,
+        touchLastY: 0,
+        coverAnimTimer: null
     };
 
     function finiteUnit(v) {
@@ -311,29 +314,79 @@
         renderer.setAttribute('gap', gapAttr);
     }
 
+    function ensureCoverStyleInjected() {
+        if (typeof document === 'undefined' || !document.head || typeof document.getElementById !== 'function') return;
+        if (document.getElementById('banread-cover-style')) return;
+        var style = document.createElement('style');
+        style.id = 'banread-cover-style';
+        style.textContent = [
+            '@keyframes banreadCoverInNext {',
+            '  0% { transform: translateX(26%); box-shadow: -14px 0 28px rgba(0, 0, 0, 0.22); }',
+            '  100% { transform: translateX(0); box-shadow: 0 0 0 rgba(0, 0, 0, 0); }',
+            '}',
+            '@keyframes banreadCoverInPrev {',
+            '  0% { transform: translateX(-26%); box-shadow: 14px 0 28px rgba(0, 0, 0, 0.22); }',
+            '  100% { transform: translateX(0); box-shadow: 0 0 0 rgba(0, 0, 0, 0); }',
+            '}',
+            '.banread-cover-next { animation: banreadCoverInNext 220ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }',
+            '.banread-cover-prev { animation: banreadCoverInPrev 220ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }'
+        ].join('\n');
+        document.head.appendChild(style);
+    }
+
+    function triggerCoverTransition(direction) {
+        if (state.paginationMode !== 'COVER') return;
+        var target = state.view;
+        if (!target || !target.classList) return;
+        ensureCoverStyleInjected();
+        target.classList.remove('banread-cover-next');
+        target.classList.remove('banread-cover-prev');
+        if (state.coverAnimTimer) {
+            clearTimeout(state.coverAnimTimer);
+            state.coverAnimTimer = null;
+        }
+        // Force reflow when running in a real browser DOM so repeated turns replay cleanly
+        try { void target.offsetWidth; } catch (_) {}
+        var cls = direction === 'prev' ? 'banread-cover-prev' : 'banread-cover-next';
+        target.classList.add(cls);
+        state.coverAnimTimer = setTimeout(function () {
+            if (target && target.classList) {
+                target.classList.remove('banread-cover-next');
+                target.classList.remove('banread-cover-prev');
+            }
+            state.coverAnimTimer = null;
+        }, 240);
+    }
+
     function applyPaginationMode(mode) {
         state.paginationMode = mode || 'SLIDE';
         var renderer = state.view && state.view.renderer;
         if (!renderer) return;
         applyGapMargin();
         var desiredFlow = state.paginationMode === 'VERTICAL_SCROLL' ? 'scrolled' : 'paginated';
-        var desiredAnimated = state.paginationMode !== 'VERTICAL_SCROLL' && state.paginationMode !== 'NONE';
+        // SLIDE uses Foliate's native horizontal slide animation; COVER uses crisp cover-in overlay transition
+        var desiredAnimated = state.paginationMode === 'SLIDE';
         var currentFlow = typeof renderer.getAttribute === 'function' ? renderer.getAttribute('flow') : desiredFlow;
         var currentAnimated = typeof renderer.hasAttribute === 'function' ? renderer.hasAttribute('animated') : desiredAnimated;
+        var currentModeAttr = typeof renderer.getAttribute === 'function' ? renderer.getAttribute('data-pagination-mode') : state.paginationMode;
         if (state.appliedPaginationRenderer === renderer
             && state.appliedPaginationMode === state.paginationMode
             && currentFlow === desiredFlow
-            && currentAnimated === desiredAnimated) {
+            && currentAnimated === desiredAnimated
+            && currentModeAttr === state.paginationMode) {
             return;
         }
         state.appliedPaginationRenderer = renderer;
         state.appliedPaginationMode = state.paginationMode;
         renderer.setAttribute('flow', desiredFlow);
+        renderer.setAttribute('data-pagination-mode', state.paginationMode);
         if (desiredAnimated) {
-            // SLIDE or COVER (no page-curl)
             renderer.setAttribute('animated', '');
         } else {
             renderer.removeAttribute('animated');
+        }
+        if (state.paginationMode === 'COVER') {
+            ensureCoverStyleInjected();
         }
     }
 
@@ -347,11 +400,15 @@
             state.touchDragged = false;
             state.touchStartX = touch.screenX;
             state.touchStartY = touch.screenY;
+            state.touchLastX = touch.screenX;
+            state.touchLastY = touch.screenY;
         }, { passive: true });
         target.addEventListener('touchmove', function (e) {
             if (!state.touchTrackingActive) return;
             var touch = e && e.changedTouches && e.changedTouches[0];
             if (!touch) return;
+            state.touchLastX = touch.screenX;
+            state.touchLastY = touch.screenY;
             var dx = touch.screenX - state.touchStartX;
             var dy = touch.screenY - state.touchStartY;
             if (dx * dx + dy * dy > 36) {
@@ -359,6 +416,7 @@
             }
         }, { passive: true });
         target.addEventListener('touchcancel', function () {
+            state.touchTrackingActive = false;
             state.touchDragged = false;
         }, { passive: true });
     }
@@ -370,12 +428,35 @@
         var origSnap = renderer.snap.bind(renderer);
         renderer.snap = function (vx, vy) {
             if (Date.now() < state.suppressSnapUntil) {
+                state.touchTrackingActive = false;
+                state.touchDragged = false;
                 return;
             }
             if (state.touchTrackingActive && !state.touchDragged) {
+                state.touchTrackingActive = false;
                 return;
             }
-            return origSnap(vx, vy);
+            var effectiveVx = vx;
+            var swipeDirection = null;
+            if (state.touchTrackingActive && state.touchDragged && state.paginationMode !== 'VERTICAL_SCROLL') {
+                var dx = state.touchLastX - state.touchStartX;
+                var dy = state.touchLastY - state.touchStartY;
+                var viewportWidth = resolveViewportInlineSize(renderer);
+                var swipeThresholdPx = Math.max(36, Math.min(72, viewportWidth * 0.14));
+                if (Math.abs(dx) >= swipeThresholdPx && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                    swipeDirection = dx < 0 ? 'next' : 'prev';
+                    var numericVx = (typeof vx === 'number' && Number.isFinite(vx)) ? vx : 0;
+                    if (Math.abs(numericVx) < 0.6) {
+                        effectiveVx = dx < 0 ? 0.65 : -0.65;
+                    }
+                }
+            }
+            state.touchTrackingActive = false;
+            state.touchDragged = false;
+            if (swipeDirection && state.paginationMode === 'COVER') {
+                triggerCoverTransition(swipeDirection);
+            }
+            return origSnap(effectiveVx, vy);
         };
     }
 
@@ -968,13 +1049,21 @@
 
     function prevPage() {
         state.suppressSnapUntil = Date.now() + 450;
+        state.touchTrackingActive = false;
         state.touchDragged = false;
+        if (state.paginationMode === 'COVER') {
+            triggerCoverTransition('prev');
+        }
         if (state.view) return state.view.prev();
     }
 
     function nextPage() {
         state.suppressSnapUntil = Date.now() + 450;
+        state.touchTrackingActive = false;
         state.touchDragged = false;
+        if (state.paginationMode === 'COVER') {
+            triggerCoverTransition('next');
+        }
         if (state.view) return state.view.next();
     }
 
