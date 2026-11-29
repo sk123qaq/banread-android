@@ -186,6 +186,48 @@ class SettingsSyncAndShareViewModelTest {
     }
 
     @Test
+    fun `batch offline export hands every successfully exported package to the share flow`() = runTest {
+        val works = listOf(
+            sampleWorkSummary("B0001", "史记选读", profileId = "history", format = "BCBOOK")
+                .copy(bookSourceSha256 = "a".repeat(64)),
+            sampleWorkSummary("B0002", "汉书选读", profileId = "history", format = "BCBOOK")
+                .copy(bookSourceSha256 = "b".repeat(64)),
+        )
+        val vault = FakeLibraryVault().apply { worksFlow.value = works }
+        val filesRoot = tempFolder.newFolder("batch_share_files")
+        val shareCoord = SyncCoordinatorFactory.createShareCoordinator(
+            context = null,
+            filesRoot = filesRoot,
+            libraryVault = vault,
+            readerEngine = FakeReaderEngine(),
+            companionEngine = FakeCompanionEngine(loadTestProfileRegistry()),
+            secretVault = InMemorySecretVaultAdapter(),
+            deviceId = DeviceId("vm-batch"),
+            ioDispatcher = mainRule.dispatcher,
+        )
+        val vm = SettingsViewModel(
+            aiRuntime = AiRuntimeFactory.createInMemory(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+            shareCoordinator = shareCoord,
+            libraryVault = vault,
+        )
+
+        vm.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE)
+        vm.toggleSelectAllShareBooks()
+        vm.exportOfflinePackageNow()
+
+        val paths = vm.uiState.value.shareSend.pendingSystemSharePaths
+        assertEquals(2, paths.size)
+        assertEquals(2, paths.distinct().size)
+        paths.forEach { path ->
+            assertTrue(path.endsWith(".bcnote"))
+            assertTrue(File(path).isFile)
+        }
+        assertTrue(vm.uiState.value.shareSend.exportedPackagePath in paths)
+    }
+
+    @Test
     fun `ReflowReaderViewModel and PdfReaderViewModel surface non-intrusive RemoteCursorBanner with jump and ignore`() = runTest {
         val workId = WorkId("w_banner")
         val vault = FakeLibraryVault().apply {

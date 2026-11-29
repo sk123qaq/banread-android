@@ -161,7 +161,7 @@ data class ShareSendDialogState(
     val generatedR2Url: String? = null,
     val activeLanSession: LanShareSession? = null,
     val exportedPackagePath: String? = null,
-    val pendingSystemSharePath: String? = null,
+    val pendingSystemSharePaths: List<String> = emptyList(),
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -1013,7 +1013,7 @@ class SettingsViewModel(
                     exportAsBcShare = false,
                     errorMessage = null,
                     exportedPackagePath = null,
-                    pendingSystemSharePath = null,
+                    pendingSystemSharePaths = emptyList(),
                     r2RelayUrlInput = _uiState.value.shareSend.r2RelayUrlInput.ifBlank {
                         syncSnap?.r2RelayConfig?.relayBaseUrl.orEmpty()
                     },
@@ -1030,16 +1030,22 @@ class SettingsViewModel(
             shareSend = _uiState.value.shareSend.copy(
                 isOpen = false,
                 activeLanSession = null,
-                pendingSystemSharePath = null,
+                pendingSystemSharePaths = emptyList(),
                 errorMessage = null,
             ),
         )
     }
 
     fun updateShareSendOptions(transform: (ShareSendDialogState) -> ShareSendDialogState) {
-        val next = transform(_uiState.value.shareSend)
-        _uiState.value = _uiState.value.copy(shareSend = next.copy(errorMessage = null))
+        val previous = _uiState.value.shareSend
+        val next = transform(previous).copy(errorMessage = null)
+        _uiState.value = _uiState.value.copy(shareSend = next)
         refreshShareManifestPreview()
+        val scopeChanged = previous.includeMaps != next.includeMaps ||
+            previous.includeNotes != next.includeNotes ||
+            previous.includeQa != next.includeQa ||
+            previous.includeProgress != next.includeProgress
+        if (scopeChanged) refreshAllBookManifests(_uiState.value.shareWorks)
     }
 
     fun toggleShareBook(workId: WorkId) {
@@ -1316,6 +1322,7 @@ class SettingsViewModel(
             var totalBytes = 0L
             var exportedCount = 0
             var firstError: String? = null
+            val successfulPaths = mutableListOf<String>()
             val failedTitles = mutableListOf<String>()
             val titleById = _uiState.value.shareWorks.associate { it.workId to it.title }
             for ((workId, asBcShare) in selectedPairs) {
@@ -1336,6 +1343,7 @@ class SettingsViewModel(
                         lastPath = res.packageFilePath
                         lastManifest = res.manifest
                         lastSuccessAsBcShare = asBcShare
+                        res.packageFilePath?.let { successfulPaths += it }
                     },
                     onFailure = { err ->
                         failedTitles += titleById[workId] ?: workId.raw
@@ -1355,7 +1363,7 @@ class SettingsViewModel(
                         shareSend = _uiState.value.shareSend.copy(
                             isBusy = false,
                             exportedPackagePath = lastPath,
-                            pendingSystemSharePath = lastPath,
+                            pendingSystemSharePaths = successfulPaths,
                             previewManifest = lastManifest ?: cur.previewManifest,
                             errorMessage = null,
                         ),
@@ -1369,7 +1377,7 @@ class SettingsViewModel(
                         shareSend = _uiState.value.shareSend.copy(
                             isBusy = false,
                             exportedPackagePath = lastPath,
-                            pendingSystemSharePath = null,
+                            pendingSystemSharePaths = successfulPaths,
                             previewManifest = lastManifest ?: cur.previewManifest,
                             errorMessage = "已导出 $exportedCount 本；${failedTitles.size} 本失败：《${failedTitles.joinToString("》《")}》· ${firstError ?: "导出失败"}",
                         ),
@@ -1381,7 +1389,7 @@ class SettingsViewModel(
                     _uiState.value = _uiState.value.copy(
                         shareSend = _uiState.value.shareSend.copy(
                             isBusy = false,
-                            pendingSystemSharePath = null,
+                            pendingSystemSharePaths = emptyList(),
                             errorMessage = firstError ?: "导出离线包失败",
                         ),
                     )
@@ -1390,9 +1398,9 @@ class SettingsViewModel(
         }
     }
 
-    fun consumePendingSystemSharePath() {
+    fun consumePendingSystemSharePaths() {
         _uiState.value = _uiState.value.copy(
-            shareSend = _uiState.value.shareSend.copy(pendingSystemSharePath = null),
+            shareSend = _uiState.value.shareSend.copy(pendingSystemSharePaths = emptyList()),
         )
     }
 

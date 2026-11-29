@@ -1,5 +1,6 @@
 package app.banread.app.ui.settings
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -135,21 +136,37 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(state.shareSend.pendingSystemSharePath) {
-        val path = state.shareSend.pendingSystemSharePath ?: return@LaunchedEffect
-        val file = File(path)
-        if (file.isFile) {
+    LaunchedEffect(state.shareSend.pendingSystemSharePaths) {
+        val paths = state.shareSend.pendingSystemSharePaths
+        if (paths.isEmpty()) return@LaunchedEffect
+        val uris = paths.mapNotNull { path ->
+            val file = File(path)
+            if (!file.isFile) return@mapNotNull null
             runCatching {
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/octet-stream"
-                    putExtra(Intent.EXTRA_STREAM, uri)
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrNull()
+        }
+        if (uris.isNotEmpty()) {
+            runCatching {
+                val multiple = uris.size > 1
+                val sendIntent = Intent(
+                    if (multiple) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND,
+                ).apply {
+                    type = if (multiple) "*/*" else "application/octet-stream"
+                    if (multiple) {
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                        clipData = ClipData.newRawUri("banread_share", uris.first()).apply {
+                            uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+                        }
+                    } else {
+                        putExtra(Intent.EXTRA_STREAM, uris.first())
+                    }
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(Intent.createChooser(sendIntent, "分享伴读资料包"))
             }
         }
-        viewModel.consumePendingSystemSharePath()
+        viewModel.consumePendingSystemSharePaths()
     }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
