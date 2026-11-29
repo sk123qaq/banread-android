@@ -483,9 +483,9 @@ private fun BanReadAppRoot(
                     val pinAnchor = ReadingAnchor.BlockOffset(
                         ordinal = ordinal,
                         blockId = blockId,
-                        startOffset = 0,
-                        endOffset = 0,
-                        excerpt = "",
+                        charStart = 0,
+                        charEnd = 0,
+                        snippet = "",
                     )
                     val existingVm = companionVm
                     if (existingVm != null) {

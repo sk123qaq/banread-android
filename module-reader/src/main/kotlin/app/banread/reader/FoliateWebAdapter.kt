@@ -450,7 +450,7 @@ class FoliateWebAdapter(
 
         @JavascriptInterface
         fun onCompanionPinClicked(payloadJson: String) {
-            if (!isLive(owner)) return
+            if (!isLive(webView)) return
             runCatching {
                 val dto = json.decodeFromString(JsCompanionPinClickPayload.serializer(), payloadJson)
                 if (Regex("^B\\d+$").matches(dto.blockId)) {

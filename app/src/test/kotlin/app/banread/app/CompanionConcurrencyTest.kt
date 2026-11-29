@@ -394,6 +394,56 @@ class CompanionConcurrencyTest {
 
     private fun MarkdownReadCard(caption: String, markdown: String) =
         AuditedArtifact.MarkdownReadCard(caption = caption, markdown = markdown)
+    @Test
+    fun `pauseActiveTool cancels running job, preserves partial state, and background completion sets unread flag`() = runTest {
+        val s = subject()
+        s.vm.openSheet(workId, ChapterOrdinal(1))
+        val tool = s.vm.uiState.value.activeToolId
+
+        s.vm.startActiveTool()
+        assertTrue(s.vm.uiState.value.isRunningTool)
+        assertEquals(1, s.vm.uiState.value.runningTaskCount)
+
+        s.vm.pauseActiveTool()
+        assertFalse(s.vm.uiState.value.isRunningTool)
+        assertTrue(s.vm.uiState.value.isPausedTool)
+        assertEquals(0, s.vm.uiState.value.runningTaskCount)
+
+        // Restart, close sheet to background, then complete -> sets hasUnreadBackgroundCompletion
+        s.vm.startActiveTool(forceRefresh = true)
+        assertTrue(s.vm.uiState.value.isRunningTool)
+        s.vm.setDetent(CompanionDetent.CLOSED)
+        s.engine.release(tool)
+
+        assertTrue(s.vm.uiState.value.hasUnreadBackgroundCompletion)
+        assertEquals(0, s.vm.uiState.value.runningTaskCount)
+
+        // Reopening clears unread completion flag
+        s.vm.setDetent(CompanionDetent.HALF)
+        assertFalse(s.vm.uiState.value.hasUnreadBackgroundCompletion)
+    }
+
+    @Test
+    fun `selection scope separates tools from chapter scope and ask does not auto-trigger tool`() = runTest {
+        val s = subject()
+        val anchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "跨段选中内容")
+        s.vm.openSheet(
+            workId = workId,
+            currentOrdinal = ChapterOrdinal(1),
+            selectionAnchor = anchor,
+            selectedText = "跨段选中内容",
+            initialToolId = ToolId("ask"),
+            selectedBlockIds = listOf(BlockId("B01"), BlockId("B02")),
+        )
+
+        assertEquals(CompanionScopeChoice.SELECTION, s.vm.uiState.value.scopeChoice)
+        assertEquals(listOf(BlockId("B01"), BlockId("B02")), s.vm.uiState.value.selectedBlockIds)
+        assertEquals(ToolId("ask"), s.vm.uiState.value.activeToolId)
+        assertEquals(0, s.engine.runToolRequests.size)
+        assertFalse(s.vm.uiState.value.tools.any { it.toolId == ToolId("chapter_map") })
+        assertTrue(s.vm.uiState.value.tools.any { it.toolId == ToolId("ask") })
+    }
+
 }
 
 internal class GatedCompanionEngine(
@@ -492,53 +542,4 @@ internal class GatedCompanionEngine(
         includeQa: Boolean,
     ): SharedCompanionPayload = SharedCompanionPayload()
 
-    @Test
-    fun `pauseActiveTool cancels running job, preserves partial state, and background completion sets unread flag`() = runTest {
-        val s = subject()
-        s.vm.openSheet(workId, ChapterOrdinal(1))
-        val tool = s.vm.uiState.value.activeToolId
-
-        s.vm.startActiveTool()
-        assertTrue(s.vm.uiState.value.isRunningTool)
-        assertEquals(1, s.vm.uiState.value.runningTaskCount)
-
-        s.vm.pauseActiveTool()
-        assertFalse(s.vm.uiState.value.isRunningTool)
-        assertTrue(s.vm.uiState.value.isPausedTool)
-        assertEquals(0, s.vm.uiState.value.runningTaskCount)
-
-        // Restart, close sheet to background, then complete -> sets hasUnreadBackgroundCompletion
-        s.vm.startActiveTool(forceRefresh = true)
-        assertTrue(s.vm.uiState.value.isRunningTool)
-        s.vm.setDetent(CompanionDetent.CLOSED)
-        s.engine.release(tool)
-
-        assertTrue(s.vm.uiState.value.hasUnreadBackgroundCompletion)
-        assertEquals(0, s.vm.uiState.value.runningTaskCount)
-
-        // Reopening clears unread completion flag
-        s.vm.setDetent(CompanionDetent.HALF)
-        assertFalse(s.vm.uiState.value.hasUnreadBackgroundCompletion)
-    }
-
-    @Test
-    fun `selection scope separates tools from chapter scope and ask does not auto-trigger tool`() = runTest {
-        val s = subject()
-        val anchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "跨段选中内容")
-        s.vm.openSheet(
-            workId = workId,
-            currentOrdinal = ChapterOrdinal(1),
-            selectionAnchor = anchor,
-            selectedText = "跨段选中内容",
-            initialToolId = ToolId("ask"),
-            selectedBlockIds = listOf(BlockId("B01"), BlockId("B02")),
-        )
-
-        assertEquals(CompanionScopeChoice.SELECTION, s.vm.uiState.value.scopeChoice)
-        assertEquals(listOf(BlockId("B01"), BlockId("B02")), s.vm.uiState.value.selectedBlockIds)
-        assertEquals(ToolId("ask"), s.vm.uiState.value.activeToolId)
-        assertEquals(0, s.engine.runToolRequests.size)
-        assertFalse(s.vm.uiState.value.tools.any { it.toolId == ToolId("chapter_map") })
-        assertTrue(s.vm.uiState.value.tools.any { it.toolId == ToolId("ask") })
-    }
 }
