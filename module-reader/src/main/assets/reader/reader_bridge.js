@@ -462,9 +462,23 @@
         };
     }
 
+    // 自绘浮层（钉住 chip 等）上的触摸要先告诉原生，翻页热区才能让位；
+    // 否则同一次点击既触发浮层动作、又触发翻页（ACTION_UP 早于 JS click）。
+    function trackOverlayTouches(target) {
+        if (!target || target.__banreadOverlayTouchTracked || typeof target.addEventListener !== 'function') return;
+        target.__banreadOverlayTouchTracked = true;
+        target.addEventListener('touchstart', function (ev) {
+            var node = ev && ev.target;
+            if (!node || typeof node.closest !== 'function') return;
+            if (!node.closest('[data-banread-overlay-touch]')) return;
+            notifyNative('onReaderOverlayTouch', '');
+        }, { capture: true, passive: true });
+    }
+
     function attachDocListeners(doc, index) {
         if (!doc) return;
         trackTouchListeners(doc);
+        trackOverlayTouches(doc);
         var scheduleSelectionEmit = function () {
             if (state.selectionTimer) clearTimeout(state.selectionTimer);
             state.selectionTimer = setTimeout(function () {
@@ -607,6 +621,7 @@
                     var btn = doc.createElement('button');
                     btn.type = 'button';
                     btn.className = 'companion-pin-chip';
+                    btn.setAttribute('data-banread-overlay-touch', 'pin');
                     btn.textContent = '✦ ' + String(chip.label || '伴读');
                     btn.addEventListener('click', function (ev) {
                         ev.preventDefault();

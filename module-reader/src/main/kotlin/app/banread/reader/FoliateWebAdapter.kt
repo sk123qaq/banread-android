@@ -63,6 +63,17 @@ class FoliateWebAdapter(
     private val _companionPinEvents = MutableSharedFlow<CompanionPinClickEvent>(extraBufferCapacity = 16)
     val companionPinEvents: Flow<CompanionPinClickEvent> = _companionPinEvents.asSharedFlow()
 
+    private val overlayTouchAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /**
+     * 自绘浮层（钉住 chip 等）上的最近一次触摸是否不早于 [sinceMs]。
+     * 翻页热区据此让位：同一次点击不能既触发浮层动作又翻页。
+     */
+    fun overlayTouchedSince(sinceMs: Long): Boolean {
+        val stamp = overlayTouchAtMs.get()
+        return stamp != 0L && stamp >= sinceMs
+    }
+
     private val stateLock = Any()
 
     private data class StyleDispatchKey(
@@ -465,6 +476,12 @@ class FoliateWebAdapter(
             }.onFailure { err ->
                 Log.w(TAG, "Failed to parse companion pin payload: ${err.message}")
             }
+        }
+
+        @JavascriptInterface
+        fun onReaderOverlayTouch(unused: String) {
+            // JS 触摸监听器在 WebView 线程回调，翻页判定在主线程读取，用原子量传递。
+            overlayTouchAtMs.set(System.currentTimeMillis())
         }
 
         @JavascriptInterface
