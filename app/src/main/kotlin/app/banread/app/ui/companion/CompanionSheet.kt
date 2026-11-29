@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,9 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -45,7 +43,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +65,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,7 +73,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.banread.app.reader.VizHostController
-import app.banread.app.ui.components.BanReadSeal
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.ClickableBlockMarkdownText
 import app.banread.app.ui.components.CompactActionButton
@@ -88,7 +85,7 @@ import app.banread.model.AuditedArtifact
 import app.banread.model.BlockId
 import app.banread.model.ExtItem
 import app.banread.model.Provenance
-import kotlinx.coroutines.launch
+import app.banread.model.ToolId
 
 @Composable
 fun CompanionSheetOverlay(
@@ -117,8 +114,8 @@ fun CompanionSheetOverlay(
 
         val targetFraction = when (state.detent) {
             CompanionDetent.CLOSED -> 0f
-            CompanionDetent.PEEK -> 0.22f
-            CompanionDetent.HALF -> 0.56f
+            CompanionDetent.PEEK -> 0.20f
+            CompanionDetent.HALF -> 0.62f
             CompanionDetent.FULL -> 0.92f
         }
         var isDragging by remember { mutableStateOf(false) }
@@ -145,7 +142,7 @@ fun CompanionSheetOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (palette.isEink) 0.12f else 0.24f))
+                    .background(Color.Black.copy(alpha = if (palette.isEink) 0.12f else 0.22f))
                     .clickable { viewModel.setDetent(CompanionDetent.PEEK) },
             )
         }
@@ -156,7 +153,7 @@ fun CompanionSheetOverlay(
                 .fillMaxWidth()
                 .height(animatedHeight),
             color = palette.paper,
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             border = BorderStroke(palette.borderWidth, palette.lineStrong),
             shadowElevation = if (palette.isEink) 0.dp else 10.dp,
         ) {
@@ -175,7 +172,7 @@ fun CompanionSheetOverlay(
                         val ratio = dragHeightPx / totalHeightPx
                         val nextDetent = when {
                             ratio < 0.36f -> CompanionDetent.PEEK
-                            ratio < 0.74f -> CompanionDetent.HALF
+                            ratio < 0.76f -> CompanionDetent.HALF
                             else -> CompanionDetent.FULL
                         }
                         viewModel.setDetent(nextDetent)
@@ -185,31 +182,31 @@ fun CompanionSheetOverlay(
                     onCloseClick = { viewModel.setDetent(CompanionDetent.CLOSED) },
                 )
 
-                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-
                 if (state.detent != CompanionDetent.PEEK) {
-                    CompanionScopeStrip(
-                        state = state,
-                        onSelectScope = viewModel::selectScope,
-                        onJumpToBlock = viewModel::jumpToBlock,
-                    )
-
-                    CompanionToolStrip(
-                        tools = state.tools,
-                        activeToolId = state.activeToolId,
-                        onSelectTool = { viewModel.selectTool(it) },
-                    )
-
-                    HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                    if (state.scopeChoice == CompanionScopeChoice.SELECTION && state.selectedText.isNotBlank()) {
+                        CompanionSelectionBanner(
+                            state = state,
+                            onSelectChapter = { viewModel.selectScope(CompanionScopeChoice.CHAPTER) },
+                            onJumpToBlock = viewModel::jumpToBlock,
+                        )
+                    }
 
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        CompanionToolMatrix(
+                            tools = state.tools,
+                            activeToolId = state.activeToolId,
+                            readyToolIds = state.readyToolIds,
+                            runningToolIds = state.runningToolIds,
+                            onSelectTool = { viewModel.selectTool(it) },
+                        )
+
                         CompanionStageBody(
                             state = state,
                             vizHostController = vizHostController,
@@ -219,6 +216,7 @@ fun CompanionSheetOverlay(
                             onPauseTool = viewModel::pauseActiveTool,
                             onBackgroundRun = { viewModel.setDetent(CompanionDetent.CLOSED) },
                             onRetryTool = { viewModel.startActiveTool(forceRefresh = true) },
+                            onSwitchToSelection = { viewModel.selectScope(CompanionScopeChoice.SELECTION) },
                         )
 
                         state.qaMessages.forEach { msg ->
@@ -238,13 +236,12 @@ fun CompanionSheetOverlay(
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .clickable { viewModel.setDetent(CompanionDetent.HALF) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val toolLabel = state.tools.firstOrNull { it.toolId == state.activeToolId }?.label ?: "伴读"
                         Text(
-                            text = "当前：$toolLabel · 点击或上拉展开伴读面板",
+                            text = "第 ${state.currentChapterOrdinal.value} 章 · ${state.readyToolIds.size}/${state.tools.size} 项已就绪",
                             color = palette.ink2,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -307,7 +304,7 @@ private fun CompanionDragHandleHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.surface)
+            .background(palette.paper)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { latestOnDragStart() },
@@ -316,13 +313,13 @@ private fun CompanionDragHandleHeader(
                     onDragCancel = { latestOnDragEnd() },
                 )
             }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .width(36.dp)
-                .height(4.dp)
+                .width(34.dp)
+                .height(3.5.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(palette.lineStrong),
         )
@@ -337,39 +334,88 @@ private fun CompanionDragHandleHeader(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                BanReadSeal(size = 20.dp)
-                SingleLinePill(
-                    text = "$badgeLabel ▾",
-                    containerColor = palette.cinnabarSoft,
-                    contentColor = palette.cinnabar,
-                    borderColor = palette.cinnabar,
-                    onClick = onPerspectiveClick,
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onPerspectiveClick)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        color = palette.ink,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "▾",
+                        color = palette.ink3,
+                        fontSize = 11.sp,
+                    )
+                }
+                Surface(
+                    color = palette.surfaceSubtle,
+                    shape = RoundedCornerShape(6.dp),
+                ) {
+                    Text(
+                        text = "第 ${state.currentChapterOrdinal.value} 章",
+                        color = palette.ink3,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                listOf(
-                    CompanionDetent.PEEK to "20%",
-                    CompanionDetent.HALF to "55%",
-                    CompanionDetent.FULL to "92%",
-                ).forEach { (detent, label) ->
-                    val active = state.detent == detent
-                    SingleLinePill(
-                        text = label,
-                        containerColor = if (active) palette.ink else palette.surfaceSubtle,
-                        contentColor = if (active) palette.surface else palette.ink2,
-                        borderColor = if (active) palette.ink else palette.line,
-                        onClick = { onSnapClick(detent) },
-                    )
+                Surface(
+                    color = palette.surfaceSubtle,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        listOf(
+                            CompanionDetent.PEEK to "20%",
+                            CompanionDetent.HALF to "55%",
+                            CompanionDetent.FULL to "92%",
+                        ).forEach { (detent, label) ->
+                            val active = state.detent == detent
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (active) palette.surface else Color.Transparent)
+                                    .clickable { onSnapClick(detent) }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) palette.ink else palette.ink3,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
                 }
                 IconButton(onClick = onCloseClick, modifier = Modifier.size(28.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "收起伴读抽屉",
-                        tint = palette.ink2,
+                        tint = palette.ink3,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -378,148 +424,178 @@ private fun CompanionDragHandleHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompanionScopeStrip(
+private fun CompanionSelectionBanner(
     state: CompanionUiState,
-    onSelectScope: (CompanionScopeChoice) -> Unit,
+    onSelectChapter: () -> Unit,
     onJumpToBlock: (BlockId) -> Unit,
 ) {
     val palette = BanReadTheme.palette
-    if (state.scopeChoice == CompanionScopeChoice.SELECTION && state.selectedText.isNotBlank()) {
-        val blockLabel = when {
-            state.selectedBlockIds.size > 1 ->
-                "跨 ${state.selectedBlockIds.size} 段 [${state.selectedBlockIds.first().value}–${state.selectedBlockIds.last().value}]"
-            state.selectedBlockIds.size == 1 -> "[${state.selectedBlockIds.first().value}]"
-            else -> "所选内容"
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(palette.surfaceSubtle)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "选文精读 · $blockLabel（${state.selectedText.length} 字）",
-                    color = palette.indigo,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val primaryBlock = state.selectedBlockIds.firstOrNull()
-                    if (primaryBlock != null) {
-                        SingleLinePill(
-                            text = "↗ 定位原文",
-                            containerColor = palette.surface,
-                            contentColor = palette.indigo,
-                            borderColor = palette.indigo,
-                            onClick = { onJumpToBlock(primaryBlock) },
-                        )
-                    }
-                    SingleLinePill(
-                        text = "切到章节",
-                        containerColor = palette.surface,
-                        contentColor = palette.ink2,
-                        borderColor = palette.lineStrong,
-                        onClick = { onSelectScope(CompanionScopeChoice.CHAPTER) },
-                    )
-                }
-            }
-            Text(
-                text = "“${state.selectedText.take(160)}${if (state.selectedText.length > 160) "…" else ""}”",
-                color = palette.ink2,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        return
+    val blockLabel = when {
+        state.selectedBlockIds.size > 1 ->
+            "跨 ${state.selectedBlockIds.size} 段 [${state.selectedBlockIds.first().value}–${state.selectedBlockIds.last().value}]"
+        state.selectedBlockIds.size == 1 -> "[${state.selectedBlockIds.first().value}]"
+        else -> "所选内容"
     }
-
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.surfaceSubtle)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf(CompanionScopeChoice.CHAPTER, CompanionScopeChoice.FULL_BOOK).forEach { choice ->
-                val selected = state.scopeChoice == choice
+            Text(
+                text = "选文精读 · $blockLabel（${state.selectedText.length} 字）",
+                color = palette.indigo,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val primaryBlock = state.selectedBlockIds.firstOrNull()
+                if (primaryBlock != null) {
+                    SingleLinePill(
+                        text = "↗ 定位原文",
+                        containerColor = palette.surface,
+                        contentColor = palette.indigo,
+                        borderColor = palette.indigo,
+                        onClick = { onJumpToBlock(primaryBlock) },
+                    )
+                }
                 SingleLinePill(
-                    text = if (choice == CompanionScopeChoice.CHAPTER) {
-                        "本章 · 第 ${state.currentChapterOrdinal.value} 章"
-                    } else {
-                        choice.labelZh
-                    },
-                    containerColor = if (selected) palette.cinnabar else palette.surface,
-                    contentColor = if (selected) Color.White else palette.ink,
-                    borderColor = if (selected) palette.cinnabar else palette.lineStrong,
-                    onClick = { onSelectScope(choice) },
+                    text = "切到章节",
+                    containerColor = palette.surface,
+                    contentColor = palette.ink2,
+                    borderColor = palette.lineStrong,
+                    onClick = onSelectChapter,
                 )
             }
         }
-        if (state.selectedText.isNotBlank()) {
-            SingleLinePill(
-                text = "切到选文",
-                containerColor = palette.surface,
-                contentColor = palette.indigo,
-                borderColor = palette.indigo,
-                onClick = { onSelectScope(CompanionScopeChoice.SELECTION) },
-            )
-        }
+        Text(
+            text = "“${state.selectedText.take(160)}${if (state.selectedText.length > 160) "…" else ""}”",
+            color = palette.ink2,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-private fun CompanionToolStrip(
+private fun CompanionToolMatrix(
     tools: List<CompanionToolItem>,
-    activeToolId: app.banread.model.ToolId,
-    onSelectTool: (app.banread.model.ToolId) -> Unit,
+    activeToolId: ToolId,
+    readyToolIds: Set<ToolId>,
+    runningToolIds: Set<ToolId>,
+    onSelectTool: (ToolId) -> Unit,
 ) {
     val palette = BanReadTheme.palette
-    LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.surface)
-            .padding(vertical = 8.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val columns = 3
+    val rows = tools.chunked(columns)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(tools, key = { it.toolId.raw }) { tool ->
-            val selected = tool.toolId == activeToolId
-            val displayLabel = if (tool.isCrossSearch) "🔒 ${tool.label}" else tool.label
-            SingleLinePill(
-                text = displayLabel,
-                containerColor = when {
-                    selected -> palette.cinnabar
-                    tool.isCrossSearch -> palette.surfaceSubtle
-                    else -> palette.surface
-                },
-                contentColor = when {
-                    selected -> Color.White
-                    tool.isCrossSearch -> palette.ink3
-                    else -> palette.ink
-                },
-                borderColor = if (selected) palette.cinnabar else palette.lineStrong,
-                onClick = { onSelectTool(tool.toolId) },
-            )
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                rowItems.forEach { tool ->
+                    val selected = tool.toolId == activeToolId
+                    val isReady = tool.toolId in readyToolIds
+                    val isRunning = tool.toolId in runningToolIds
+                    val bgColor = if (selected) palette.ink else palette.surface
+                    val fgColor = if (selected) palette.surface else palette.ink
+                    val borderColor = when {
+                        selected -> palette.ink
+                        isReady -> palette.pine.copy(alpha = 0.45f)
+                        else -> palette.line
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(64.dp)
+                            .clickable { onSelectTool(tool.toolId) },
+                        color = bgColor,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(palette.borderWidth, borderColor),
+                        shadowElevation = 0.dp,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                        ) {
+                            if (isReady || isRunning) {
+                                val dotColor = when {
+                                    isRunning -> palette.amber
+                                    selected && !palette.isDark -> Color(0xFF6EE7B7)
+                                    else -> palette.pine
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = toolGlyph(tool.toolId.raw),
+                                    color = if (selected) fgColor else if (isReady) palette.pine else palette.ink2,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = tool.label,
+                                    color = fgColor,
+                                    fontSize = 10.8.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    lineHeight = 13.5.sp,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                repeat(columns - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
         }
     }
+}
+
+private fun toolGlyph(toolId: String): String = when (toolId) {
+    "chapter_map" -> "◎"
+    "causal_loop", "historical_causality", "system_flow", "flow_swimlane" -> "↻"
+    "concept_matrix", "element_matrix", "quadrant_matrix", "term_contrast" -> "⊞"
+    "metric_chart", "sensitivity_chart", "tension_curve", "parallel_timeline" -> "∿"
+    "relation_graph", "power_hierarchy", "lineage_dag", "derivation_dag", "argument_map", "decision_tree" -> "❖"
+    "spatial_route" -> "⌖"
+    "method_audit", "boundary_check", "counterexample_lab", "critique" -> "⌕"
+    "actor_incentives", "sparring_dossier", "compare_context" -> "⚖"
+    "checklist", "historical_dossier", "concept_glossary", "craft_notes" -> "≡"
+    "explain", "translate", "ask" -> "✦"
+    else -> "◇"
 }
 
 @Composable
@@ -532,6 +608,7 @@ private fun CompanionStageBody(
     onPauseTool: () -> Unit,
     onBackgroundRun: () -> Unit,
     onRetryTool: () -> Unit,
+    onSwitchToSelection: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
     val vizViewportHeight = remember(state.vizContentHeightDp) {
@@ -567,7 +644,7 @@ private fun CompanionStageBody(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "「${failure.featureName}」属于跨书全库检索工具，需要连接桌面伴读网关后方可使用（当前离线拦截，消耗 0 LLM Token）。离线状态下您仍可查看本地单书图谱、大纲与自由问答。",
+                        text = "「${failure.featureName}」需要连接桌面伴读网关后方可使用。",
                         color = palette.ink2,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
@@ -577,7 +654,7 @@ private fun CompanionStageBody(
             else -> {
                 BanReadSurfaceCard {
                     Text(
-                        text = "伴读生成未完成",
+                        text = "生成未完成",
                         color = palette.danger,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
@@ -608,14 +685,9 @@ private fun CompanionStageBody(
         if (state.qaMessages.isEmpty()) {
             BanReadSurfaceCard {
                 Text(
-                    text = if (state.scopeChoice == CompanionScopeChoice.SELECTION) {
-                        "已锁定所选原文上下文，可在下方直接输入问题进行自由追问。"
-                    } else {
-                        "可在下方输入框针对当前章节或全书内容自由追问。"
-                    },
+                    text = "在下方输入框直接追问",
                     color = palette.ink2,
                     fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
                 )
             }
         }
@@ -623,6 +695,7 @@ private fun CompanionStageBody(
     }
 
     if (state.isRunningTool) {
+        val activeLabel = state.tools.firstOrNull { it.toolId == state.activeToolId }?.label ?: "伴读分析"
         BanReadSurfaceCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -632,6 +705,7 @@ private fun CompanionStageBody(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(15.dp),
@@ -639,10 +713,12 @@ private fun CompanionStageBody(
                         color = palette.cinnabar,
                     )
                     Text(
-                        text = "正在生成伴读内容…",
-                        color = palette.ink2,
+                        text = "正在生成「$activeLabel」…",
+                        color = palette.ink,
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -654,7 +730,7 @@ private fun CompanionStageBody(
                         onClick = onPauseTool,
                     )
                     SingleLinePill(
-                        text = "后台生成",
+                        text = "后台",
                         containerColor = palette.surfaceSubtle,
                         contentColor = palette.ink2,
                         borderColor = palette.lineStrong,
@@ -681,13 +757,13 @@ private fun CompanionStageBody(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "已暂停生成",
+                    text = "已暂停",
                     color = palette.amber,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                 )
                 SingleLinePill(
-                    text = "▶ 重新生成",
+                    text = "✦ 重新生成",
                     containerColor = palette.cinnabar,
                     contentColor = Color.White,
                     borderColor = palette.cinnabar,
@@ -707,26 +783,59 @@ private fun CompanionStageBody(
 
     if (state.activeArtifact == null) {
         val activeLabel = state.tools.firstOrNull { it.toolId == state.activeToolId }?.label ?: "伴读分析"
-        BanReadSurfaceCard {
-            Text(
-                text = activeLabel,
-                color = palette.ink,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.5.sp,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "当前范围尚未生成「$activeLabel」。点击下方按钮手动开始生成，可随时暂停或收起转后台。",
-                color = palette.ink2,
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-            )
-            Spacer(Modifier.height(10.dp))
-            CompactActionButton(
-                label = "▶ 开始生成",
-                primary = true,
-                onClick = onStartTool,
-            )
+        BanReadSurfaceCard(padding = PaddingValues(horizontal = 16.dp, vertical = 22.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceSubtle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = toolGlyph(state.activeToolId.raw),
+                        color = palette.ink2,
+                        fontSize = 18.sp,
+                    )
+                }
+                Text(
+                    text = activeLabel,
+                    color = palette.ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        modifier = Modifier.clickable(onClick = onStartTool),
+                        color = palette.cinnabar,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = "✦ 开始生成",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        )
+                    }
+                    if (state.selectedText.isNotBlank() && state.scopeChoice != CompanionScopeChoice.SELECTION) {
+                        SingleLinePill(
+                            text = "切到选文",
+                            containerColor = palette.surfaceSubtle,
+                            contentColor = palette.indigo,
+                            borderColor = palette.lineStrong,
+                            onClick = onSwitchToSelection,
+                        )
+                    }
+                }
+            }
         }
         return
     }
@@ -735,7 +844,7 @@ private fun CompanionStageBody(
         is AuditedArtifact.StructuredDiagram,
         is AuditedArtifact.FallbackList,
         -> {
-            BanReadSurfaceCard(padding = PaddingValues(8.dp)) {
+            BanReadSurfaceCard(padding = PaddingValues(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -752,13 +861,22 @@ private fun CompanionStageBody(
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(6.dp))
-                    SingleLinePill(
-                        text = "全屏",
-                        containerColor = palette.surfaceSubtle,
-                        contentColor = palette.cinnabar,
-                        borderColor = palette.cinnabar,
-                        onClick = onOpenFullscreen,
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        SingleLinePill(
+                            text = "重生成",
+                            containerColor = palette.surfaceSubtle,
+                            contentColor = palette.ink2,
+                            borderColor = palette.line,
+                            onClick = onRetryTool,
+                        )
+                        SingleLinePill(
+                            text = "全屏",
+                            containerColor = palette.cinnabarSoft,
+                            contentColor = palette.cinnabar,
+                            borderColor = palette.cinnabar,
+                            onClick = onOpenFullscreen,
+                        )
+                    }
                 }
                 if (artifact.readingNote.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
@@ -813,18 +931,33 @@ private fun CompanionStageBody(
             ExtensionDossierCard(
                 artifact = artifact,
                 onJumpToBlock = onJumpToBlock,
+                onRetry = onRetryTool,
             )
         }
 
         is AuditedArtifact.MarkdownReadCard -> {
             BanReadSurfaceCard {
-                Text(
-                    text = artifact.caption,
-                    color = palette.ink,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = artifact.caption,
+                        color = palette.ink,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SingleLinePill(
+                        text = "重生成",
+                        containerColor = palette.surfaceSubtle,
+                        contentColor = palette.ink2,
+                        borderColor = palette.line,
+                        onClick = onRetryTool,
+                    )
+                }
                 if (artifact.readingNote.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -841,15 +974,7 @@ private fun CompanionStageBody(
             }
         }
 
-        null -> {
-            BanReadSurfaceCard {
-                Text(
-                    text = "选择上方工具或输入追问开始伴读",
-                    color = palette.ink3,
-                    fontSize = 12.5.sp,
-                )
-            }
-        }
+        null -> Unit
     }
 }
 
@@ -905,16 +1030,31 @@ private fun ThinkingCollapsibleCard(thinkingText: String) {
 private fun ExtensionDossierCard(
     artifact: AuditedArtifact.ExtensionDossier,
     onJumpToBlock: (BlockId) -> Unit,
+    onRetry: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
     BanReadSurfaceCard {
-        Text(
-            text = artifact.caption,
-            color = palette.ink,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.5.sp,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = artifact.caption,
+                color = palette.ink,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.5.sp,
+                modifier = Modifier.weight(1f),
+            )
+            SingleLinePill(
+                text = "重生成",
+                containerColor = palette.surfaceSubtle,
+                contentColor = palette.ink2,
+                borderColor = palette.line,
+                onClick = onRetry,
+            )
+        }
         if (artifact.readingNote.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(text = artifact.readingNote, color = palette.ink3, fontSize = 11.5.sp)
@@ -1081,29 +1221,29 @@ private fun CompanionQaInputBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(38.dp),
+                        .height(36.dp),
                     color = palette.paper,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, palette.lineStrong),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, palette.line),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (inputText.isEmpty()) {
                             Text(
-                                text = "基于当前视角继续追问…",
+                                text = "继续追问本章…",
                                 color = palette.ink3,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1118,18 +1258,29 @@ private fun CompanionQaInputBar(
                         )
                     }
                 }
-                CompactActionButton(
-                    label = "发送",
-                    primary = true,
-                    enabled = inputText.isNotBlank(),
-                    onClick = {
-                        val q = inputText.trim()
-                        if (q.isNotEmpty()) {
-                            inputText = ""
-                            onSubmit(q)
-                        }
-                    },
-                )
+                val canSend = inputText.isNotBlank()
+                Surface(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clickable(enabled = canSend) {
+                            val q = inputText.trim()
+                            if (q.isNotEmpty()) {
+                                inputText = ""
+                                onSubmit(q)
+                            }
+                        },
+                    color = if (canSend) palette.ink else palette.surfaceSubtle,
+                    shape = CircleShape,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "↑",
+                            color = if (canSend) palette.surface else palette.ink3,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
         }
     }

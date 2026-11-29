@@ -2,14 +2,12 @@ package app.banread.app.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.FileProvider
-import app.banread.sync.CloudSyncBackend
-import app.banread.sync.ShareChannel
-import java.io.File
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,20 +25,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
@@ -50,7 +48,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import app.banread.app.ui.components.BanReadBottomNav
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
@@ -73,8 +74,17 @@ import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ProviderSummary
 import app.banread.model.ReaderTheme
+import app.banread.sync.CloudSyncBackend
+import app.banread.sync.ShareChannel
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private enum class SettingsSubPage {
+    MAIN,
+    MODELS,
+    SYNC,
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +96,11 @@ fun SettingsScreen(
     val palette = BanReadTheme.palette
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var subPage by remember { mutableStateOf(SettingsSubPage.MAIN) }
+
+    BackHandler(enabled = subPage != SettingsSubPage.MAIN) {
+        subPage = SettingsSubPage.MAIN
+    }
 
     LaunchedEffect(state.shareSend.pendingSystemSharePath) {
         val path = state.shareSend.pendingSystemSharePath ?: return@LaunchedEffect
@@ -142,383 +157,86 @@ fun SettingsScreen(
         containerColor = palette.paper,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            BanReadTopBar(
-                title = "设置中心",
-                showSeal = true,
-                actions = {
-                    SmallIconPillButton(
-                        label = "添加模型",
-                        icon = IconAdd,
-                        onClick = viewModel::openAddByokDialog,
+            when (subPage) {
+                SettingsSubPage.MAIN -> {
+                    BanReadTopBar(
+                        title = "设置",
+                        showSeal = false,
                     )
-                },
-            )
+                }
+                SettingsSubPage.MODELS -> {
+                    BanReadTopBar(
+                        title = "AI 模型",
+                        onBack = { subPage = SettingsSubPage.MAIN },
+                        actions = {
+                            SmallIconPillButton(
+                                label = "添加",
+                                icon = IconAdd,
+                                onClick = viewModel::openAddByokDialog,
+                            )
+                        },
+                    )
+                }
+                SettingsSubPage.SYNC -> {
+                    BanReadTopBar(
+                        title = "桌面与云同步",
+                        onBack = { subPage = SettingsSubPage.MAIN },
+                    )
+                }
+            }
         },
         bottomBar = {
-            BanReadBottomNav(
-                activeTab = MainTab.SETTINGS,
-                onSelectTab = { tab ->
-                    if (tab == MainTab.BOOKSHELF) onOpenBookshelf()
-                },
-            )
+            if (subPage == SettingsSubPage.MAIN) {
+                BanReadBottomNav(
+                    activeTab = MainTab.SETTINGS,
+                    onSelectTab = { tab ->
+                        if (tab == MainTab.BOOKSHELF) onOpenBookshelf()
+                    },
+                )
+            }
         },
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "byok_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "BYOK 模型与加密密钥库",
-                            color = palette.ink,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                        )
-                        Text(
-                            text = "右滑卡片可移除（5 秒内支持撤销）",
-                            color = palette.ink3,
-                            fontSize = 11.5.sp,
-                        )
-                    }
-                    SingleLinePill(
-                        text = "Tink + Keystore",
-                        containerColor = palette.pineSoft,
-                        contentColor = palette.pine,
-                        borderColor = palette.pine,
-                    )
-                }
+        when (subPage) {
+            SettingsSubPage.MAIN -> {
+                SettingsMainContent(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onOpenScanReceive = { viewModel.openShareReceiveDialog() },
+                    onOpenQrShare = { viewModel.openShareSendDialog(ShareChannel.R2_RELAY, SharePresentationMode.QR) },
+                    onOpenLinkShare = { viewModel.openShareSendDialog(ShareChannel.R2_RELAY, SharePresentationMode.LINK) },
+                    onOpenOfflineShare = { viewModel.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE, SharePresentationMode.LINK) },
+                    onSelectTheme = viewModel::selectTheme,
+                    onImportFont = { fontPickerLauncher.launch(arrayOf("font/*", "application/octet-stream", "*/*")) },
+                    onToggleVolumeKey = viewModel::toggleVolumeKeyPageTurn,
+                    onOpenModels = { subPage = SettingsSubPage.MODELS },
+                    onOpenSync = { subPage = SettingsSubPage.SYNC },
+                )
             }
-
-            if (state.providers.isEmpty()) {
-                item(key = "byok_empty") {
-                    BanReadSurfaceCard {
-                        Text(
-                            text = "尚未配置 BYOK 大模型",
-                            color = palette.ink,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "点击右上角「+ 添加模型」，支持 OpenCode Zen、OpenRouter、SiliconFlow、DeepSeek、OpenAI、Gemini、Anthropic 与本地 Ollama。",
-                            color = palette.ink2,
-                            fontSize = 12.sp,
-                            lineHeight = 17.5.sp,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        CompactActionButton(
-                            label = "+ 添加第一个模型",
-                            primary = true,
-                            onClick = viewModel::openAddByokDialog,
-                        )
-                    }
-                }
-            } else {
-                items(state.providers, key = { it.id }) { summary ->
-                    SwipeToDeleteProviderCard(
-                        summary = summary,
-                        connectionStatus = state.connectionStatuses[summary.id],
-                        isTesting = summary.id in state.testingProviderIds,
-                        onSetDefaultCompanion = { viewModel.setDefaultCompanion(summary.id) },
-                        onSetDefaultVision = { viewModel.setDefaultVision(summary.id) },
-                        onEdit = { viewModel.openEditByokDialog(summary) },
-                        onTest = { viewModel.testProviderConnection(summary.id) },
-                        onSwipeRemove = { viewModel.deleteProvider(summary.id) },
-                    )
-                }
+            SettingsSubPage.MODELS -> {
+                SettingsModelsSubpage(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onAddModel = viewModel::openAddByokDialog,
+                    onSetDefaultCompanion = viewModel::setDefaultCompanion,
+                    onSetDefaultVision = viewModel::setDefaultVision,
+                    onEdit = viewModel::openEditByokDialog,
+                    onTest = viewModel::testProviderConnection,
+                    onSwipeRemove = viewModel::deleteProvider,
+                )
             }
-
-            item(key = "prefs_section") {
-                BanReadSurfaceCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "阅读器与全局主题",
-                            color = palette.ink,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                        )
-                        SingleLinePill(
-                            text = "+ 导入 .ttf/.otf",
-                            containerColor = palette.surfaceSubtle,
-                            contentColor = palette.cinnabar,
-                            borderColor = palette.cinnabar,
-                            onClick = {
-                                fontPickerLauncher.launch(arrayOf("font/*", "application/octet-stream", "*/*"))
-                            },
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        ReaderTheme.entries.forEach { themeOption ->
-                            val pal = BanReadPalettes.forTheme(themeOption)
-                            val selected = state.theme == themeOption
-                            SingleLinePill(
-                                text = pal.labelZh,
-                                containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-                                contentColor = if (selected) Color.White else palette.ink,
-                                borderColor = if (selected) palette.cinnabar else palette.lineStrong,
-                                onClick = { viewModel.selectTheme(themeOption) },
-                            )
-                        }
-                    }
-                    if (state.customFonts.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            state.customFonts.forEach { font ->
-                                SingleLinePill(text = font.displayName)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("音量键翻页（阅读界面启用）", color = palette.ink, fontSize = 13.sp)
-                        Switch(
-                            checked = state.volumeKeyPageTurn,
-                            onCheckedChange = viewModel::toggleVolumeKeyPageTurn,
-                        )
-                    }
-                }
-            }
-
-            item(key = "desktop_cloud_sync") {
-                val sync = state.syncStatus
-                val panel = state.desktopSync
-                val isPaired = sync?.desktop?.isPaired == true
-                BanReadSurfaceCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "桌面网关与云端分片同步",
-                            color = palette.ink,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        SingleLinePill(
-                            text = when {
-                                isPaired && sync?.desktop?.isReachable == true -> "桌面在线"
-                                isPaired -> "已配对"
-                                else -> "未配对"
-                            },
-                            containerColor = if (isPaired) palette.pineSoft else palette.surfaceSubtle,
-                            contentColor = if (isPaired) palette.pine else palette.ink2,
-                            borderColor = if (isPaired) palette.pine else palette.lineStrong,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-
-                    if (!isPaired) {
-                        Text(
-                            text = "在桌面执行 python -m bookcorpus.mobile_gateway --bind 0.0.0.0 后粘贴 bc-pair://v1?... 配对，令牌由 Tink + Keystore 加密保管。",
-                            color = palette.ink2,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.5.sp,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = panel.pairUriInput,
-                            onValueChange = viewModel::updatePairUriInput,
-                            label = { Text("bc-pair://v1?base=...&token=...") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        CompactActionButton(
-                            label = if (panel.isPairing) "配对中…" else "配对桌面网关",
-                            primary = true,
-                            enabled = !panel.isPairing,
-                            onClick = viewModel::pairDesktop,
-                        )
-                    } else {
-                        Text(
-                            text = "桌面网关：${sync?.desktop?.baseUrl.orEmpty()}",
-                            color = palette.ink2,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        panel.healthStatusText?.let { status ->
-                            Spacer(Modifier.height(3.dp))
-                            Text(status, color = palette.pine, fontSize = 11.5.sp)
-                        }
-                        panel.pullingStatusText?.let { pullMsg ->
-                            Spacer(Modifier.height(3.dp))
-                            Text(pullMsg, color = palette.cinnabar, fontSize = 11.5.sp)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            CompactActionButton(
-                                label = if (panel.isPullingBundles) "拉取中…" else "拉取 Outbox",
-                                primary = true,
-                                enabled = !panel.isPullingBundles,
-                                onClick = viewModel::pullDesktopOutbox,
-                            )
-                            CompactActionButton(
-                                label = "浏览桌面书目",
-                                onClick = viewModel::openDesktopCatalogDialog,
-                            )
-                            CompactActionButton(
-                                label = if (panel.isCheckingHealth) "检测中…" else "健康检查",
-                                enabled = !panel.isCheckingHealth,
-                                onClick = viewModel::checkDesktopHealth,
-                            )
-                            CompactActionButton(
-                                label = "解除配对",
-                                onClick = viewModel::unpairDesktop,
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    val cloudLabel = when (sync?.cloudBackend ?: CloudSyncBackend.NONE) {
-                        CloudSyncBackend.NONE -> "云端分片：未配置"
-                        CloudSyncBackend.WEBDAV -> "云端分片：WebDAV"
-                        CloudSyncBackend.S3_R2 -> "云端分片：S3 / R2"
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        SingleLinePill(
-                            text = cloudLabel,
-                            containerColor = if (sync?.cloudBackend != CloudSyncBackend.NONE) palette.pineSoft else palette.surfaceSubtle,
-                            contentColor = if (sync?.cloudBackend != CloudSyncBackend.NONE) palette.pine else palette.ink2,
-                            borderColor = if (sync?.cloudBackend != CloudSyncBackend.NONE) palette.pine else palette.lineStrong,
-                            onClick = viewModel::openCloudConfigDialog,
-                        )
-                        if ((sync?.pendingOpCount ?: 0) > 0) {
-                            SingleLinePill(
-                                text = "待联网重试：${sync?.pendingOpCount}",
-                                containerColor = palette.amberSoft,
-                                contentColor = palette.amber,
-                                borderColor = palette.amber,
-                            )
-                        }
-                        CompactActionButton(
-                            label = "配置云端分片",
-                            onClick = viewModel::openCloudConfigDialog,
-                        )
-                        CompactActionButton(
-                            label = if (panel.isSyncingAll) "同步中…" else "立即同步进度/批注",
-                            enabled = !panel.isSyncingAll,
-                            onClick = viewModel::syncAllBooksNow,
-                        )
-                    }
-                    sync?.lastSyncSummary?.let { summary ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(summary, color = palette.ink3, fontSize = 11.sp)
-                    }
-                }
-            }
-
-            item(key = "three_channel_share") {
-                val r2Configured = state.syncStatus?.r2RelayConfig != null
-                BanReadSurfaceCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "手机互联 · 三通道分享",
-                            color = palette.ink,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        SingleLinePill(
-                            text = "跨公网 · 局域网 · .bcnote",
-                            containerColor = palette.pineSoft,
-                            contentColor = palette.pine,
-                            borderColor = palette.pine,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        ShareGridActionButton(
-                            label = "扫码连接",
-                            onClick = { viewModel.openShareReceiveDialog() },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ShareGridActionButton(
-                            label = "生成二维码",
-                            onClick = { viewModel.openShareSendDialog(ShareChannel.R2_RELAY, SharePresentationMode.QR) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ShareGridActionButton(
-                            label = "生成分享链接",
-                            onClick = { viewModel.openShareSendDialog(ShareChannel.R2_RELAY, SharePresentationMode.LINK) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    CompactActionButton(
-                        label = "导出 .bcnote / .bcshare 离线包（发微信）",
-                        onClick = { viewModel.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE, SharePresentationMode.LINK) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        SingleLinePill(
-                            text = "本机 ${state.shareWorks.size} 本书 SHA-256 已就绪",
-                        )
-                        SingleLinePill(
-                            text = if (r2Configured) "R2 加密中转：已配置 (24h TTL)" else "R2 未配置：引导 .bcnote 兜底",
-                            containerColor = if (r2Configured) palette.pineSoft else palette.amberSoft,
-                            contentColor = if (r2Configured) palette.pine else palette.amber,
-                            borderColor = if (r2Configured) palette.pine else palette.amber,
-                            onClick = { viewModel.openShareSendDialog(ShareChannel.R2_RELAY, SharePresentationMode.LINK) },
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = state.lastShareLog,
-                        color = palette.ink3,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            SettingsSubPage.SYNC -> {
+                SettingsSyncSubpage(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onPairUriChange = viewModel::updatePairUriInput,
+                    onPairDesktop = viewModel::pairDesktop,
+                    onPullOutbox = viewModel::pullDesktopOutbox,
+                    onOpenCatalog = viewModel::openDesktopCatalogDialog,
+                    onCheckHealth = viewModel::checkDesktopHealth,
+                    onUnpair = viewModel::unpairDesktop,
+                    onOpenCloudConfig = viewModel::openCloudConfigDialog,
+                    onSyncAllNow = viewModel::syncAllBooksNow,
+                )
             }
         }
     }
@@ -591,22 +309,221 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun ShareGridActionButton(
+private fun SettingsMainContent(
+    state: SettingsUiState,
+    contentPadding: PaddingValues,
+    onOpenScanReceive: () -> Unit,
+    onOpenQrShare: () -> Unit,
+    onOpenLinkShare: () -> Unit,
+    onOpenOfflineShare: () -> Unit,
+    onSelectTheme: (ReaderTheme) -> Unit,
+    onImportFont: () -> Unit,
+    onToggleVolumeKey: (Boolean) -> Unit,
+    onOpenModels: () -> Unit,
+    onOpenSync: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val defaultModel = state.providers.firstOrNull { it.isDefaultCompanion } ?: state.providers.firstOrNull()
+    val modelSummary = defaultModel?.let { SettingsViewModel.formatProviderCardTitle(it).second } ?: "未配置"
+    val desktopSync = state.syncStatus?.desktop
+    val isPaired = desktopSync?.isPaired == true
+    val desktopSummary = when {
+        isPaired && desktopSync?.isReachable == true -> "已连接"
+        isPaired -> "已配对"
+        else -> "未连接"
+    }
+    val cloudSummary = when (state.syncStatus?.cloudBackend ?: CloudSyncBackend.NONE) {
+        CloudSyncBackend.NONE -> "未配置"
+        CloudSyncBackend.WEBDAV -> "WebDAV"
+        CloudSyncBackend.S3_R2 -> "S3 / R2"
+    }
+    val fontSummary = when {
+        state.customFonts.isEmpty() -> "默认"
+        state.customFonts.size == 1 -> state.customFonts.first().displayName
+        else -> "${state.customFonts.first().displayName} 等 ${state.customFonts.size} 款"
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "quick_share_bar") {
+            BanReadSurfaceCard(padding = PaddingValues(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QuickActionTile(
+                        glyph = "⊞",
+                        label = "扫码",
+                        onClick = onOpenScanReceive,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickActionTile(
+                        glyph = "▣",
+                        label = "二维码",
+                        onClick = onOpenQrShare,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickActionTile(
+                        glyph = "↗",
+                        label = "链接",
+                        onClick = onOpenLinkShare,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuickActionTile(
+                        glyph = "↓",
+                        label = "离线包",
+                        onClick = onOpenOfflineShare,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        item(key = "reading_card") {
+            BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ReaderTheme.entries.forEach { themeOption ->
+                        val pal = BanReadPalettes.forTheme(themeOption)
+                        val selected = state.theme == themeOption
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) palette.cinnabarSoft else Color.Transparent)
+                                .border(
+                                    width = if (selected) 1.5.dp else 0.dp,
+                                    color = if (selected) palette.cinnabar else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .clickable { onSelectTheme(themeOption) }
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.paperReading)
+                                    .border(1.dp, pal.lineStrong, CircleShape),
+                            )
+                            Text(
+                                text = pal.labelZh,
+                                color = if (selected) palette.cinnabar else palette.ink2,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                SettingsNavRow(
+                    glyph = "字",
+                    title = "字体",
+                    value = fontSummary,
+                    onClick = onImportFont,
+                )
+                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SettingsRowIconBox(glyph = "↕")
+                        Text(
+                            text = "音量键翻页",
+                            color = palette.ink,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Switch(
+                        checked = state.volumeKeyPageTurn,
+                        onCheckedChange = onToggleVolumeKey,
+                    )
+                }
+            }
+        }
+
+        item(key = "models_and_sync_card") {
+            BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
+                SettingsNavRow(
+                    glyph = "✦",
+                    title = "AI 模型",
+                    value = modelSummary,
+                    statusDotColor = if (defaultModel != null) palette.pine else null,
+                    onClick = onOpenModels,
+                )
+                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                SettingsNavRow(
+                    glyph = "⌘",
+                    title = "桌面连接",
+                    value = desktopSummary,
+                    statusDotColor = if (isPaired) palette.pine else palette.lineStrong,
+                    onClick = onOpenSync,
+                )
+                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                SettingsNavRow(
+                    glyph = "☁",
+                    title = "云端同步",
+                    value = cloudSummary,
+                    statusDotColor = if ((state.syncStatus?.cloudBackend ?: CloudSyncBackend.NONE) != CloudSyncBackend.NONE) {
+                        palette.pine
+                    } else {
+                        null
+                    },
+                    onClick = onOpenSync,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    glyph: String,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = BanReadTheme.palette
-    androidx.compose.material3.Surface(
+    Surface(
         modifier = modifier
-            .height(34.dp)
+            .clip(RoundedCornerShape(11.dp))
             .clickable(onClick = onClick),
         color = palette.surfaceSubtle,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, palette.lineStrong),
+        shape = RoundedCornerShape(11.dp),
         shadowElevation = 0.dp,
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = glyph,
+                color = palette.ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
             Text(
                 text = label,
                 color = palette.ink,
@@ -614,8 +531,336 @@ private fun ShareGridActionButton(
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsRowIconBox(glyph: String) {
+    val palette = BanReadTheme.palette
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(palette.surfaceSubtle),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = glyph,
+            color = palette.ink2,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    glyph: String,
+    title: String,
+    value: String,
+    statusDotColor: Color? = null,
+    onClick: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SettingsRowIconBox(glyph = glyph)
+            Text(
+                text = title,
+                color = palette.ink,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (statusDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor),
+                )
+            }
+            Text(
+                text = value,
+                color = palette.ink3,
+                fontSize = 12.sp,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Text(
+                text = "›",
+                color = palette.ink3,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsModelsSubpage(
+    state: SettingsUiState,
+    contentPadding: PaddingValues,
+    onAddModel: () -> Unit,
+    onSetDefaultCompanion: (String) -> Unit,
+    onSetDefaultVision: (String) -> Unit,
+    onEdit: (ProviderSummary) -> Unit,
+    onTest: (String) -> Unit,
+    onSwipeRemove: (String) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (state.providers.isEmpty()) {
+            item(key = "models_empty") {
+                BanReadSurfaceCard(padding = PaddingValues(20.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "尚未添加模型",
+                            color = palette.ink,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                        )
+                        CompactActionButton(
+                            label = "+ 添加模型",
+                            primary = true,
+                            onClick = onAddModel,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(state.providers, key = { it.id }) { summary ->
+                SwipeToDeleteProviderCard(
+                    summary = summary,
+                    connectionStatus = state.connectionStatuses[summary.id],
+                    isTesting = summary.id in state.testingProviderIds,
+                    onSetDefaultCompanion = { onSetDefaultCompanion(summary.id) },
+                    onSetDefaultVision = { onSetDefaultVision(summary.id) },
+                    onEdit = { onEdit(summary) },
+                    onTest = { onTest(summary.id) },
+                    onSwipeRemove = { onSwipeRemove(summary.id) },
+                )
+            }
+            item(key = "models_footer") {
+                Text(
+                    text = "密钥已加密存储 · 右滑卡片可移除",
+                    color = palette.ink3,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsSyncSubpage(
+    state: SettingsUiState,
+    contentPadding: PaddingValues,
+    onPairUriChange: (String) -> Unit,
+    onPairDesktop: () -> Unit,
+    onPullOutbox: () -> Unit,
+    onOpenCatalog: () -> Unit,
+    onCheckHealth: () -> Unit,
+    onUnpair: () -> Unit,
+    onOpenCloudConfig: () -> Unit,
+    onSyncAllNow: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val sync = state.syncStatus
+    val panel = state.desktopSync
+    val isPaired = sync?.desktop?.isPaired == true
+    val cloudLabel = when (sync?.cloudBackend ?: CloudSyncBackend.NONE) {
+        CloudSyncBackend.NONE -> "未配置"
+        CloudSyncBackend.WEBDAV -> "WebDAV"
+        CloudSyncBackend.S3_R2 -> "S3 / R2"
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "desktop_group") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "桌面连接",
+                    color = palette.ink3,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                BanReadSurfaceCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = when {
+                                isPaired && sync?.desktop?.isReachable == true -> "桌面已在线"
+                                isPaired -> "已配对桌面"
+                                else -> "未配对桌面"
+                            },
+                            color = palette.ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isPaired) palette.pine else palette.lineStrong),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+
+                    if (!isPaired) {
+                        OutlinedTextField(
+                            value = panel.pairUriInput,
+                            onValueChange = onPairUriChange,
+                            label = { Text("粘贴桌面配对链接") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        CompactActionButton(
+                            label = if (panel.isPairing) "配对中…" else "配对桌面",
+                            primary = true,
+                            enabled = !panel.isPairing,
+                            onClick = onPairDesktop,
+                        )
+                    } else {
+                        Text(
+                            text = sync?.desktop?.baseUrl.orEmpty(),
+                            color = palette.ink3,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        panel.healthStatusText?.let { status ->
+                            Spacer(Modifier.height(3.dp))
+                            Text(status, color = palette.pine, fontSize = 11.5.sp)
+                        }
+                        panel.pullingStatusText?.let { pullMsg ->
+                            Spacer(Modifier.height(3.dp))
+                            Text(pullMsg, color = palette.cinnabar, fontSize = 11.5.sp)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            CompactActionButton(
+                                label = if (panel.isPullingBundles) "拉取中…" else "拉取新书",
+                                primary = true,
+                                enabled = !panel.isPullingBundles,
+                                onClick = onPullOutbox,
+                            )
+                            CompactActionButton(
+                                label = "桌面书目",
+                                onClick = onOpenCatalog,
+                            )
+                            CompactActionButton(
+                                label = if (panel.isCheckingHealth) "检测中…" else "检查连接",
+                                enabled = !panel.isCheckingHealth,
+                                onClick = onCheckHealth,
+                            )
+                            CompactActionButton(
+                                label = "解除配对",
+                                onClick = onUnpair,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "cloud_group") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "云端同步",
+                    color = palette.ink3,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                BanReadSurfaceCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = cloudLabel,
+                            color = palette.ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                        )
+                        if ((sync?.pendingOpCount ?: 0) > 0) {
+                            SingleLinePill(
+                                text = "待重试 ${sync?.pendingOpCount}",
+                                containerColor = palette.amberSoft,
+                                contentColor = palette.amber,
+                                borderColor = palette.amber,
+                            )
+                        }
+                    }
+                    sync?.lastSyncSummary?.let { summary ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(summary, color = palette.ink3, fontSize = 11.5.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CompactActionButton(
+                            label = if (panel.isSyncingAll) "同步中…" else "立即同步",
+                            primary = true,
+                            enabled = !panel.isSyncingAll,
+                            onClick = onSyncAllNow,
+                        )
+                        CompactActionButton(
+                            label = "配置",
+                            onClick = onOpenCloudConfig,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -678,75 +923,49 @@ private fun SwipeToDeleteProviderCard(
         },
     ) {
         val (presetBadge, cleanTitle) = SettingsViewModel.formatProviderCardTitle(summary)
+        val metaParts = buildList {
+            if (presetBadge != null) add(presetBadge)
+            if (summary.capabilities.supportsVision) add("支持识图")
+            add("思考:${summary.thinkingLevel.labelZh}")
+        }.joinToString(" · ")
+
         BanReadSurfaceCard(highlighted = summary.isDefaultCompanion) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (presetBadge != null) {
-                    SingleLinePill(
-                        text = presetBadge,
-                        containerColor = palette.surfaceSubtle,
-                        contentColor = palette.ink2,
-                        borderColor = palette.lineStrong,
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = cleanTitle,
+                        color = palette.ink,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = metaParts,
+                        color = palette.ink3,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    text = cleanTitle,
-                    color = palette.ink,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SingleLinePill(
-                    text = "思考: ${summary.thinkingLevel.labelZh}",
-                    containerColor = palette.cinnabarSoft,
-                    contentColor = palette.cinnabar,
-                    borderColor = palette.cinnabar,
-                )
-                if (summary.capabilities.supportsVision) {
-                    SingleLinePill(
-                        text = "Vision",
-                        containerColor = palette.pineSoft,
-                        contentColor = palette.pine,
-                        borderColor = palette.pine,
+                Spacer(Modifier.width(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompactActionButton(label = "编辑", onClick = onEdit)
+                    CompactActionButton(
+                        label = if (isTesting) "测试中" else "测速",
+                        enabled = !isTesting,
+                        onClick = onTest,
                     )
                 }
-                if (summary.capabilities.supportsJsonSchema) {
-                    SingleLinePill(text = "JSON Schema")
-                }
-                SingleLinePill(text = "${summary.capabilities.contextWindow / 1000}K ctx")
             }
-
-            Spacer(Modifier.height(6.dp))
-
-            Text(
-                text = "${summary.endpoint} · ${summary.modelId}",
-                color = palette.ink2,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "Key：${summary.maskedApiKey}",
-                color = palette.ink3,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-            )
 
             if (!connectionStatus.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
                 Text(
                     text = connectionStatus,
                     color = if (connectionStatus.startsWith("连接失败")) palette.danger else palette.pine,
@@ -755,61 +974,28 @@ private fun SwipeToDeleteProviderCard(
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable(onClick = onSetDefaultCompanion),
-                    ) {
-                        RadioButton(
-                            selected = summary.isDefaultCompanion,
-                            onClick = onSetDefaultCompanion,
-                            colors = RadioButtonDefaults.colors(selectedColor = palette.cinnabar),
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("设为默认伴读", color = palette.ink, fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                    }
-                    if (summary.capabilities.supportsVision) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable(onClick = onSetDefaultVision),
-                        ) {
-                            RadioButton(
-                                selected = summary.isDefaultVision,
-                                onClick = onSetDefaultVision,
-                                colors = RadioButtonDefaults.colors(selectedColor = palette.pine),
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("设为默认视觉 VLM", color = palette.ink, fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                CompactActionButton(label = "编辑", onClick = onEdit)
-                CompactActionButton(
-                    label = if (isTesting) "测试中…" else "测试连通性",
-                    enabled = !isTesting,
-                    onClick = onTest,
+                SingleLinePill(
+                    text = if (summary.isDefaultCompanion) "● 默认伴读" else "○ 默认伴读",
+                    containerColor = if (summary.isDefaultCompanion) palette.cinnabarSoft else palette.surfaceSubtle,
+                    contentColor = if (summary.isDefaultCompanion) palette.cinnabar else palette.ink2,
+                    borderColor = if (summary.isDefaultCompanion) palette.cinnabar else palette.line,
+                    onClick = onSetDefaultCompanion,
                 )
+                if (summary.capabilities.supportsVision) {
+                    SingleLinePill(
+                        text = if (summary.isDefaultVision) "● 默认识图" else "○ 默认识图",
+                        containerColor = if (summary.isDefaultVision) palette.pineSoft else palette.surfaceSubtle,
+                        contentColor = if (summary.isDefaultVision) palette.pine else palette.ink2,
+                        borderColor = if (summary.isDefaultVision) palette.pine else palette.line,
+                        onClick = onSetDefaultVision,
+                    )
+                }
             }
         }
     }
