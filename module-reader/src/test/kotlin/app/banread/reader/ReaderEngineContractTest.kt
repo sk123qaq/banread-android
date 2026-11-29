@@ -1044,6 +1044,177 @@ class ReaderEngineContractTest {
         assertEquals("Node TOC jump regression failed: $output", 0, proc.waitFor())
     }
 
+    @Test
+    fun `active block highlight - relocate never highlights first block and explicit setActiveBlock toggles is-active`() = runTest {
+        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
+        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+
+        val recordedScripts = mutableListOf<String>()
+        val recordingWebView = object : WebView(context) {
+            override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
+                recordedScripts += script
+                super.evaluateJavascript(script, resultCallback)
+            }
+        }
+        val webAdapter = FoliateWebAdapter(context, filesRoot)
+        webAdapter.attachWebView(recordingWebView)
+        val bridgeObj = Shadows.shadowOf(recordingWebView).getJavascriptInterface("BanReadNative")
+        bridgeObj.javaClass.getDeclaredMethod("onBridgeReady", String::class.java).invoke(bridgeObj, "{}")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        webAdapter.setActiveBlock("B02")
+        webAdapter.setActiveBlock(null)
+        webAdapter.clearActiveBlock()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(recordedScripts.any { it.contains("""BanReadBridge.setActiveBlock("B02")""") })
+        assertTrue(recordedScripts.any { it.contains("BanReadBridge.setActiveBlock(null)") })
+        assertTrue(recordedScripts.any { it.contains("BanReadBridge.clearActiveBlock()") })
+
+        val nodeTestScript = tempFolder.newFile("verify_active_block.js")
+        nodeTestScript.writeText(
+            """
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            function makeBlock(id) {
+                const classes = new Set();
+                return {
+                    nodeType: 1,
+                    getAttribute(name) { return name === 'data-block-id' ? id : null; },
+                    classList: {
+                        add(c) { classes.add(c); },
+                        remove(c) { classes.delete(c); },
+                        contains(c) { return classes.has(c); }
+                    }
+                };
+            }
+
+            const b01 = makeBlock('B01');
+            const b02 = makeBlock('B02');
+            const b03 = makeBlock('B03');
+            const allBlocks = [b01, b02, b03];
+
+            const fakeDoc = {
+                body: { getAttribute: () => '1' },
+                addEventListener() {},
+                querySelectorAll(sel) {
+                    if (sel === '.is-active') return allBlocks.filter(b => b.classList.contains('is-active'));
+                    if (sel === '[data-block-id]') return allBlocks;
+                    return [];
+                }
+            };
+
+            class FakeRenderer {
+                constructor() {
+                    this.attrs = {};
+                    this.pages = 4;
+                    this.page = 1;
+                }
+                setAttribute(k, v) { this.attrs[k] = String(v); }
+                removeAttribute(k) { delete this.attrs[k]; }
+                setStyles() {}
+                getContents() { return [{ index: 0, doc: fakeDoc }]; }
+                async goTo() {}
+            }
+
+            class FakeView {
+                constructor() {
+                    this.listeners = {};
+                    this.renderer = new FakeRenderer();
+                    this.book = { sections: [{ id: 'OEBPS/ch_01.xhtml' }] };
+                }
+                addEventListener(type, fn) {
+                    (this.listeners[type] = this.listeners[type] || []).push(fn);
+                }
+                emit(type, detail) {
+                    for (const fn of (this.listeners[type] || [])) fn({ detail, preventDefault() {} });
+                }
+                async open() {}
+                async init() {}
+                async goTo() {}
+                close() {}
+                remove() {}
+            }
+
+            let createdView = null;
+            const sandbox = {
+                console, Map, Promise, Set, RegExp, JSON, Math, Number, String, Array, Object, TypeError,
+                setTimeout, clearTimeout,
+                fetch: async () => ({ ok: true, text: async () => '', blob: async () => ({}) }),
+                document: {
+                    getElementById: () => ({ appendChild() {} }),
+                    createElement: () => { createdView = new FakeView(); return createdView; },
+                },
+                BanReadNative: {
+                    onBridgeReady() {},
+                    onRelocated() {},
+                    onError(e) { throw new Error('Unexpected onError: ' + e); },
+                },
+                Foliate: {
+                    Overlayer: { highlight: () => {}, underline: () => {}, squiggly: () => {} },
+                    EPUB: class { init() { return Promise.resolve({ sections: [{ id: 'OEBPS/ch_01.xhtml' }] }); } },
+                },
+            };
+            sandbox.globalThis = sandbox;
+            vm.runInNewContext(fs.readFileSync(${org.json.JSONObject.quote(bridgeFile.absolutePath)}, 'utf8'), sandbox);
+
+            (async () => {
+                const bridge = sandbox.BanReadBridge;
+                await bridge.openBook('https://appassets.androidplatform.net/books/B_ACTIVE/');
+
+                // Initial relocate at B01 must NOT mark B01 .is-active
+                createdView.emit('relocate', {
+                    fraction: 0.1,
+                    section: { current: 0 },
+                    range: { startContainer: b01 }
+                });
+                assert.strictEqual(b01.classList.contains('is-active'), false, 'B01 must not auto-highlight on relocate');
+                assert.strictEqual(b02.classList.contains('is-active'), false);
+                assert.strictEqual(b03.classList.contains('is-active'), false);
+
+                // Explicit setActiveBlock highlights only target block
+                bridge.setActiveBlock('B02');
+                assert.strictEqual(b01.classList.contains('is-active'), false);
+                assert.strictEqual(b02.classList.contains('is-active'), true);
+                assert.strictEqual(b03.classList.contains('is-active'), false);
+
+                // Switching active block moves .is-active exclusively
+                bridge.setActiveBlock('B03');
+                assert.strictEqual(b02.classList.contains('is-active'), false);
+                assert.strictEqual(b03.classList.contains('is-active'), true);
+
+                // Page turn / relocate clears existing .is-active and does not highlight page-top block
+                createdView.emit('relocate', {
+                    fraction: 0.4,
+                    section: { current: 0 },
+                    range: { startContainer: b01 }
+                });
+                assert.strictEqual(b01.classList.contains('is-active'), false);
+                assert.strictEqual(b02.classList.contains('is-active'), false);
+                assert.strictEqual(b03.classList.contains('is-active'), false);
+
+                // Explicit null and clearActiveBlock clear .is-active
+                bridge.setActiveBlock('B02');
+                assert.strictEqual(b02.classList.contains('is-active'), true);
+                bridge.setActiveBlock(null);
+                assert.strictEqual(b02.classList.contains('is-active'), false);
+
+                bridge.setActiveBlock('B03');
+                assert.strictEqual(b03.classList.contains('is-active'), true);
+                bridge.clearActiveBlock();
+                assert.strictEqual(b03.classList.contains('is-active'), false);
+            })().catch(err => { console.error(err); process.exit(1); });
+            """.trimIndent(),
+        )
+        val proc = ProcessBuilder("node", nodeTestScript.absolutePath)
+            .redirectErrorStream(true)
+            .start()
+        val output = proc.inputStream.bufferedReader().readText()
+        assertEquals("Node active block test failed: $output", 0, proc.waitFor())
+    }
+
     private class FakeRendererAdapter : BookRendererPort {
         private val _locationEvents = MutableSharedFlow<ReadingAnchor>(extraBufferCapacity = 32)
         override val locationEvents: Flow<ReadingAnchor> = _locationEvents.asSharedFlow()

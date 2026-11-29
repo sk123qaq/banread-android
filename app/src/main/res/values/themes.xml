@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.BanRead" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">#F4F1E8</item>
+    </style>
+</resources>

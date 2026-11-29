@@ -106,6 +106,17 @@ fun ReflowReaderScreen(
     LaunchedEffect(activeOrdinal) {
         if (activeOrdinal != null) onReaderChapterChanged(activeOrdinal)
     }
+    var hadActiveHighlight by remember { mutableStateOf(false) }
+    LaunchedEffect(state.activeHighlightBlockId) {
+        val blockId = state.activeHighlightBlockId
+        if (blockId != null) {
+            hadActiveHighlight = true
+            foliateWebAdapter.setActiveBlock(blockId.value)
+        } else if (hadActiveHighlight) {
+            hadActiveHighlight = false
+            foliateWebAdapter.setActiveBlock(null)
+        }
+    }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -224,6 +235,7 @@ fun ReflowReaderScreen(
                     modifier = Modifier.clickable {
                         val ord = state.sessionState.currentCursor?.ordinal
                             ?: app.banread.model.ChapterOrdinal(1)
+                        viewModel.setActiveHighlightBlock(null)
                         onOpenCompanion(ord, null, "", null)
                     },
                     color = palette.cinnabar,
@@ -273,6 +285,7 @@ fun ReflowReaderScreen(
                 Surface(
                     modifier = Modifier.clickable {
                         viewModel.clearReturnToCompanionPill()
+                        viewModel.setActiveHighlightBlock(null)
                         val ord = state.sessionState.currentCursor?.ordinal
                             ?: app.banread.model.ChapterOrdinal(1)
                         onOpenCompanion(ord, null, "", null)
@@ -316,6 +329,7 @@ fun ReflowReaderScreen(
                 onAiAction = { toolId ->
                     val ord = activeSel.anchor.ordinal
                     val text = activeSel.selectedText
+                    viewModel.setActiveHighlightForAnchor(activeSel.anchor)
                     viewModel.clearSelection()
                     onOpenCompanion(ord, activeSel.anchor, text, toolId)
                 },
@@ -416,6 +430,7 @@ fun ReflowReaderScreen(
                     onOpenCompanion = {
                         val ord = state.sessionState.currentCursor?.ordinal
                             ?: app.banread.model.ChapterOrdinal(1)
+                        viewModel.setActiveHighlightBlock(null)
                         onOpenCompanion(ord, null, "", null)
                     },
                 )

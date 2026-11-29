@@ -1,5 +1,10 @@
 package app.banread.app.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
+import android.view.Window
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,14 +16,17 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import app.banread.model.ReaderTheme
 
 @Immutable
@@ -295,6 +303,15 @@ fun BanReadTheme(
         )
     }
 
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            view.context.findActivityWindow()?.let { window ->
+                applySystemBarAppearance(window, view, readerTheme)
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalBanReadPalette provides palette) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -303,6 +320,21 @@ fun BanReadTheme(
             content = content,
         )
     }
+}
+
+fun isLightSystemBars(theme: ReaderTheme): Boolean = !BanReadPalettes.forTheme(theme).isDark
+
+internal fun applySystemBarAppearance(window: Window, view: View, theme: ReaderTheme) {
+    val lightSystemBars = isLightSystemBars(theme)
+    val controller = WindowCompat.getInsetsController(window, view)
+    controller.isAppearanceLightStatusBars = lightSystemBars
+    controller.isAppearanceLightNavigationBars = lightSystemBars
+}
+
+private tailrec fun Context.findActivityWindow(): Window? = when (this) {
+    is Activity -> window
+    is ContextWrapper -> baseContext.findActivityWindow()
+    else -> null
 }
 
 object BanReadTheme {

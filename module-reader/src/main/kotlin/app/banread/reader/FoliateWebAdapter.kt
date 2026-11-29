@@ -170,6 +170,16 @@ class FoliateWebAdapter(
         evaluateBridge("window.BanReadBridge && window.BanReadBridge.nextPage();")
     }
 
+    fun setActiveBlock(blockId: String?) {
+        val clean = blockId?.trim()?.takeIf { it.isNotEmpty() }
+        val arg = clean?.let { JSONObject.quote(it) } ?: "null"
+        evaluateBridge("window.BanReadBridge && window.BanReadBridge.setActiveBlock($arg);")
+    }
+
+    fun clearActiveBlock() {
+        evaluateBridge("window.BanReadBridge && window.BanReadBridge.clearActiveBlock();")
+    }
+
     override suspend fun load(compiledAssetRoot: String, initialAnchor: ReadingAnchor?) {
         val anchorArg = initialAnchor?.let {
             JSONObject.quote(json.encodeToString(JsAnchorPayload.serializer(), JsAnchorPayload.fromDomain(it)))
