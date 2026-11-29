@@ -6,6 +6,7 @@ import app.banread.model.ReadingAnchor
 import app.banread.model.ToolId
 import app.banread.model.ToolScope
 import app.banread.model.WorkId
+import kotlinx.coroutines.Job
 
 internal data class CompanionTaskKey(
     val workId: WorkId,
@@ -45,6 +46,11 @@ internal sealed interface CompanionToolSlot {
         val markdown: String = "",
     ) : CompanionToolSlot
 
+    data class Paused(
+        val thinking: String = "",
+        val markdown: String = "",
+    ) : CompanionToolSlot
+
     data class Ready(
         val artifact: AuditedArtifact,
         val isStale: Boolean = false,
@@ -63,6 +69,7 @@ internal class CompanionTaskRegistry(private val maxSlots: Int = DEFAULT_MAX_SLO
 
     private val slots = LinkedHashMap<CompanionTaskKey, CompanionToolSlot>()
     private val running = HashSet<CompanionTaskKey>()
+    private val jobs = HashMap<CompanionTaskKey, Job>()
 
     @Synchronized
     fun begin(key: CompanionTaskKey, forceRefresh: Boolean): Start {
@@ -71,13 +78,33 @@ internal class CompanionTaskRegistry(private val maxSlots: Int = DEFAULT_MAX_SLO
                 is CompanionToolSlot.Running -> return Start.AlreadyRunning
                 is CompanionToolSlot.Ready -> return Start.Reuse(existing)
                 is CompanionToolSlot.Failed -> return Start.Reuse(existing)
-                null -> Unit
+                is CompanionToolSlot.Paused, null -> Unit
             }
         }
         if (!running.add(key)) return Start.AlreadyRunning
         slots[key] = CompanionToolSlot.Running()
         trim()
         return Start.Launch
+    }
+
+    @Synchronized
+    fun attachJob(key: CompanionTaskKey, job: Job) {
+        if (key in running) {
+            jobs[key] = job
+        }
+    }
+
+    @Synchronized
+    fun pause(key: CompanionTaskKey): Boolean {
+        val current = slots[key] as? CompanionToolSlot.Running ?: return false
+        running.remove(key)
+        val job = jobs.remove(key)
+        slots[key] = CompanionToolSlot.Paused(
+            thinking = current.thinking,
+            markdown = current.markdown,
+        )
+        job?.cancel()
+        return true
     }
 
     @Synchronized
@@ -111,6 +138,7 @@ internal class CompanionTaskRegistry(private val maxSlots: Int = DEFAULT_MAX_SLO
     @Synchronized
     fun finishOrMarkFailed(key: CompanionTaskKey, fallbackFailure: AppFailure): Boolean {
         running.remove(key)
+        jobs.remove(key)
         if (slots[key] is CompanionToolSlot.Running) {
             slots[key] = CompanionToolSlot.Failed(fallbackFailure)
             return true

@@ -187,7 +187,17 @@ interface CompanionEngine {
         workId: WorkId,
         payload: SharedCompanionPayload,
     ): ShareCompanionMergeResult = ShareCompanionMergeResult(0, 0)
+    suspend fun listPinnedBlocks(
+        workId: WorkId,
+        ordinal: ChapterOrdinal,
+    ): List<CompanionBlockPin> = emptyList()
 }
+
+data class CompanionBlockPin(
+    val blockId: BlockId,
+    val toolIds: List<ToolId>,
+    val qaCount: Int = 0,
+)
 
 data class ProfileToolbox(
     val profileId: ReadProfileId,

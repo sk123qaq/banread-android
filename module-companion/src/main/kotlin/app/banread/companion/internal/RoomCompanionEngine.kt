@@ -563,6 +563,38 @@ internal class RoomCompanionEngine(
         }
     }
 
+    override suspend fun listPinnedBlocks(
+        workId: WorkId,
+        ordinal: ChapterOrdinal,
+    ): List<app.banread.model.CompanionBlockPin> = withContext(ioDispatcher) {
+        val prefix = "selection:${ordinal.twoDigit()}:"
+        val toolsByBlock = linkedMapOf<String, LinkedHashSet<ToolId>>()
+        val qaCountByBlock = linkedMapOf<String, Int>()
+        val blockPattern = Regex("^B\d+$")
+
+        for (row in dao.getResultsForWork(workId.raw)) {
+            if (!row.scopeKey.startsWith(prefix)) continue
+            val blockRaw = row.scopeKey.removePrefix(prefix).substringBefore(':')
+            if (!blockPattern.matches(blockRaw)) continue
+            toolsByBlock.getOrPut(blockRaw) { linkedSetOf() }.add(ToolId(row.toolId))
+        }
+        for (turn in dao.getAllQaTurnsForWork(workId.raw)) {
+            if (turn.role != "user" || !turn.scopeKey.startsWith(prefix)) continue
+            val blockRaw = turn.scopeKey.removePrefix(prefix).substringBefore(':')
+            if (!blockPattern.matches(blockRaw)) continue
+            qaCountByBlock[blockRaw] = (qaCountByBlock[blockRaw] ?: 0) + 1
+        }
+
+        val allBlocks = (toolsByBlock.keys + qaCountByBlock.keys).distinct()
+        allBlocks.map { blk ->
+            app.banread.model.CompanionBlockPin(
+                blockId = BlockId(blk),
+                toolIds = toolsByBlock[blk]?.toList().orEmpty(),
+                qaCount = qaCountByBlock[blk] ?: 0,
+            )
+        }
+    }
+
     private fun scopeKeyFor(scope: ToolScope): String = when (scope) {
         is ToolScope.Selection -> {
             val blk = when (val a = scope.anchor) {

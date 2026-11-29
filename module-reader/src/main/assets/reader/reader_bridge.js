@@ -101,6 +101,8 @@
         annotations: [],
         annotationsById: new Map(),
         hasRenderedPinNotes: false,
+        companionPins: [],
+        hasRenderedCompanionPins: false,
         openSeq: 0,
         activeBlockId: null,
         activePulseTimer: null,
@@ -480,12 +482,25 @@
                 var section = state.view && state.view.book && state.view.book.sections
                     ? state.view.book.sections[index] : null;
                 var cfi = state.view ? state.view.getCFI(index, range) : '';
-                var blockId = findBlockIdForNode(range.startContainer);
+                var blockIds = [];
+                try {
+                    var allBlocks = doc.querySelectorAll ? doc.querySelectorAll('[data-block-id]') : [];
+                    for (var b = 0; b < allBlocks.length; b++) {
+                        if (typeof range.intersectsNode === 'function' && range.intersectsNode(allBlocks[b])) {
+                            var bid = allBlocks[b].getAttribute('data-block-id');
+                            if (bid && blockIds.indexOf(bid) < 0) blockIds.push(bid);
+                        }
+                    }
+                } catch (_) {}
+                var startBlockId = findBlockIdForNode(range.startContainer);
+                if (blockIds.length === 0 && startBlockId) blockIds.push(startBlockId);
+                var blockId = blockIds.length ? blockIds[0] : startBlockId;
                 notifyNative('onSelectionChanged', {
                     ordinal: ordinal,
                     href: section ? section.id : ('OEBPS/ch_' + String(ordinal).padStart(2, '0') + '.xhtml'),
                     cfi: cfi,
                     blockId: blockId,
+                    blockIds: blockIds,
                     selectedText: text,
                     textQuote: extractTextQuoteFromRange(range),
                     rect: {
@@ -549,6 +564,82 @@
             } catch (_) {}
         });
         clearActiveBlock();
+    }
+
+    function renderCompanionPins(doc, sectionIndex) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return;
+        var pins = state.companionPins || [];
+        if (pins.length === 0 && !state.hasRenderedCompanionPins && !doc.__banreadHasCompanionPins) {
+            return;
+        }
+        var oldBars = doc.querySelectorAll('.companion-pin-bar[data-companion-pin-for]');
+        for (var i = 0; i < oldBars.length; i++) {
+            if (oldBars[i].parentNode) oldBars[i].parentNode.removeChild(oldBars[i]);
+        }
+        var oldMarked = doc.querySelectorAll('.has-companion-pin');
+        for (var j = 0; j < oldMarked.length; j++) {
+            oldMarked[j].classList.remove('has-companion-pin');
+        }
+        if (pins.length === 0) {
+            doc.__banreadHasCompanionPins = false;
+            state.hasRenderedCompanionPins = false;
+            return;
+        }
+        var blocks = doc.querySelectorAll('[data-block-id]');
+        var byId = {};
+        for (var k = 0; k < blocks.length; k++) {
+            var id = blocks[k].getAttribute('data-block-id');
+            if (id) byId[id] = blocks[k];
+        }
+        var ord = getOrdinalFromDoc(doc, sectionIndex);
+        var renderedAny = false;
+        for (var p = 0; p < pins.length; p++) {
+            var entry = pins[p];
+            if (!entry || !entry.blockId || !byId[entry.blockId]) continue;
+            var target = byId[entry.blockId];
+            target.classList.add('has-companion-pin');
+            var bar = doc.createElement('div');
+            bar.className = 'companion-pin-bar';
+            bar.setAttribute('data-companion-pin-for', entry.blockId);
+            var chips = Array.isArray(entry.chips) ? entry.chips : [];
+            for (var c = 0; c < chips.length; c++) {
+                (function (blkId, chip) {
+                    var btn = doc.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'companion-pin-chip';
+                    btn.textContent = '✦ ' + String(chip.label || '伴读');
+                    btn.addEventListener('click', function (ev) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        notifyNative('onCompanionPinClicked', {
+                            ordinal: ord,
+                            blockId: blkId,
+                            toolId: chip.toolId || ''
+                        });
+                    });
+                    bar.appendChild(btn);
+                })(entry.blockId, chips[c]);
+            }
+            if (chips.length > 0 && typeof target.insertAdjacentElement === 'function') {
+                target.insertAdjacentElement('afterend', bar);
+            }
+            renderedAny = true;
+        }
+        doc.__banreadHasCompanionPins = renderedAny;
+        state.hasRenderedCompanionPins = renderedAny;
+    }
+
+    function setCompanionPins(pinsJson) {
+        try {
+            var list = typeof pinsJson === 'string' ? JSON.parse(pinsJson) : (pinsJson || []);
+            state.companionPins = Array.isArray(list) ? list : [];
+        } catch (_) {
+            state.companionPins = [];
+        }
+        var current = resolveCurrentDoc();
+        if (current && current.doc) {
+            renderCompanionPins(current.doc, current.index);
+        }
     }
 
     function renderPinNotes(doc) {
@@ -758,6 +849,7 @@
                         applyActiveBlock(loadedDoc, null);
                     });
                     renderPinNotes(doc);
+                    renderCompanionPins(doc, sectionIdx);
                     var textQuote = extractTextQuoteFromRange(detail.range);
                     var totalProgression = finiteUnit(detail.fraction);
                     var renderer = view.renderer;
@@ -1074,6 +1166,7 @@
         renderDecorations: renderDecorations,
         setActiveBlock: setActiveBlock,
         clearActiveBlock: clearActiveBlock,
+        setCompanionPins: setCompanionPins,
         resetTransientState: resetTransientState,
         prevPage: prevPage,
         nextPage: nextPage,

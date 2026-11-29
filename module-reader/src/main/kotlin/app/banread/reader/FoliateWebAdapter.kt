@@ -23,6 +23,7 @@ import app.banread.reader.internal.JsAnchorPayload
 import app.banread.reader.internal.JsAnnotationPayload
 import app.banread.reader.internal.JsFootnoteClickPayload
 import app.banread.reader.internal.JsRelocatePayload
+import app.banread.reader.internal.JsCompanionPinClickPayload
 import app.banread.reader.internal.JsSelectionPayload
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -58,6 +59,9 @@ class FoliateWebAdapter(
 
     private val _selectionEvents = MutableSharedFlow<TextSelectionEvent>(extraBufferCapacity = 16)
     val selectionEvents: Flow<TextSelectionEvent> = _selectionEvents.asSharedFlow()
+
+    private val _companionPinEvents = MutableSharedFlow<CompanionPinClickEvent>(extraBufferCapacity = 16)
+    val companionPinEvents: Flow<CompanionPinClickEvent> = _companionPinEvents.asSharedFlow()
 
     private val stateLock = Any()
 
@@ -303,6 +307,10 @@ class FoliateWebAdapter(
         evaluateBridge("window.BanReadBridge && window.BanReadBridge.clearActiveBlock();")
     }
 
+    fun setCompanionPins(pinsJson: String) {
+        evaluateBridge("window.BanReadBridge && window.BanReadBridge.setCompanionPins(${JSONObject.quote(pinsJson)});")
+    }
+
     override suspend fun load(compiledAssetRoot: String, initialAnchor: ReadingAnchor?) {
         val anchorArg = initialAnchor?.let {
             JSONObject.quote(json.encodeToString(JsAnchorPayload.serializer(), JsAnchorPayload.fromDomain(it)))
@@ -437,6 +445,25 @@ class FoliateWebAdapter(
             runCatching {
                 val parsed = json.decodeFromString(JsSelectionPayload.serializer(), payloadJson)
                 _selectionEvents.tryEmit(parsed.toDomain())
+            }
+        }
+
+        @JavascriptInterface
+        fun onCompanionPinClicked(payloadJson: String) {
+            if (!isLive(owner)) return
+            runCatching {
+                val dto = json.decodeFromString(JsCompanionPinClickPayload.serializer(), payloadJson)
+                if (Regex("^B\\d+$").matches(dto.blockId)) {
+                    _companionPinEvents.tryEmit(
+                        CompanionPinClickEvent(
+                            ordinal = app.banread.model.ChapterOrdinal(maxOf(1, dto.ordinal)),
+                            blockId = app.banread.model.BlockId(dto.blockId),
+                            toolId = dto.toolId?.takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to parse companion pin payload: ${err.message}")
             }
         }
 
