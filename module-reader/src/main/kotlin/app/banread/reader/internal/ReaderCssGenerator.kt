@@ -292,6 +292,34 @@ internal object ReaderCssGenerator {
                 font-family: $monoFamily;
                 font-weight: 600;
             }
+            .reader-block.has-companion-pin {
+                border-left: 2.5px solid $accent !important;
+                padding-left: 10px !important;
+                background: linear-gradient(90deg, $accentSoft 0%, transparent 18%);
+                border-radius: 4px;
+            }
+            .companion-pin-bar {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
+                margin: -4px 0 ${clampedParaSpacingDp}px 12px;
+                font-family: $sansFamily;
+                user-select: none;
+                -webkit-user-select: none;
+            }
+            .companion-pin-chip {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                padding: 2px 9px;
+                border-radius: 999px;
+                border: 1px solid $accent;
+                background: ${palette.backgroundHex};
+                color: $accent;
+                font-size: 11px;
+                font-weight: 600;
+                line-height: 1.4;
+            }
             aside.reader-block-footnote {
                 display: block !important;
                 margin: 0 0 0.72em;

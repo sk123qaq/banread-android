@@ -73,13 +73,18 @@ internal data class JsSelectionPayload(
     val href: String = "",
     val cfi: String = "",
     val blockId: String? = null,
+    val blockIds: List<String> = emptyList(),
     val selectedText: String = "",
     val textQuote: JsTextQuote = JsTextQuote(),
     val rect: JsRect = JsRect(),
 ) {
     fun toDomain(): TextSelectionEvent {
         val safeOrd = ChapterOrdinal(maxOf(1, ordinal))
-        val parsedBlock = blockId?.takeIf { Regex("^B\\d+$").matches(it) }?.let { BlockId(it) }
+        val blockRe = Regex("^B\\d+$")
+        val parsedBlocks = blockIds.filter { blockRe.matches(it) }.distinct().map { BlockId(it) }
+        val parsedBlock = blockId?.takeIf { blockRe.matches(it) }?.let { BlockId(it) }
+            ?: parsedBlocks.firstOrNull()
+        val finalBlocks = if (parsedBlocks.isNotEmpty()) parsedBlocks else listOfNotNull(parsedBlock)
         return TextSelectionEvent(
             anchor = ReadingAnchor.ReflowCfi(
                 ordinal = safeOrd,
@@ -96,9 +101,17 @@ internal data class JsSelectionPayload(
             ),
             selectedText = selectedText,
             boundingRect = SelectionRect(rect.left, rect.top, rect.right, rect.bottom),
+            blockIds = finalBlocks,
         )
     }
 }
+
+@Serializable
+internal data class JsCompanionPinClickPayload(
+    val ordinal: Int = 1,
+    val blockId: String = "",
+    val toolId: String? = null,
+)
 
 @Serializable
 internal data class JsAnchorPayload(

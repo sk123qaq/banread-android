@@ -63,22 +63,24 @@ class CompanionConcurrencyTest {
     }
 
     @Test
-    fun `repeated taps on the same tool issue a single generation`() = runTest {
+    fun `repeated start calls on the same tool issue a single generation`() = runTest {
         val s = subject()
         s.vm.openSheet(workId, ChapterOrdinal(1))
         val tool = s.vm.uiState.value.activeToolId
-        assertEquals(1, s.engine.runToolRequests.size)
+        assertEquals(0, s.engine.runToolRequests.size)
 
-        repeat(3) { s.vm.selectTool(tool) }
+        repeat(3) { s.vm.startActiveTool() }
 
         assertEquals(1, s.engine.runToolRequests.size)
         assertTrue(s.vm.uiState.value.isRunningTool)
+        assertEquals(1, s.vm.uiState.value.runningTaskCount)
     }
 
     @Test
     fun `closing and reopening the sheet keeps the running task and its progress`() = runTest {
         val s = subject()
         s.vm.openSheet(workId, ChapterOrdinal(1))
+        s.vm.startActiveTool()
         val tool = s.vm.uiState.value.activeToolId
         assertEquals(1, s.engine.runToolRequests.size)
 
@@ -96,20 +98,23 @@ class CompanionConcurrencyTest {
         val s = subject()
         s.vm.openSheet(workId, ChapterOrdinal(1))
         val blueprint = s.vm.uiState.value.activeToolId
+        s.vm.startActiveTool()
 
-        s.vm.selectTool(ToolId("explain"))
+        s.vm.selectTool(ToolId("chapter_map"))
+        s.vm.startActiveTool()
 
         assertEquals(2, s.engine.runToolRequests.size)
         assertTrue(s.vm.uiState.value.isRunningTool)
+        assertEquals(2, s.vm.uiState.value.runningTaskCount)
 
         s.engine.release(blueprint)
         assertTrue(s.vm.uiState.value.isRunningTool)
         assertNull(s.vm.uiState.value.activeArtifact)
         assertEquals(2, s.engine.runToolRequests.size)
 
-        s.engine.release(ToolId("explain"))
+        s.engine.release(ToolId("chapter_map"))
         assertFalse(s.vm.uiState.value.isRunningTool)
-        assertEquals("工具 explain", s.vm.uiState.value.activeArtifact?.caption)
+        assertEquals("工具 chapter_map", s.vm.uiState.value.activeArtifact?.caption)
 
         s.vm.selectTool(blueprint)
         assertEquals(2, s.engine.runToolRequests.size)
@@ -121,6 +126,7 @@ class CompanionConcurrencyTest {
         val s = subject()
         s.vm.openSheet(workId, ChapterOrdinal(1))
         val blueprint = s.vm.uiState.value.activeToolId
+        s.vm.startActiveTool()
 
         s.vm.selectTool(ToolId("diagram"))
 
@@ -137,6 +143,7 @@ class CompanionConcurrencyTest {
         val s = subject()
         s.vm.openSheet(workId, ChapterOrdinal(1))
         val tool = s.vm.uiState.value.activeToolId
+        s.vm.startActiveTool()
 
         s.vm.onReaderChapterChanged(ChapterOrdinal(2))
         s.engine.release(tool)
@@ -168,9 +175,8 @@ class CompanionConcurrencyTest {
     fun `failure keeps the task retryable with a forced refresh`() = runTest {
         val s = subject()
         s.engine.failTools += "critique"
-        s.vm.openSheet(workId, ChapterOrdinal(1))
-
-        s.vm.selectTool(ToolId("critique"))
+        val anchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 4, "测试选段")
+        s.vm.openSheet(workId, ChapterOrdinal(1), selectionAnchor = anchor, selectedText = "测试选段", initialToolId = ToolId("critique"))
         s.engine.release(ToolId("critique"))
 
         assertTrue(s.vm.uiState.value.toolFailure is AppFailure.DesktopConnectionRequired)
@@ -225,7 +231,14 @@ class CompanionConcurrencyTest {
     @Test
     fun `viz height resets when the displayed artifact changes or rendering fails`() = runTest {
         val s = subject()
-        s.vm.openSheet(workId, ChapterOrdinal(1), initialToolId = ToolId("explain"))
+        val selAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "选段")
+        s.vm.openSheet(
+            workId,
+            ChapterOrdinal(1),
+            selectionAnchor = selAnchor,
+            selectedText = "选段",
+            initialToolId = ToolId("explain"),
+        )
         s.viz.hostCallback?.invoke(VizHostEvent.Rendered(800, 620))
         assertEquals(620, s.vm.uiState.value.vizContentHeightDp)
 
@@ -251,7 +264,14 @@ class CompanionConcurrencyTest {
     fun `a thrown generation error fails the slot and stays retryable`() = runTest {
         val s = subject()
         s.engine.throwTools += "explain"
-        s.vm.openSheet(workId, ChapterOrdinal(1), initialToolId = ToolId("explain"))
+        val selAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "选段")
+        s.vm.openSheet(
+            workId,
+            ChapterOrdinal(1),
+            selectionAnchor = selAnchor,
+            selectedText = "选段",
+            initialToolId = ToolId("explain"),
+        )
 
         assertEquals(1, s.engine.runToolRequests.size)
         assertFalse(s.vm.uiState.value.isRunningTool)
@@ -275,7 +295,14 @@ class CompanionConcurrencyTest {
     fun `a stream without a terminal event does not leave the slot running`() = runTest {
         val s = subject()
         s.engine.silentTools += "translate"
-        s.vm.openSheet(workId, ChapterOrdinal(1), initialToolId = ToolId("translate"))
+        val selAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "选段")
+        s.vm.openSheet(
+            workId,
+            ChapterOrdinal(1),
+            selectionAnchor = selAnchor,
+            selectedText = "选段",
+            initialToolId = ToolId("translate"),
+        )
 
         assertFalse(s.vm.uiState.value.isRunningTool)
         assertNotNull(s.vm.uiState.value.toolFailure)
@@ -388,6 +415,56 @@ class CompanionConcurrencyTest {
 
     private fun MarkdownReadCard(caption: String, markdown: String) =
         AuditedArtifact.MarkdownReadCard(caption = caption, markdown = markdown)
+    @Test
+    fun `pauseActiveTool cancels running job, preserves partial state, and background completion sets unread flag`() = runTest {
+        val s = subject()
+        s.vm.openSheet(workId, ChapterOrdinal(1))
+        val tool = s.vm.uiState.value.activeToolId
+
+        s.vm.startActiveTool()
+        assertTrue(s.vm.uiState.value.isRunningTool)
+        assertEquals(1, s.vm.uiState.value.runningTaskCount)
+
+        s.vm.pauseActiveTool()
+        assertFalse(s.vm.uiState.value.isRunningTool)
+        assertTrue(s.vm.uiState.value.isPausedTool)
+        assertEquals(0, s.vm.uiState.value.runningTaskCount)
+
+        // Restart, close sheet to background, then complete -> sets hasUnreadBackgroundCompletion
+        s.vm.startActiveTool(forceRefresh = true)
+        assertTrue(s.vm.uiState.value.isRunningTool)
+        s.vm.setDetent(CompanionDetent.CLOSED)
+        s.engine.release(tool)
+
+        assertTrue(s.vm.uiState.value.hasUnreadBackgroundCompletion)
+        assertEquals(0, s.vm.uiState.value.runningTaskCount)
+
+        // Reopening clears unread completion flag
+        s.vm.setDetent(CompanionDetent.HALF)
+        assertFalse(s.vm.uiState.value.hasUnreadBackgroundCompletion)
+    }
+
+    @Test
+    fun `selection scope separates tools from chapter scope and ask does not auto-trigger tool`() = runTest {
+        val s = subject()
+        val anchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "跨段选中内容")
+        s.vm.openSheet(
+            workId = workId,
+            currentOrdinal = ChapterOrdinal(1),
+            selectionAnchor = anchor,
+            selectedText = "跨段选中内容",
+            initialToolId = ToolId("ask"),
+            selectedBlockIds = listOf(BlockId("B01"), BlockId("B02")),
+        )
+
+        assertEquals(CompanionScopeChoice.SELECTION, s.vm.uiState.value.scopeChoice)
+        assertEquals(listOf(BlockId("B01"), BlockId("B02")), s.vm.uiState.value.selectedBlockIds)
+        assertEquals(ToolId("ask"), s.vm.uiState.value.activeToolId)
+        assertEquals(0, s.engine.runToolRequests.size)
+        assertFalse(s.vm.uiState.value.tools.any { it.toolId == ToolId("chapter_map") })
+        assertTrue(s.vm.uiState.value.tools.any { it.toolId == ToolId("ask") })
+    }
+
 }
 
 internal class GatedCompanionEngine(
@@ -485,4 +562,5 @@ internal class GatedCompanionEngine(
         includeMaps: Boolean,
         includeQa: Boolean,
     ): SharedCompanionPayload = SharedCompanionPayload()
+
 }

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -95,8 +96,17 @@ fun ReflowReaderScreen(
         selectionAnchor: ReadingAnchor?,
         selectedText: String,
         toolId: ToolId?,
+        selectedBlockIds: List<app.banread.model.BlockId>,
     ) -> Unit,
     onReaderChapterChanged: (app.banread.model.ChapterOrdinal) -> Unit = {},
+    companionRunningCount: Int = 0,
+    companionHasUnreadDone: Boolean = false,
+    companionPinsJson: String = "[]",
+    onOpenCompanionPin: (
+        ordinal: app.banread.model.ChapterOrdinal,
+        blockId: app.banread.model.BlockId,
+        toolId: ToolId?,
+    ) -> Unit = { _, _, _ -> },
     companionOverlay: @Composable () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -107,6 +117,14 @@ fun ReflowReaderScreen(
     val activeOrdinal = state.sessionState.currentCursor?.ordinal
     LaunchedEffect(activeOrdinal) {
         if (activeOrdinal != null) onReaderChapterChanged(activeOrdinal)
+    }
+    LaunchedEffect(companionPinsJson) {
+        foliateWebAdapter.setCompanionPins(companionPinsJson)
+    }
+    LaunchedEffect(foliateWebAdapter) {
+        foliateWebAdapter.companionPinEvents.collect { pin ->
+            onOpenCompanionPin(pin.ordinal, pin.blockId, pin.toolId?.let { ToolId(it) })
+        }
     }
     var hadActiveHighlight by remember { mutableStateOf(false) }
     LaunchedEffect(state.activeHighlightBlockId) {
@@ -209,27 +227,49 @@ fun ReflowReaderScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val fabBg = when {
+                    companionRunningCount > 0 -> palette.indigo
+                    companionHasUnreadDone -> palette.pine
+                    else -> palette.cinnabar
+                }
+                val fabText = when {
+                    companionRunningCount > 0 -> "伴读生成中 ($companionRunningCount)"
+                    companionHasUnreadDone -> "✦ 已生成 · 查看"
+                    else -> "✦ 伴读"
+                }
                 Surface(
                     modifier = Modifier.clickable {
                         val ord = state.sessionState.currentCursor?.ordinal
                             ?: app.banread.model.ChapterOrdinal(1)
                         viewModel.setActiveHighlightBlock(null)
-                        onOpenCompanion(ord, null, "", null)
+                        onOpenCompanion(ord, null, "", null, emptyList())
                     },
-                    color = palette.cinnabar,
+                    color = fabBg,
                     shape = RoundedCornerShape(999.dp),
                     shadowElevation = if (palette.isEink) 0.dp else 4.dp,
                     border = if (palette.isEink) BorderStroke(1.dp, Color.Black) else null,
                 ) {
-                    Text(
-                        text = "✦ 伴读",
-                        color = Color.White,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
+                    Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (companionRunningCount > 0 && !palette.isEink) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.8.dp,
+                                color = Color.White,
+                            )
+                        }
+                        Text(
+                            text = fabText,
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -266,7 +306,7 @@ fun ReflowReaderScreen(
                         viewModel.setActiveHighlightBlock(null)
                         val ord = state.sessionState.currentCursor?.ordinal
                             ?: app.banread.model.ChapterOrdinal(1)
-                        onOpenCompanion(ord, null, "", null)
+                        onOpenCompanion(ord, null, "", null, emptyList())
                     },
                     color = palette.indigo,
                     shape = RoundedCornerShape(999.dp),
@@ -307,9 +347,10 @@ fun ReflowReaderScreen(
                 onAiAction = { toolId ->
                     val ord = activeSel.anchor.ordinal
                     val text = activeSel.selectedText
+                    val blockIds = activeSel.blockIds
                     viewModel.setActiveHighlightForAnchor(activeSel.anchor)
                     viewModel.clearSelection()
-                    onOpenCompanion(ord, activeSel.anchor, text, toolId)
+                    onOpenCompanion(ord, activeSel.anchor, text, toolId, blockIds)
                 },
                 onCopyClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -333,7 +374,7 @@ fun ReflowReaderScreen(
                     val ord = activeFn.link.sourceChapterOrdinal
                     val query = "原注 [${activeFn.link.marker}]：${activeFn.fullNoteText}"
                     viewModel.dismissFootnotePopover()
-                    onOpenCompanion(ord, state.sessionState.currentCursor, query, ToolId("explain"))
+                    onOpenCompanion(ord, state.sessionState.currentCursor, query, ToolId("explain"), emptyList())
                 },
                 onDismiss = viewModel::dismissFootnotePopover,
                 modifier = Modifier
@@ -411,7 +452,7 @@ fun ReflowReaderScreen(
                         val ord = state.sessionState.currentCursor?.ordinal
                             ?: app.banread.model.ChapterOrdinal(1)
                         viewModel.setActiveHighlightBlock(null)
-                        onOpenCompanion(ord, null, "", null)
+                        onOpenCompanion(ord, null, "", null, emptyList())
                     },
                 )
             }
@@ -616,10 +657,23 @@ private fun SelectionFloatingActionBar(
                     borderColor = palette.cinnabar,
                     onClick = { onAiAction(ToolId("diagram")) },
                 )
+                SingleLinePill(
+                    text = "✦ 追问",
+                    containerColor = palette.indigo,
+                    contentColor = Color.White,
+                    borderColor = palette.indigo,
+                    onClick = { onAiAction(ToolId("ask")) },
+                )
                 SingleLinePill(text = "复制", onClick = onCopyClick)
             }
+            val spanLabel = when {
+                selection.blockIds.size > 1 ->
+                    "跨 ${selection.blockIds.size} 段 [${selection.blockIds.first().value}–${selection.blockIds.last().value}] · "
+                selection.blockIds.size == 1 -> "[${selection.blockIds.first().value}] · "
+                else -> ""
+            }
             Text(
-                text = "“${selection.selectedText.take(48)}${if (selection.selectedText.length > 48) "…" else ""}”",
+                text = "${spanLabel}“${selection.selectedText.take(44)}${if (selection.selectedText.length > 44) "…" else ""}”",
                 color = palette.ink3,
                 fontSize = 11.sp,
                 maxLines = 1,

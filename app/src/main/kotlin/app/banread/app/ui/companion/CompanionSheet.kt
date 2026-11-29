@@ -191,6 +191,7 @@ fun CompanionSheetOverlay(
                     CompanionScopeStrip(
                         state = state,
                         onSelectScope = viewModel::selectScope,
+                        onJumpToBlock = viewModel::jumpToBlock,
                     )
 
                     CompanionToolStrip(
@@ -214,7 +215,10 @@ fun CompanionSheetOverlay(
                             vizHostController = vizHostController,
                             onJumpToBlock = viewModel::jumpToBlock,
                             onOpenFullscreen = { viewModel.setFullscreenVizOpen(true) },
-                            onRetryTool = { viewModel.selectTool(state.activeToolId, forceRefresh = true) },
+                            onStartTool = { viewModel.startActiveTool(forceRefresh = false) },
+                            onPauseTool = viewModel::pauseActiveTool,
+                            onBackgroundRun = { viewModel.setDetent(CompanionDetent.CLOSED) },
+                            onRetryTool = { viewModel.startActiveTool(forceRefresh = true) },
                         )
 
                         state.qaMessages.forEach { msg ->
@@ -379,24 +383,103 @@ private fun CompanionDragHandleHeader(
 private fun CompanionScopeStrip(
     state: CompanionUiState,
     onSelectScope: (CompanionScopeChoice) -> Unit,
+    onJumpToBlock: (BlockId) -> Unit,
 ) {
     val palette = BanReadTheme.palette
-    FlowRow(
+    if (state.scopeChoice == CompanionScopeChoice.SELECTION && state.selectedText.isNotBlank()) {
+        val blockLabel = when {
+            state.selectedBlockIds.size > 1 ->
+                "跨 ${state.selectedBlockIds.size} 段 [${state.selectedBlockIds.first().value}–${state.selectedBlockIds.last().value}]"
+            state.selectedBlockIds.size == 1 -> "[${state.selectedBlockIds.first().value}]"
+            else -> "所选内容"
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.surfaceSubtle)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "选文精读 · $blockLabel（${state.selectedText.length} 字）",
+                    color = palette.indigo,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val primaryBlock = state.selectedBlockIds.firstOrNull()
+                    if (primaryBlock != null) {
+                        SingleLinePill(
+                            text = "↗ 定位原文",
+                            containerColor = palette.surface,
+                            contentColor = palette.indigo,
+                            borderColor = palette.indigo,
+                            onClick = { onJumpToBlock(primaryBlock) },
+                        )
+                    }
+                    SingleLinePill(
+                        text = "切到章节",
+                        containerColor = palette.surface,
+                        contentColor = palette.ink2,
+                        borderColor = palette.lineStrong,
+                        onClick = { onSelectScope(CompanionScopeChoice.CHAPTER) },
+                    )
+                }
+            }
+            Text(
+                text = "“${state.selectedText.take(160)}${if (state.selectedText.length > 160) "…" else ""}”",
+                color = palette.ink2,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.surfaceSubtle)
             .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompanionScopeChoice.entries.forEach { choice ->
-            val selected = state.scopeChoice == choice
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(CompanionScopeChoice.CHAPTER, CompanionScopeChoice.FULL_BOOK).forEach { choice ->
+                val selected = state.scopeChoice == choice
+                SingleLinePill(
+                    text = if (choice == CompanionScopeChoice.CHAPTER) {
+                        "本章 · 第 ${state.currentChapterOrdinal.value} 章"
+                    } else {
+                        choice.labelZh
+                    },
+                    containerColor = if (selected) palette.cinnabar else palette.surface,
+                    contentColor = if (selected) Color.White else palette.ink,
+                    borderColor = if (selected) palette.cinnabar else palette.lineStrong,
+                    onClick = { onSelectScope(choice) },
+                )
+            }
+        }
+        if (state.selectedText.isNotBlank()) {
             SingleLinePill(
-                text = choice.labelZh,
-                containerColor = if (selected) palette.cinnabar else palette.surface,
-                contentColor = if (selected) Color.White else palette.ink,
-                borderColor = if (selected) palette.cinnabar else palette.lineStrong,
-                onClick = { onSelectScope(choice) },
+                text = "切到选文",
+                containerColor = palette.surface,
+                contentColor = palette.indigo,
+                borderColor = palette.indigo,
+                onClick = { onSelectScope(CompanionScopeChoice.SELECTION) },
             )
         }
     }
@@ -445,6 +528,9 @@ private fun CompanionStageBody(
     vizHostController: VizHostController,
     onJumpToBlock: (BlockId) -> Unit,
     onOpenFullscreen: () -> Unit,
+    onStartTool: () -> Unit,
+    onPauseTool: () -> Unit,
+    onBackgroundRun: () -> Unit,
     onRetryTool: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
@@ -518,21 +604,94 @@ private fun CompanionStageBody(
         return
     }
 
+    if (state.activeToolId.raw == "ask") {
+        if (state.qaMessages.isEmpty()) {
+            BanReadSurfaceCard {
+                Text(
+                    text = if (state.scopeChoice == CompanionScopeChoice.SELECTION) {
+                        "已锁定所选原文上下文，可在下方直接输入问题进行自由追问。"
+                    } else {
+                        "可在下方输入框针对当前章节或全书内容自由追问。"
+                    },
+                    color = palette.ink2,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                )
+            }
+        }
+        return
+    }
+
     if (state.isRunningTool) {
         BanReadSurfaceCard {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = palette.cinnabar,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = palette.cinnabar,
+                    )
+                    Text(
+                        text = "正在生成伴读内容…",
+                        color = palette.ink2,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SingleLinePill(
+                        text = "⏸ 暂停",
+                        containerColor = palette.amberSoft,
+                        contentColor = palette.amber,
+                        borderColor = palette.amber,
+                        onClick = onPauseTool,
+                    )
+                    SingleLinePill(
+                        text = "后台生成",
+                        containerColor = palette.surfaceSubtle,
+                        contentColor = palette.ink2,
+                        borderColor = palette.lineStrong,
+                        onClick = onBackgroundRun,
+                    )
+                }
+            }
+            if (state.streamingMarkdown.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                ClickableBlockMarkdownText(
+                    markdown = state.streamingMarkdown,
+                    onBlockJump = onJumpToBlock,
                 )
+            }
+        }
+        return
+    }
+
+    if (state.isPausedTool) {
+        BanReadSurfaceCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(
-                    text = "正在生成伴读内容…",
-                    color = palette.ink2,
-                    fontSize = 12.5.sp,
+                    text = "已暂停生成",
+                    color = palette.amber,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                )
+                SingleLinePill(
+                    text = "▶ 重新生成",
+                    containerColor = palette.cinnabar,
+                    contentColor = Color.White,
+                    borderColor = palette.cinnabar,
+                    onClick = onRetryTool,
                 )
             }
             if (state.streamingMarkdown.isNotBlank()) {
@@ -542,6 +701,32 @@ private fun CompanionStageBody(
                     onBlockJump = onJumpToBlock,
                 )
             }
+        }
+        return
+    }
+
+    if (state.activeArtifact == null) {
+        val activeLabel = state.tools.firstOrNull { it.toolId == state.activeToolId }?.label ?: "伴读分析"
+        BanReadSurfaceCard {
+            Text(
+                text = activeLabel,
+                color = palette.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "当前范围尚未生成「$activeLabel」。点击下方按钮手动开始生成，可随时暂停或收起转后台。",
+                color = palette.ink2,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+            CompactActionButton(
+                label = "▶ 开始生成",
+                primary = true,
+                onClick = onStartTool,
+            )
         }
         return
     }

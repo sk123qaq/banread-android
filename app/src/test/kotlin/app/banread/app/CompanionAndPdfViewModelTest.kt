@@ -59,13 +59,13 @@ class CompanionAndPdfViewModelTest {
         )
 
         val toolIds = vm.uiState.value.tools.map { it.toolId.raw }
+        // 章节与全书 scope：chapter_map + 蓝图 + 扩展；通用工具（explain/translate 等）只在 SELECTION scope
         assertTrue("chapter_map" in toolIds)
-        assertTrue("diagram" in toolIds)
-        assertTrue("explain" in toolIds)
-        assertTrue("translate" in toolIds)
-        assertTrue("critique" in toolIds)
-        assertTrue("ask" in toolIds)
+        assertTrue("parallel_timeline" in toolIds)
+        assertTrue("historical_causality" in toolIds)
         assertTrue("compare_context" in toolIds)
+        assertFalse("explain" in toolIds)
+        assertFalse("ask" in toolIds)
 
         vm.selectScope(CompanionScopeChoice.FULL_BOOK)
         assertEquals(CompanionScopeChoice.FULL_BOOK, vm.uiState.value.scopeChoice)
@@ -73,6 +73,7 @@ class CompanionAndPdfViewModelTest {
 
         val tokensBefore = companion.llmTokenCalls
         vm.selectTool(ToolId("compare_context"))
+        vm.startActiveTool()
         assertEquals(tokensBefore, companion.llmTokenCalls)
         assertTrue(vm.uiState.value.toolFailure is AppFailure.DesktopConnectionRequired)
 

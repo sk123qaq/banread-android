@@ -103,6 +103,13 @@ data class TextSelectionEvent(
     val anchor: ReadingAnchor.ReflowCfi,
     val selectedText: String,
     val boundingRect: SelectionRect,
+    val blockIds: List<app.banread.model.BlockId> = listOfNotNull(anchor.blockId),
+)
+
+data class CompanionPinClickEvent(
+    val ordinal: ChapterOrdinal,
+    val blockId: app.banread.model.BlockId,
+    val toolId: String? = null,
 )
 
 data class WebViewPackageStatus(

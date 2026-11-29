@@ -191,6 +191,7 @@ private data class PendingCompanionOpenRequest(
     val selectionAnchor: ReadingAnchor?,
     val selectedText: String,
     val toolId: ToolId?,
+    val selectedBlockIds: List<app.banread.model.BlockId> = emptyList(),
     val onJumpedToReader: (ReadingAnchor) -> Unit,
 )
 
@@ -258,6 +259,7 @@ private fun BanReadAppRoot(
             selectionAnchor = req.selectionAnchor,
             selectedText = req.selectedText,
             initialToolId = req.toolId,
+            selectedBlockIds = req.selectedBlockIds,
             onJumpedToReader = req.onJumpedToReader,
         )
     }
@@ -461,6 +463,9 @@ private fun BanReadAppRoot(
                 readerVm.setActiveHighlightBlock(companionHighlightBlockId)
             }
 
+            val companionPinsJson = remember(companionState.pinnedBlocks) {
+                encodeCompanionPinsJson(companionState.pinnedBlocks)
+            }
             ReflowReaderScreen(
                 viewModel = readerVm,
                 foliateWebAdapter = container.foliateWebAdapter,
@@ -471,7 +476,43 @@ private fun BanReadAppRoot(
                 onReaderChapterChanged = { ordinal ->
                     companionVm?.onReaderChapterChanged(ordinal)
                 },
-                onOpenCompanion = { ordinal, selAnchor, selText, toolId ->
+                companionRunningCount = companionState.runningTaskCount,
+                companionHasUnreadDone = companionState.hasUnreadBackgroundCompletion,
+                companionPinsJson = companionPinsJson,
+                onOpenCompanionPin = { ordinal, blockId, toolId ->
+                    val pinAnchor = ReadingAnchor.BlockOffset(
+                        ordinal = ordinal,
+                        blockId = blockId,
+                        charStart = 0,
+                        charEnd = 0,
+                        snippet = "",
+                    )
+                    val existingVm = companionVm
+                    if (existingVm != null) {
+                        existingVm.openSheet(
+                            workId = route.workId,
+                            currentOrdinal = ordinal,
+                            detent = CompanionDetent.HALF,
+                            selectionAnchor = pinAnchor,
+                            selectedText = "[${blockId.value}]",
+                            initialToolId = toolId,
+                            selectedBlockIds = listOf(blockId),
+                            onJumpedToReader = { readerVm.markJumpedFromCompanion() },
+                        )
+                    } else {
+                        companionActivated = true
+                        pendingCompanionOpen = PendingCompanionOpenRequest(
+                            workId = route.workId,
+                            ordinal = ordinal,
+                            selectionAnchor = pinAnchor,
+                            selectedText = "[${blockId.value}]",
+                            toolId = toolId,
+                            selectedBlockIds = listOf(blockId),
+                            onJumpedToReader = { readerVm.markJumpedFromCompanion() },
+                        )
+                    }
+                },
+                onOpenCompanion = { ordinal, selAnchor, selText, toolId, selBlockIds ->
                     val existingVm = companionVm
                     if (existingVm != null) {
                         existingVm.openSheet(
@@ -481,6 +522,7 @@ private fun BanReadAppRoot(
                             selectionAnchor = selAnchor,
                             selectedText = selText,
                             initialToolId = toolId,
+                            selectedBlockIds = selBlockIds,
                             onJumpedToReader = {
                                 readerVm.markJumpedFromCompanion()
                             },
@@ -493,6 +535,7 @@ private fun BanReadAppRoot(
                             selectionAnchor = selAnchor,
                             selectedText = selText,
                             toolId = toolId,
+                            selectedBlockIds = selBlockIds,
                             onJumpedToReader = {
                                 readerVm.markJumpedFromCompanion()
                             },
@@ -549,4 +592,37 @@ private fun BanReadAppRoot(
             )
         }
     }
+}
+
+private fun encodeCompanionPinsJson(pins: List<app.banread.model.CompanionBlockPin>): String {
+    if (pins.isEmpty()) return "[]"
+    val labelMap = mapOf(
+        "critique" to "细读",
+        "explain" to "解释",
+        "translate" to "翻译",
+        "diagram" to "图解",
+    )
+    val arr = org.json.JSONArray()
+    for (pin in pins) {
+        val chips = org.json.JSONArray()
+        for (tool in pin.toolIds) {
+            val chip = org.json.JSONObject()
+            chip.put("toolId", tool.raw)
+            chip.put("label", labelMap[tool.raw] ?: tool.raw)
+            chips.put(chip)
+        }
+        if (pin.qaCount > 0) {
+            val qaChip = org.json.JSONObject()
+            qaChip.put("toolId", "ask")
+            qaChip.put("label", "追问 ${pin.qaCount}")
+            chips.put(qaChip)
+        }
+        if (chips.length() > 0) {
+            val obj = org.json.JSONObject()
+            obj.put("blockId", pin.blockId.value)
+            obj.put("chips", chips)
+            arr.put(obj)
+        }
+    }
+    return arr.toString()
 }

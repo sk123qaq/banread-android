@@ -68,10 +68,15 @@ data class CompanionUiState(
     val scopeChoice: CompanionScopeChoice = CompanionScopeChoice.CHAPTER,
     val currentChapterOrdinal: ChapterOrdinal = ChapterOrdinal(1),
     val selectionAnchor: ReadingAnchor? = null,
+    val selectedBlockIds: List<BlockId> = emptyList(),
     val selectedText: String = "",
     val tools: List<CompanionToolItem> = emptyList(),
     val activeToolId: ToolId = ToolId("chapter_map"),
     val isRunningTool: Boolean = false,
+    val isPausedTool: Boolean = false,
+    val runningTaskCount: Int = 0,
+    val hasUnreadBackgroundCompletion: Boolean = false,
+    val pinnedBlocks: List<app.banread.model.CompanionBlockPin> = emptyList(),
     val vizContentHeightDp: Int = 0,
     val activeArtifact: AuditedArtifact? = null,
     val streamingThinking: String = "",
@@ -141,6 +146,7 @@ class CompanionViewModel(
         selectionAnchor: ReadingAnchor? = null,
         selectedText: String = "",
         initialToolId: ToolId? = null,
+        selectedBlockIds: List<BlockId> = emptyList(),
         onJumpedToReader: ((ReadingAnchor) -> Unit)? = null,
     ) {
         onJumpCallback = onJumpedToReader
@@ -152,12 +158,6 @@ class CompanionViewModel(
             val toolbox = companionEngine.recommendedTools(workId)
             val profile = profileRegistry.profileById(toolbox.profileId)
 
-            val tools = buildToolStrip(profile)
-            val requestedTool = initialToolId ?: if (isNewWork) null else _uiState.value.activeToolId
-            val pickedTool = tools.firstOrNull { it.toolId == requestedTool }?.toolId
-                ?: tools.firstOrNull { it.toolId.raw != "chapter_map" }?.toolId
-                ?: ToolId("chapter_map")
-
             val hasSelection = selectionAnchor != null && selectedText.isNotBlank()
             val initialScope = when {
                 hasSelection -> CompanionScopeChoice.SELECTION
@@ -165,6 +165,29 @@ class CompanionViewModel(
                 _uiState.value.scopeChoice == CompanionScopeChoice.SELECTION -> CompanionScopeChoice.CHAPTER
                 else -> _uiState.value.scopeChoice
             }
+            val tools = buildToolStrip(profile, initialScope)
+            val requestedTool = initialToolId ?: if (isNewWork) null else _uiState.value.activeToolId
+            val pickedTool = tools.firstOrNull { it.toolId == requestedTool }?.toolId
+                ?: tools.firstOrNull { it.toolId.raw != "chapter_map" }?.toolId
+                ?: tools.firstOrNull()?.toolId
+                ?: ToolId("chapter_map")
+
+            val resolvedBlockIds = if (hasSelection) {
+                selectedBlockIds.ifEmpty {
+                    listOfNotNull(
+                        when (selectionAnchor) {
+                            is ReadingAnchor.ReflowCfi -> selectionAnchor.blockId
+                            is ReadingAnchor.BlockOffset -> selectionAnchor.blockId
+                            is ReadingAnchor.PdfPage, null -> null
+                        },
+                    )
+                }
+            } else {
+                emptyList()
+            }
+
+            val pins = runCatching { companionEngine.listPinnedBlocks(workId, currentOrdinal) }
+                .getOrDefault(emptyList())
 
             _uiState.value = _uiState.value.copy(
                 workId = workId,
@@ -174,13 +197,20 @@ class CompanionViewModel(
                 scopeChoice = initialScope,
                 currentChapterOrdinal = currentOrdinal,
                 selectionAnchor = selectionAnchor.takeIf { hasSelection },
+                selectedBlockIds = resolvedBlockIds,
                 selectedText = if (hasSelection) selectedText else "",
                 tools = tools,
                 activeToolId = pickedTool,
+                hasUnreadBackgroundCompletion = false,
+                pinnedBlocks = pins,
                 qaMessages = if (isNewWork) emptyList() else _uiState.value.qaMessages,
             )
 
-            runToolInternal(pickedTool, forceRefresh = false)
+            if (initialToolId != null && initialToolId.raw != "ask") {
+                runToolInternal(pickedTool, forceRefresh = false)
+            } else {
+                publish()
+            }
         }
     }
 
@@ -193,25 +223,67 @@ class CompanionViewModel(
         } else {
             state.scopeChoice
         }
+        val profile = state.activeProfile
+        val updatedTools = if (profile != null && nextScope != state.scopeChoice) {
+            buildToolStrip(profile, nextScope)
+        } else {
+            state.tools
+        }
+        val nextTool = updatedTools.firstOrNull { it.toolId == state.activeToolId }?.toolId
+            ?: updatedTools.firstOrNull()?.toolId
+            ?: state.activeToolId
         _uiState.value = state.copy(
             currentChapterOrdinal = ordinal,
             scopeChoice = nextScope,
             selectionAnchor = if (hadSelection) null else state.selectionAnchor,
+            selectedBlockIds = if (hadSelection) emptyList() else state.selectedBlockIds,
             selectedText = if (hadSelection) "" else state.selectedText,
+            tools = updatedTools,
+            activeToolId = nextTool,
         )
         publish()
+        refreshPinnedBlocks(state.workId, ordinal)
+    }
+
+    fun refreshPinnedBlocks(workId: WorkId? = _uiState.value.workId, ordinal: ChapterOrdinal = _uiState.value.currentChapterOrdinal) {
+        val wId = workId ?: return
+        viewModelScope.launch {
+            val pins = runCatching { companionEngine.listPinnedBlocks(wId, ordinal) }
+                .getOrDefault(emptyList())
+            if (_uiState.value.workId == wId && _uiState.value.currentChapterOrdinal == ordinal) {
+                _uiState.value = _uiState.value.copy(pinnedBlocks = pins)
+            }
+        }
     }
 
     fun setDetent(detent: CompanionDetent) {
-        _uiState.value = _uiState.value.copy(detent = detent)
+        _uiState.value = _uiState.value.copy(
+            detent = detent,
+            hasUnreadBackgroundCompletion = if (detent != CompanionDetent.CLOSED) {
+                false
+            } else {
+                _uiState.value.hasUnreadBackgroundCompletion
+            },
+        )
         if (detent == CompanionDetent.CLOSED) {
             setFullscreenVizOpen(false)
         }
     }
 
     fun selectScope(choice: CompanionScopeChoice) {
-        _uiState.value = _uiState.value.copy(scopeChoice = choice)
-        runToolInternal(_uiState.value.activeToolId, forceRefresh = false)
+        val state = _uiState.value
+        val profile = state.activeProfile
+        val updatedTools = if (profile != null) buildToolStrip(profile, choice) else state.tools
+        val picked = updatedTools.firstOrNull { it.toolId == state.activeToolId }?.toolId
+            ?: updatedTools.firstOrNull { it.toolId.raw != "chapter_map" }?.toolId
+            ?: updatedTools.firstOrNull()?.toolId
+            ?: state.activeToolId
+        _uiState.value = state.copy(
+            scopeChoice = choice,
+            tools = updatedTools,
+            activeToolId = picked,
+        )
+        runToolInternal(picked, forceRefresh = false)
     }
 
     fun openPerspectivePicker() {
@@ -228,8 +300,11 @@ class CompanionViewModel(
             val cleanSub = if (profileId.raw == "literature") literatureSubKind?.takeIf { it.isNotBlank() } else null
             libraryVault.overrideProfile(wId, profileId, cleanSub)
             val profile = profileRegistry.profileById(profileId)
-            val tools = buildToolStrip(profile)
-            val firstTool = profile.blueprints.firstOrNull()?.toolId ?: ToolId("chapter_map")
+            val scopeChoice = _uiState.value.scopeChoice
+            val tools = buildToolStrip(profile, scopeChoice)
+            val firstTool = tools.firstOrNull { it.toolId.raw != "chapter_map" }?.toolId
+                ?: tools.firstOrNull()?.toolId
+                ?: ToolId("chapter_map")
             _uiState.value = _uiState.value.copy(
                 activeProfile = profile,
                 literatureSubKind = cleanSub,
@@ -237,13 +312,30 @@ class CompanionViewModel(
                 activeToolId = firstTool,
                 showPerspectivePicker = false,
             )
-            runToolInternal(firstTool, forceRefresh = false)
+            publish()
         }
     }
 
     fun selectTool(toolId: ToolId, forceRefresh: Boolean = false) {
         _uiState.value = _uiState.value.copy(activeToolId = toolId)
+        if (forceRefresh && toolId.raw != "ask") {
+            runToolInternal(toolId, forceRefresh = true)
+        } else {
+            publish()
+        }
+    }
+
+    fun startActiveTool(forceRefresh: Boolean = false) {
+        val toolId = _uiState.value.activeToolId
+        if (toolId.raw == "ask") return
         runToolInternal(toolId, forceRefresh = forceRefresh)
+    }
+
+    fun pauseActiveTool() {
+        val key = displayedKey(_uiState.value) ?: return
+        if (tasks.pause(key)) {
+            publish()
+        }
     }
 
     private fun runToolInternal(toolId: ToolId, forceRefresh: Boolean) {
@@ -256,7 +348,7 @@ class CompanionViewModel(
             return
         }
         publish()
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             try {
                 val request = CompanionRequest(
                     workId = wId,
@@ -266,7 +358,13 @@ class CompanionViewModel(
                 )
                 companionEngine.runTool(request).collect { event ->
                     when (event) {
-                        is CompanionEvent.CachedHit -> tasks.ready(key, event.artifact, event.isStale)
+                        is CompanionEvent.CachedHit -> {
+                            tasks.ready(key, event.artifact, event.isStale)
+                            markCompletedIfBackground()
+                            if (scope is ToolScope.Selection) {
+                                refreshPinnedBlocks(wId, scope.anchor.ordinal)
+                            }
+                        }
                         is CompanionEvent.StreamingDelta -> {
                             if (event.isThinking) {
                                 tasks.appendThinking(key, event.delta)
@@ -274,7 +372,13 @@ class CompanionViewModel(
                                 tasks.appendMarkdown(key, event.delta)
                             }
                         }
-                        is CompanionEvent.Done -> tasks.ready(key, event.artifact)
+                        is CompanionEvent.Done -> {
+                            tasks.ready(key, event.artifact)
+                            markCompletedIfBackground()
+                            if (scope is ToolScope.Selection) {
+                                refreshPinnedBlocks(wId, scope.anchor.ordinal)
+                            }
+                        }
                         is CompanionEvent.Failure -> tasks.failed(key, event.error)
                     }
                     publish()
@@ -285,8 +389,16 @@ class CompanionViewModel(
                 tasks.failed(key, INTERRUPTED_FAILURE)
                 publish()
             } finally {
-                if (tasks.finishOrMarkFailed(key, INTERRUPTED_FAILURE)) publish()
+                tasks.finishOrMarkFailed(key, INTERRUPTED_FAILURE)
+                publish()
             }
+        }
+        tasks.attachJob(key, job)
+    }
+
+    private fun markCompletedIfBackground() {
+        if (_uiState.value.detent == CompanionDetent.CLOSED) {
+            _uiState.value = _uiState.value.copy(hasUnreadBackgroundCompletion = true)
         }
     }
 
@@ -341,6 +453,9 @@ class CompanionViewModel(
                                     answerMarkdown = md,
                                     isStreaming = false,
                                 )
+                            }
+                            if (questionScope is ToolScope.Selection) {
+                                refreshPinnedBlocks(wId, questionScope.anchor.ordinal)
                             }
                         }
                         is CompanionEvent.CachedHit -> {
@@ -429,9 +544,12 @@ class CompanionViewModel(
         val key = displayedKey(_uiState.value)
         val slot = key?.let { tasks.slot(it) }
         val base = _uiState.value
+        val activeRunningCount = tasks.pendingCount()
         val next = when (slot) {
             null -> base.copy(
                 isRunningTool = false,
+                isPausedTool = false,
+                runningTaskCount = activeRunningCount,
                 activeArtifact = null,
                 streamingThinking = "",
                 streamingMarkdown = "",
@@ -439,6 +557,17 @@ class CompanionViewModel(
             )
             is CompanionToolSlot.Running -> base.copy(
                 isRunningTool = true,
+                isPausedTool = false,
+                runningTaskCount = activeRunningCount,
+                activeArtifact = null,
+                streamingThinking = slot.thinking,
+                streamingMarkdown = slot.markdown,
+                toolFailure = null,
+            )
+            is CompanionToolSlot.Paused -> base.copy(
+                isRunningTool = false,
+                isPausedTool = true,
+                runningTaskCount = activeRunningCount,
                 activeArtifact = null,
                 streamingThinking = slot.thinking,
                 streamingMarkdown = slot.markdown,
@@ -446,6 +575,8 @@ class CompanionViewModel(
             )
             is CompanionToolSlot.Ready -> base.copy(
                 isRunningTool = false,
+                isPausedTool = false,
+                runningTaskCount = activeRunningCount,
                 activeArtifact = slot.artifact,
                 streamingThinking = "",
                 streamingMarkdown = "",
@@ -453,6 +584,8 @@ class CompanionViewModel(
             )
             is CompanionToolSlot.Failed -> base.copy(
                 isRunningTool = false,
+                isPausedTool = false,
+                runningTaskCount = activeRunningCount,
                 activeArtifact = null,
                 streamingThinking = "",
                 streamingMarkdown = "",
@@ -508,7 +641,10 @@ class CompanionViewModel(
         )
     }
 
-    private fun buildToolStrip(profile: ReadProfile): List<CompanionToolItem> {
+    private fun buildToolStrip(
+        profile: ReadProfile,
+        scopeChoice: CompanionScopeChoice = CompanionScopeChoice.CHAPTER,
+    ): List<CompanionToolItem> {
         val list = mutableListOf<CompanionToolItem>()
         val seen = mutableSetOf<String>()
 
@@ -523,6 +659,15 @@ class CompanionViewModel(
             }
         }
 
+        if (scopeChoice == CompanionScopeChoice.SELECTION) {
+            addTool("critique", "细读审视", isCrossSearch = false, isUniversal = true)
+            addTool("explain", "白话解释", isCrossSearch = false, isUniversal = true)
+            addTool("translate", "对读翻译", isCrossSearch = false, isUniversal = true)
+            addTool("diagram", "一键图解", isCrossSearch = false, isUniversal = true)
+            addTool("ask", "自由追问", isCrossSearch = false, isUniversal = true)
+            return list
+        }
+
         addTool("chapter_map", "章节导图", isCrossSearch = false)
         profile.blueprints.forEach { bp ->
             addTool(bp.blueprint, bp.label, isCrossSearch = false)
@@ -530,11 +675,6 @@ class CompanionViewModel(
         profile.extensions.forEach { ext ->
             addTool(ext.action, ext.label, isCrossSearch = ext.crossSearch)
         }
-        addTool("diagram", "一键图解", isCrossSearch = false, isUniversal = true)
-        addTool("explain", "白话解释", isCrossSearch = false, isUniversal = true)
-        addTool("translate", "对读翻译", isCrossSearch = false, isUniversal = true)
-        addTool("critique", "细读审视", isCrossSearch = false, isUniversal = true)
-        addTool("ask", "自由问答", isCrossSearch = false, isUniversal = true)
         return list
     }
 
