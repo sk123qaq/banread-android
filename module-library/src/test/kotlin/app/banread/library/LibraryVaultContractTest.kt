@@ -489,6 +489,128 @@ class LibraryVaultContractTest {
         assertTrue(ch02Html.contains("href=\"ch_03.xhtml#${fn.link.targetBlockId.value}\""))
     }
 
+    @Test
+    fun `split chapters resolve same-source footnotes to own notes slice without cross-chapter bleed`() = runTest {
+        val filler = "这是用于触发超长单章虚拟拆分的正文叙述段落，确保正文和注释拆入同源不同虚拟章中。".repeat(8)
+        val ch1Md = buildString {
+            appendLine("# 第一章万历皇帝")
+            appendLine()
+            appendLine("第一章首段提及早朝规制[^1]与内阁票拟[^2]。")
+            appendLine()
+            repeat(80) { idx ->
+                appendLine("第一章正文第${idx + 1}段：$filler")
+                appendLine()
+            }
+            appendLine("## 【注释】")
+            appendLine()
+            appendLine("[^1]: 第一章注一：万历初年经筵日讲制度。")
+            appendLine()
+            appendLine("[^2]: 第一章注二：张居正与冯保配合票拟。")
+            appendLine()
+            appendLine("[^3]: 第一章注三：司礼监批红。")
+        }
+        val ch2Md = buildString {
+            appendLine("# 第二章首辅申时行")
+            appendLine()
+            appendLine("赐给申先生[^1]的玉带与朝服，另有申氏家训[^2]可考。")
+            appendLine()
+            repeat(80) { idx ->
+                appendLine("第二章正文第${idx + 1}段：$filler")
+                appendLine()
+            }
+            appendLine("## 【注释】")
+            appendLine()
+            appendLine("[^1]: 第二章注一：申时行赐玉带实录载于《明神宗实录》。")
+            appendLine()
+            appendLine("[^2]: 第二章注二：申氏家训见吴县申氏宗谱。")
+            appendLine()
+            appendLine("[^3]: 第二章注三：晚明内阁调停故事。")
+        }
+
+        val zipFile = buildCustomBcBookZip(
+            dest = tempFolder.newFile("B8801_split_fn.bcbook"),
+            workId = "B8801",
+            sourceSha256Hex = "d".repeat(64),
+            chapters = listOf(
+                Triple("01_第一章万历皇帝.md", ChapterRole.BODY, ch1Md),
+                Triple("02_第二章首辅申时行.md", ChapterRole.BODY, ch2Md),
+            ),
+        )
+
+        val imported = vault.ingestStudyPack(zipFile.absolutePath).getOrThrow()
+        val outline = vault.getWorkOutline(imported.workId)
+        val ch1Slices = outline.bodyChapters.filter { it.title.startsWith("第一章万历皇帝") }
+        val ch2Slices = outline.bodyChapters.filter { it.title.startsWith("第二章首辅申时行") }
+        assertTrue("Expected Chapter 1 split into >= 2 slices, got $ch1Slices", ch1Slices.size >= 2)
+        assertTrue("Expected Chapter 2 split into >= 2 slices, got $ch2Slices", ch2Slices.size >= 2)
+
+        val ch2BodyFirst = ch2Slices.first()
+        val ch2NotesSlice = ch2Slices.first { it.title.contains("【注释】") }
+        assertTrue(ch2NotesSlice.ordinal.value > ch2BodyFirst.ordinal.value)
+
+        val compiledCh2Body = File(
+            filesRoot,
+            "compiled/B8801/OEBPS/ch_${ch2BodyFirst.ordinal.twoDigit()}.xhtml",
+        ).readText()
+        val expectedCh2NotesFile = "ch_${ch2NotesSlice.ordinal.twoDigit()}.xhtml"
+        assertTrue(
+            "Expected ch2 noteref href to point to $expectedCh2NotesFile, got:\n$compiledCh2Body",
+            compiledCh2Body.contains("""href="$expectedCh2NotesFile#"""),
+        )
+        val ch1NotesSlice = ch1Slices.first { it.title.contains("【注释】") }
+        assertFalse(
+            "Must NOT point to ch1 notes slice ch_${ch1NotesSlice.ordinal.twoDigit()}.xhtml",
+            compiledCh2Body.contains("""href="ch_${ch1NotesSlice.ordinal.twoDigit()}.xhtml#"""),
+        )
+
+        val fn1 = vault.resolveFootnote(imported.workId, ch2BodyFirst.ordinal, "1")
+        val fn2 = vault.resolveFootnote(imported.workId, ch2BodyFirst.ordinal, "2")
+        assertNotNull(fn1)
+        assertNotNull(fn2)
+        assertEquals(ch2NotesSlice.ordinal, fn1!!.link.targetChapterOrdinal)
+        assertEquals(ch2NotesSlice.ordinal, fn2!!.link.targetChapterOrdinal)
+        assertTrue(fn1.targetChapterTitle.contains("第二章首辅申时行"))
+        assertTrue(fn1.fullNoteText.contains("申时行赐玉带"))
+        assertTrue(fn2.fullNoteText.contains("吴县申氏宗谱"))
+
+        val hrefMatch = Regex("""href="([^"]+)"""").find(compiledCh2Body)
+        assertNotNull(hrefMatch)
+        val fnByHref = vault.resolveFootnote(imported.workId, ch2BodyFirst.ordinal, hrefMatch!!.groupValues[1])
+        assertNotNull(fnByHref)
+        assertEquals(ch2NotesSlice.ordinal, fnByHref!!.link.targetChapterOrdinal)
+        assertTrue(fnByHref.fullNoteText.contains("申时行赐玉带"))
+    }
+
+    @Test
+    fun `adjacent per-chapter NOTES chapters resolve to following NOTES without crossing next BODY`() = runTest {
+        val ch1 = "# 第一章\n\n第一章正文引用[^1]。\n"
+        val ch1Notes = "# 第一章注释\n\n[^1]: 第一章独立注释内容。\n"
+        val ch2 = "# 第二章\n\n第二章正文引用[^1]。\n"
+        val ch2Notes = "# 第二章注释\n\n[^1]: 第二章独立注释内容。\n"
+
+        val zipFile = buildCustomBcBookZip(
+            dest = tempFolder.newFile("B8802_adj_notes.bcbook"),
+            workId = "B8802",
+            sourceSha256Hex = "e".repeat(64),
+            chapters = listOf(
+                Triple("01_第一章.md", ChapterRole.BODY, ch1),
+                Triple("02_第一章注释.md", ChapterRole.NOTES, ch1Notes),
+                Triple("03_第二章.md", ChapterRole.BODY, ch2),
+                Triple("04_第二章注释.md", ChapterRole.NOTES, ch2Notes),
+            ),
+        )
+
+        val imported = vault.ingestStudyPack(zipFile.absolutePath).getOrThrow()
+        val fn1 = vault.resolveFootnote(imported.workId, ChapterOrdinal(1), "1")
+        val fn2 = vault.resolveFootnote(imported.workId, ChapterOrdinal(3), "1")
+        assertNotNull(fn1)
+        assertNotNull(fn2)
+        assertEquals(ChapterOrdinal(2), fn1!!.link.targetChapterOrdinal)
+        assertEquals(ChapterOrdinal(4), fn2!!.link.targetChapterOrdinal)
+        assertTrue(fn1.fullNoteText.contains("第一章独立注释"))
+        assertTrue(fn2.fullNoteText.contains("第二章独立注释"))
+    }
+
     private fun assertUnsupportedFailure(result: Result<*>) {
         assertTrue("Expected failure result, got success", result.isFailure)
         val ex = result.exceptionOrNull()
