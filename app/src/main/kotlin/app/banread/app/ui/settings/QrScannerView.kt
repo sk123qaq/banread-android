@@ -84,6 +84,8 @@ internal fun QrCameraScannerStage(
         )
     }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var scannerDisposed by remember { mutableStateOf(false) }
     var lastDecodedPayload by remember { mutableStateOf<String?>(null) }
     var lastDecodedAtMs by remember { mutableStateOf(0L) }
 
@@ -111,6 +113,12 @@ internal fun QrCameraScannerStage(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
         onDispose {
+            // 相机绑定的是 Activity 生命周期而非本组合，离开扫码界面必须显式解绑，
+            // 否则相机在其他界面继续打开（耗电/占用相机）。
+            scannerDisposed = true
+            runCatching { cameraProviderRef?.unbindAll() }
+            cameraRef = null
+            cameraProviderRef = null
             analysisExecutor.shutdown()
         }
     }
@@ -131,7 +139,9 @@ internal fun QrCameraScannerStage(
                     providerFuture.addListener(
                         {
                             runCatching {
+                                if (scannerDisposed) return@runCatching
                                 val provider = providerFuture.get()
+                                cameraProviderRef = provider
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = previewView.surfaceProvider
                                 }

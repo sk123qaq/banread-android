@@ -77,10 +77,47 @@ private data class MultiBookSummary(
     val totalBytes: Long,
 ) {
     val sizeText: String
-        get() = when {
-            totalBytes >= 1024L * 1024L -> "%.1f MB".format(totalBytes / (1024.0 * 1024.0))
-            else -> "${maxOf(1L, totalBytes / 1024L)} KB"
-        }
+        get() = formatShareSizeText(totalBytes)
+}
+
+private fun formatShareSizeText(totalBytes: Long): String = when {
+    totalBytes >= 1024L * 1024L -> "%.1f MB".format(totalBytes / (1024.0 * 1024.0))
+    else -> "${maxOf(1L, totalBytes / 1024L)} KB"
+}
+
+/** 当前主书籍（selectedWorkId）按其分享模式估算的体积；云端/局域网单次只分享这一本。 */
+private fun primaryBookSizeBytes(sendState: ShareSendDialogState): Long? {
+    val workId = sendState.selectedWorkId ?: return null
+    val manifest = sendState.bookManifests[workId]
+        ?: sendState.previewManifest?.takeIf { it.workId == workId }
+        ?: return null
+    val includeBook = when (sendState.channel) {
+        ShareChannel.LAN_DIRECT -> sendState.lanIncludeBook
+        ShareChannel.R2_RELAY -> sendState.r2IncludeBook
+        ShareChannel.OFFLINE_PACKAGE -> false
+    }
+    return manifest.companionSizeBytes + (if (includeBook) manifest.bookSizeBytes else 0L)
+}
+
+private fun primaryBookLine(sendState: ShareSendDialogState): String? {
+    val workId = sendState.selectedWorkId ?: return null
+    val manifest = sendState.bookManifests[workId]
+        ?: sendState.previewManifest?.takeIf { it.workId == workId }
+        ?: return null
+    val bytes = primaryBookSizeBytes(sendState) ?: return null
+    return "《${manifest.title}》 · ${formatShareSizeText(bytes)}"
+}
+
+@Composable
+private fun MultiBookScanHint(summary: MultiBookSummary) {
+    if (summary.selectedBooks.size <= 1) return
+    val palette = BanReadTheme.palette
+    Text(
+        text = "已选 ${summary.selectedBooks.size} 本：单个二维码/链接仅传当前一本，多本打包请用「离线」标签",
+        color = palette.ink3,
+        fontSize = 11.5.sp,
+        modifier = Modifier.padding(horizontal = 4.dp),
+    )
 }
 
 private fun summarizeSelection(
@@ -822,6 +859,8 @@ private fun QrShareTabBody(
         return
     }
 
+    MultiBookScanHint(summary = summary)
+
     val activeUrl = if (isLan) sendState.activeLanSession?.baseUrl else sendState.generatedR2Url
     val pairingCode = if (isLan) sendState.activeLanSession?.pairingCode else null
     val qrBitmap = remember(activeUrl) { activeUrl?.let { QrCodeGenerator.encodeBitmap(it, 420) } }
@@ -838,10 +877,12 @@ private fun QrShareTabBody(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "共 ${summary.selectedBooks.size} 本 · ${summary.sizeText}",
+                    text = primaryBookLine(sendState) ?: "未选择书籍",
                     color = palette.ink,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 SingleLinePill(
                     text = if (isLan) "同 Wi-Fi 直传" else "端到端加密 · 24h",
@@ -940,6 +981,8 @@ private fun LinkShareTabBody(
 
     ContentScopeChips(sendState = sendState, onUpdateOptions = onUpdateOptions)
 
+    MultiBookScanHint(summary = summary)
+
     if (!isLan && !r2Configured) {
         R2InlineSetupCard(
             sendState = sendState,
@@ -964,7 +1007,11 @@ private fun LinkShareTabBody(
                 fontSize = 13.sp,
             )
             Text(
-                text = if (isLan) summary.sizeText else "24h 自动焚毁",
+                text = if (isLan) {
+                    primaryBookSizeBytes(sendState)?.let(::formatShareSizeText) ?: "—"
+                } else {
+                    "24h 自动焚毁"
+                },
                 color = palette.pine,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1223,7 +1270,7 @@ private fun ScanImportConfirmCard(
                 )
             }
             Text(
-                text = if (preview.localMatchedWorkId != null) {
+                text = if (preview.matchedLocalWorkId != null) {
                     "✓ 本地已有同书，自动跳过 $bookMb MB 原书，仅合并资料"
                 } else {
                     "＋ 本地无此书，将导入新书（$bookMb MB）与伴读资料"

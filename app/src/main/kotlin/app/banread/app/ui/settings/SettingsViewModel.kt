@@ -40,10 +40,14 @@ import app.banread.sync.SharePreview
 import app.banread.sync.ShareScopeSelection
 import app.banread.sync.SyncStatusSnapshot
 import app.banread.sync.WebDavConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.util.UUID
 
@@ -1108,26 +1112,38 @@ class SettingsViewModel(
         )
     }
 
+    private var bookManifestsJob: Job? = null
+    private var bookManifestsScopeKey: String? = null
+
     private fun refreshAllBookManifests(works: List<WorkSummary>) {
         val share = shareCoordinator ?: return
         val cur = _uiState.value.shareSend
-        viewModelScope.launch {
-            val map = LinkedHashMap<WorkId, ShareManifest>()
-            for (w in works) {
-                runCatching {
-                    share.estimateShareManifest(
-                        workId = w.workId,
-                        selection = ShareScopeSelection(
-                            includeMaps = cur.includeMaps,
-                            includeNotes = cur.includeNotes,
-                            includeQa = cur.includeQa,
-                            includeProgress = cur.includeProgress,
-                            includeBookFile = true,
-                        ),
-                    )
-                }.onSuccess { m -> map[w.workId] = m }
+        val scopeKey = listOf(cur.includeMaps, cur.includeNotes, cur.includeQa, cur.includeProgress).toString()
+        val covered = works.isNotEmpty() && works.all { cur.bookManifests.containsKey(it.workId) }
+        if (covered && bookManifestsScopeKey == scopeKey) return
+        bookManifestsJob?.cancel()
+        bookManifestsJob = viewModelScope.launch {
+            val map = withContext(Dispatchers.IO) {
+                LinkedHashMap<WorkId, ShareManifest>().also { map ->
+                    for (w in works) {
+                        if (!isActive) break
+                        runCatching {
+                            share.estimateShareManifest(
+                                workId = w.workId,
+                                selection = ShareScopeSelection(
+                                    includeMaps = cur.includeMaps,
+                                    includeNotes = cur.includeNotes,
+                                    includeQa = cur.includeQa,
+                                    includeProgress = cur.includeProgress,
+                                    includeBookFile = true,
+                                ),
+                            )
+                        }.onSuccess { m -> map[w.workId] = m }
+                    }
+                }
             }
             if (map.isNotEmpty()) {
+                if (map.size == works.size) bookManifestsScopeKey = scopeKey else bookManifestsScopeKey = null
                 _uiState.value = _uiState.value.copy(
                     shareSend = _uiState.value.shareSend.copy(bookManifests = map),
                 )
