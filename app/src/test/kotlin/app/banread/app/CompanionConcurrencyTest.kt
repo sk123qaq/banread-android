@@ -231,7 +231,14 @@ class CompanionConcurrencyTest {
     @Test
     fun `viz height resets when the displayed artifact changes or rendering fails`() = runTest {
         val s = subject()
-        s.vm.openSheet(workId, ChapterOrdinal(1), initialToolId = ToolId("explain"))
+        val selAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "选段")
+        s.vm.openSheet(
+            workId,
+            ChapterOrdinal(1),
+            selectionAnchor = selAnchor,
+            selectedText = "选段",
+            initialToolId = ToolId("explain"),
+        )
         s.viz.hostCallback?.invoke(VizHostEvent.Rendered(800, 620))
         assertEquals(620, s.vm.uiState.value.vizContentHeightDp)
 
@@ -257,7 +264,14 @@ class CompanionConcurrencyTest {
     fun `a thrown generation error fails the slot and stays retryable`() = runTest {
         val s = subject()
         s.engine.throwTools += "explain"
-        s.vm.openSheet(workId, ChapterOrdinal(1), initialToolId = ToolId("explain"))
+        val selAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "选段")
+        s.vm.openSheet(
+            workId,
+            ChapterOrdinal(1),
+            selectionAnchor = selAnchor,
+            selectedText = "选段",
+            initialToolId = ToolId("explain"),
+        )
 
         assertEquals(1, s.engine.runToolRequests.size)
         assertFalse(s.vm.uiState.value.isRunningTool)
@@ -281,7 +295,14 @@ class CompanionConcurrencyTest {
     fun `a stream without a terminal event does not leave the slot running`() = runTest {
         val s = subject()
         s.engine.silentTools += "translate"
-        s.vm.openSheet(workId, ChapterOrdinal(1), initialToolId = ToolId("translate"))
+        val selAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 8, "选段")
+        s.vm.openSheet(
+            workId,
+            ChapterOrdinal(1),
+            selectionAnchor = selAnchor,
+            selectedText = "选段",
+            initialToolId = ToolId("translate"),
+        )
 
         assertFalse(s.vm.uiState.value.isRunningTool)
         assertNotNull(s.vm.uiState.value.toolFailure)
