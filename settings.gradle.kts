@@ -42,6 +42,7 @@ fun detectAndroidSdkDir(rootDir: File): File? {
 }
 
 val androidSdkDir = detectAndroidSdkDir(rootDir)
+val isCi = System.getenv("CI")?.trim()?.equals("true", ignoreCase = true) == true
 if (androidSdkDir != null) {
     println("[settings.gradle.kts] Android SDK detected at ${androidSdkDir.absolutePath}; including Android modules.")
     include(
@@ -53,9 +54,15 @@ if (androidSdkDir != null) {
         ":module-viz",
         ":app"
     )
+} else if (isCi) {
+    throw GradleException(
+        "[settings.gradle.kts] CI=true but no valid Android SDK was found. " +
+            "Point ANDROID_HOME or ANDROID_SDK_ROOT at a valid SDK directory, or set sdk.dir in local.properties. " +
+            "Refusing to silently degrade to :core-model only, which would make this CI run pass without building the app."
+    )
 } else {
     println(
-        "[settings.gradle.kts] Android SDK not found (no ANDROID_HOME, ANDROID_SDK_ROOT, or local.properties sdk.dir). " +
-            "Including :core-model only; point ANDROID_HOME or sdk.dir to enable Android modules."
+        "[settings.gradle.kts] WARNING: Android SDK not found (no ANDROID_HOME, ANDROID_SDK_ROOT, or local.properties sdk.dir). " +
+            "Including :core-model only; configure ANDROID_HOME, ANDROID_SDK_ROOT or sdk.dir in local.properties to build the Android modules."
     )
 }

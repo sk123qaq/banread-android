@@ -31,3 +31,17 @@ description: Shared execution discipline for all coding workers (Antigravity Hyd
 
 ## 5. Completion Proof
 Before reporting done, run ALL Hard Verification Gate commands in order and paste the exact command + exit status + summary line in your final response.
+
+## 6. Android Build Environment
+- Build and test with `JAVA_HOME=$HOME/.local/share/jdks/temurin-21`. The default `java` on this host is JDK 25 and AGP 8.7.3 rejects it: a too-new default does not mean the repo cannot be compiled.
+- The Android SDK comes from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or a git-ignored `local.properties` (`sdk.dir=/home/shike/Android/Sdk`). Modules use `compileSdk = 35` and `build-tools 35.0.0`.
+- `settings.gradle.kts` fails configuration when `CI=true` and no valid SDK is found instead of silently including `:core-model` only. Do not work around that guard by unsetting `CI`; point the SDK variables at a real SDK.
+
+## 7. Completion Gates for Android Modules
+- Any change touching an Android module or `:app` is done only after `JAVA_HOME=$HOME/.local/share/jdks/temurin-21 ./gradlew testDebugUnitTest :app:assembleDebug` exits 0.
+- A `compileDebugKotlin`-only run is not a completion proof, and a green `:core-model:test` says nothing about the Android modules.
+
+## 8. High-Frequency Traps (from real rework)
+- **WebView ↔ Compose viewport**: 1 CSS px = 1 dp. The page measures in CSS px, which already map 1:1 to dp, so never pass that value through `toDp()` (it divides by density a second time). Symptom: sheet ratio and page scale off by the device density.
+- **Coroutine flow executors**: catch broadly but rethrow cancellation — `catch (e: CancellationException) { throw e }` then `catch (e: Exception) { /* fail or emit the error, release the slot */ }`. An uncaught non-`CancellationException` leaves the state slot stuck at `Running` forever.
+- **Compose layout / sheet ratio / WebView display changes**: prove them on an emulator with the `verify-banread` skill (screenshots + on-device evidence) before reporting done. Unit tests and code review do not catch viewport mis-scaling.

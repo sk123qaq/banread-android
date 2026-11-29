@@ -58,8 +58,10 @@ instead of deleting the record.
 
 Fix shape the model verifies: move 154-155 and the 219-220 guard+load inside
 the `mutex.withLock` blocks (`FixOpenAtomic` + `FixSwitchAtomic`, 33 distinct
-states, no violations). That Kotlin patch has **not** been compiled: this host
-has only JDK 25 and AGP rejects it, so "the fix makes it green" is unverified.
+states, no violations). That Kotlin patch has **not** been compiled: this host's default `java` is JDK 25, which AGP
+rejects, so build and test with
+`JAVA_HOME=$HOME/.local/share/jdks/temurin-21`. Until that Kotlin patch is
+compiled and its tests pass, "the fix makes it green" is unverified.
 
 ## Where the model lives
 
