@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+# Drive the real BanRead app on a headless Android emulator.
+#
+#   banread-verify doctor              # read-only: is this instance worth driving?
+#   banread-verify up [--build]        # boot AVD, install APK, launch
+#   banread-verify down                # kill only the emulator this skill started
+#
+#   banread-verify open                # launch the app
+#   banread-verify shot <label>        # screenshot into this run's evidence dir
+#   banread-verify ui | tap W | tap-stable W | wait W | assert W... | gone W...
+#   banread-verify key back|home|enter | type TEXT | page next|prev | tap-at X Y
+#   banread-verify back-to SHELF-TEXT   # back out until a screen is reached
+#   banread-verify import-local [file] # push fixture epub + drive the SAF picker
+#   banread-verify db '<sql>'          # library DB  (app.banread.app databases)
+#   banread-verify rdb '<sql>'         # reader DB
+#   banread-verify prefs               # shared_prefs/banread_app_prefs.xml
+#   banread-verify files [path]        # ls the app's private files dir
+#   banread-verify logcat [pattern]
+#   banread-verify reset               # pm clear: fresh data dir, same APK
+#
+# Evidence lands in artifacts/verify-banread/<run>/ and survives `down`;
+# `up` and `doctor` print which run that is.
+set -uo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
+SKILL_DIR=$(dirname "$HERE")
+
+SDK=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}
+if [[ -z $SDK && -f $ROOT/local.properties ]]; then
+  SDK=$(sed -n 's/^sdk\.dir=//p' "$ROOT/local.properties")
+fi
+SDK=${SDK:-$HOME/Android/Sdk}
+export ANDROID_HOME=$SDK ANDROID_SDK_ROOT=$SDK
+ADB=${ADB:-$SDK/platform-tools/adb}
+EMULATOR=$SDK/emulator/emulator
+AVDMANAGER=$SDK/cmdline-tools/latest/bin/avdmanager
+export JAVA_HOME=${JAVA_HOME:-$HOME/.local/share/jdks/temurin-21}
+
+AVD=${BANREAD_AVD:-banread-verify}
+SYSTEM_IMAGE=${BANREAD_SYSTEM_IMAGE:-system-images;android-35;default;x86_64}
+SERIAL=${SERIAL:-emulator-5554}
+APP_ID=app.banread.app
+ACTIVITY=$APP_ID/.MainActivity
+APK=$ROOT/app/build/outputs/apk/debug/app-debug.apk
+ARTIFACTS=$ROOT/artifacts/verify-banread
+PY=$SKILL_DIR/bin/ui.py
+FIXTURE_SRC=$SKILL_DIR/bin/make-fixture-epub.py
+FIXTURE=${BANREAD_FIXTURE:-/tmp/verify-sample.epub}
+
+export ADB SERIAL
+adb() { "$ADB" -s "$SERIAL" "$@"; }
+ui() { python3 "$PY" "$@"; }
+say() { printf '%s\n' "$*" >&2; }
+die() { say "FAIL: $*"; exit 1; }
+
+run_dir() {
+  local id=${VERIFY_RUN:-}
+  if [[ -z $id && -f $ARTIFACTS/.current ]]; then
+    id=$(<"$ARTIFACTS/.current")
+  fi
+  printf '%s/%s' "$ARTIFACTS" "${id:-unassigned}"
+}
+
+new_run_dir() {
+  local id=${VERIFY_RUN:-$(date -u +%Y%m%dT%H%M%SZ)}
+  printf '%s' "$id" >"$ARTIFACTS/.current"
+  printf '%s/%s' "$ARTIFACTS" "$id"
+}
+
+owned_avd() {
+  adb shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r'
+}
+
+wait_boot() {
+  local deadline=$((SECONDS + ${1:-300}))
+  while ((SECONDS < deadline)); do
+    [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]] && return 0
+    sleep 2
+  done
+  return 1
+}
+
+cmd_doctor() {
+  local bad=0
+  [[ -x $ADB ]] || { say "no adb at $ADB (set ANDROID_HOME or ANDROID_SDK_ROOT)"; return 1; }
+  local state
+  state=$("$ADB" devices | awk -v s="$SERIAL" '$1 == s {print $2}')
+  if [[ $state != device ]]; then
+    say "device: $SERIAL is '${state:-absent}' — run 'banread-verify up'"
+    return 1
+  fi
+  say "device: $SERIAL"
+  local avd_name
+  avd_name=$(owned_avd)
+  if [[ $avd_name != "$AVD" ]]; then
+    say "avd: '$avd_name' is not '$AVD' — do not drive or kill this emulator"
+    bad=1
+  else
+    say "avd: $avd_name"
+  fi
+  if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') != 1 ]]; then
+    say "boot: not completed yet"
+    bad=1
+  else
+    say "boot: completed"
+  fi
+  local version
+  version=$(adb shell dumpsys package "$APP_ID" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -1 | tr -d '\r')
+  local expected
+  expected=$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' "$ROOT/app/build.gradle.kts" | head -1)
+  if [[ -z $version ]]; then
+    say "app: not installed — run 'banread-verify up'"
+    bad=1
+  elif [[ -n $expected && $version != "$expected" ]]; then
+    say "app: installed $version but the checkout says $expected — reinstall"
+    bad=1
+  else
+    say "app: $APP_ID $version"
+  fi
+  if ! adb shell pm list packages | grep -q 'package:com.android.webview'; then
+    say "webview: no WebView provider — the reflow reader cannot render"
+    bad=1
+  else
+    say "webview: provider present"
+  fi
+  local focus
+  focus=$(adb shell dumpsys window 2>/dev/null | sed -n 's/.*mCurrentFocus=Window{[^ ]* [^ ]* \([^}]*\)}.*/\1/p' | head -1)
+  say "focus: ${focus:-unknown}"
+  if [[ -f $ARTIFACTS/.current ]]; then
+    say "run dir: $(run_dir)"
+  else
+    say "run dir: none yet (banread-verify up starts one)"
+  fi
+  if ((bad)); then
+    return 1
+  fi
+  return 0
+}
+
+cmd_up() {
+  local build=0
+  [[ ${1:-} == --build ]] && build=1
+  mkdir -p "$ARTIFACTS"
+  local run
+  run=$(new_run_dir)
+  mkdir -p "$run"
+  say "run dir: $run"
+
+  [[ -x $EMULATOR ]] || die "no emulator binary at $EMULATOR"
+  if ! "$EMULATOR" -list-avds | grep -qx "$AVD"; then
+    say "creating AVD $AVD from $SYSTEM_IMAGE"
+    "$AVDMANAGER" list target >/dev/null 2>&1
+    echo no | "$AVDMANAGER" create avd -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_6 --force >/dev/null \
+      || die "avdmanager create failed (install the image: sdkmanager --install '$SYSTEM_IMAGE')"
+    local ini=$HOME/.android/avd/$AVD.avd/config.ini
+    sed -i -e 's/^hw\.ramSize=.*/hw.ramSize=3072M/' \
+           -e 's/^disk\.dataPartition\.size=.*/disk.dataPartition.size=4G/' \
+           -e 's/^hw\.keyboard=.*/hw.keyboard=yes/' "$ini"
+    grep -q '^hw.ramSize' "$ini" || echo 'hw.ramSize=3072M' >>"$ini"
+    grep -q '^hw.keyboard' "$ini" || echo 'hw.keyboard=yes' >>"$ini"
+  fi
+
+  if [[ $("$ADB" devices | awk -v s="$SERIAL" '$1 == s {print $2}') == device ]]; then
+    say "emulator already running on $SERIAL (avd $(owned_avd))"
+  else
+    # swiftshader_indirect segfaults on this host; -gpu off + no Vulkan is the stable boot.
+    nohup "$EMULATOR" -avd "$AVD" -no-window -no-audio -no-boot-anim -no-snapshot \
+      -gpu off -feature -Vulkan -no-metrics -port "${SERIAL#emulator-}" \
+      >"$run/emulator.log" 2>&1 &
+    echo $! >"$run/emulator.pid"
+    say "booting $AVD (pid $(cat "$run/emulator.pid"), log $run/emulator.log)"
+    wait_boot 300 || { tail -20 "$run/emulator.log" >&2; die "emulator did not finish booting"; }
+  fi
+  "$ADB" wait-for-device
+  for k in window transition animator; do
+    adb shell settings put global "${k}_animation_scale" 0 >/dev/null
+  done
+
+  if ((build)) || [[ ! -f $APK ]]; then
+    say "building :app:assembleDebug"
+    ( cd "$ROOT" && ./gradlew :app:assembleDebug -q ) >>"$run/build.log" 2>&1 \
+      || die "gradle build failed, see $run/build.log"
+  fi
+  adb install -r "$APK" >"$run/install.log" 2>&1 || { cat "$run/install.log" >&2; die "install failed"; }
+  say "installed $(basename "$APK")"
+  cmd_open "$run"
+}
+
+cmd_down() {
+  local run
+  run=$(run_dir)
+  if [[ $("$ADB" devices | awk -v s="$SERIAL" '$1 == s {print $2}') != device ]]; then
+    say "nothing running on $SERIAL"
+    return 0
+  fi
+  local avd_name
+  avd_name=$(owned_avd)
+  if [[ $avd_name != "$AVD" ]]; then
+    die "refusing to kill $SERIAL: its avd is '$avd_name', not '$AVD'"
+  fi
+  adb emu kill >/dev/null 2>&1 || true
+  local deadline=$((SECONDS + 60))
+  while ((SECONDS < deadline)); do
+    "$ADB" devices | awk -v s="$SERIAL" '$1 == s {print $2}' | grep -q . || { say "emulator $SERIAL stopped"; return 0; }
+    sleep 1
+  done
+  if [[ -f $run/emulator.pid ]]; then
+    kill "$(cat "$run/emulator.pid")" 2>/dev/null || true
+    say "sent kill to recorded emulator pid"
+  fi
+  return 0
+}
+
+cmd_open() {
+  local attempt
+  for attempt in 1 2 3; do
+    adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1
+    sleep 1
+    if ui wait 书架 --timeout 20 >/dev/null; then
+      say "app up: bookshelf visible"
+      return 0
+    fi
+    say "launch attempt $attempt did not reach the bookshelf, retrying"
+    sleep 2
+  done
+  die "app did not reach the bookshelf (run 'banread-verify doctor' and check logcat)"
+}
+
+cmd_reset() {
+  adb shell am force-stop "$APP_ID"
+  adb shell pm clear "$APP_ID" >/dev/null || die "pm clear failed"
+  say "cleared app data (books, progress, prefs)"
+}
+
+cmd_shot() {
+  local run label=${1:-shot}
+  run=$(run_dir)
+  mkdir -p "$run"
+  adb exec-out screencap -p >"$run/$label.png" || die "screencap failed"
+  say "evidence: $run/$label.png"
+}
+
+current_pkg() {
+  adb shell dumpsys window 2>/dev/null \
+    | sed -n 's/.*mCurrentFocus=Window{[^ ]* [^ ]* \([^ /}]*\).*/\1/p' | head -1
+}
+
+close_picker() {
+  local i
+  for i in 1 2 3; do
+    [[ $(current_pkg) == com.android.documentsui ]] || return 0
+    adb shell input keyevent 4
+    sleep 1
+  done
+}
+
+cmd_import_local() {
+  local file=${1:-$FIXTURE}
+  if [[ ! -f $file ]]; then
+    say "building fixture epub -> $file"
+    python3 "$FIXTURE_SRC" "$file" >/dev/null || die "fixture build failed"
+  fi
+  adb push "$file" /sdcard/Download/ >/dev/null || die "adb push failed"
+  local name attempt hit
+  name=$(basename "$file")
+
+  # DocumentsUI ignores a tap that lands while its grid is still laying out, so
+  # open the folder, tap the file, and confirm the picker actually closed.
+  for attempt in 1 2 3; do
+    close_picker
+    adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1
+    ui wait 导入 --timeout 30 >/dev/null || die "bookshelf did not come back"
+    ui tap 导入 >/dev/null || die "no 导入 button on the bookshelf"
+    ui wait "Show roots" --desc --timeout 20 >/dev/null || die "file picker did not open"
+    # The picker remembers its last folder: it may already be in Downloads, in
+    # which case the file is on screen and the roots drawer is pure risk.
+    if ! ui wait "$name" --timeout 6 >/dev/null; then
+      ui tap "Show roots" --desc >/dev/null || die "no Show roots button"
+      ui wait "Open from" --timeout 10 >/dev/null || { ui dump >&2; die "roots drawer did not open"; }
+      ui tap-last Downloads >/dev/null || die "no Downloads root in the file picker"
+      ui wait "Files in Downloads" --timeout 15 >/dev/null || die "Downloads did not list"
+    fi
+    hit=0
+    for _ in 1 2 3; do
+      ui tap-stable "$name" >/dev/null 2>&1 || true
+      sleep 2
+      if [[ $(current_pkg) != com.android.documentsui ]]; then hit=1; break; fi
+      sleep 2
+      if [[ $(current_pkg) != com.android.documentsui ]]; then hit=1; break; fi
+    done
+    ((hit)) && { say "picked $name from Downloads"; return 0; }
+    say "attempt $attempt: the picker did not take $name, retrying"
+  done
+  ui dump >&2
+  die "could not pick $name through the file picker"
+}
+
+cmd_db() { adb shell "run-as $APP_ID sqlite3 -header databases/banread_library_v1.db \"$1\""; }
+cmd_rdb() { adb shell "run-as $APP_ID sqlite3 -header databases/banread_reader_v1.db \"$1\""; }
+cmd_prefs() { adb shell "run-as $APP_ID cat shared_prefs/banread_app_prefs.xml"; }
+cmd_files() { adb shell "run-as $APP_ID ls -R files/banread/${1:-}" 2>&1; }
+
+cmd_logcat() {
+  if [[ -n ${1:-} ]]; then
+    adb logcat -d -t 400 | grep -iE "$1" | tail -40
+  else
+    adb logcat -d -t 200
+  fi
+}
+
+cmd_key() {
+  case ${1:-} in
+    back) adb shell input keyevent 4 ;;
+    home) adb shell input keyevent 3 ;;
+    enter) adb shell input keyevent 66 ;;
+    volumeup) adb shell input keyevent 24 ;;
+    volumedown) adb shell input keyevent 25 ;;
+    *) die "unknown key '${1:-}'" ;;
+  esac
+}
+
+cmd_back_to() {
+  local needle=${1:?needle} i
+  for i in 1 2 3 4 5 6; do
+    if ui wait "$needle" --timeout 1 >/dev/null; then
+      say "reached '$needle' after $((i - 1)) back press(es)"
+      return 0
+    fi
+    adb shell input keyevent 4
+    sleep 2
+  done
+  die "could not get back to '$needle'"
+}
+
+cmd_page() {
+  local size w h x
+  size=$(adb shell wm size | sed 's/.*: //;s/x/ /')
+  read -r w h <<<"$size"
+  case ${1:-next} in
+    next) x=$((w * 85 / 100)) ;;
+    prev) x=$((w * 15 / 100)) ;;
+    *) die "page takes next|prev" ;;
+  esac
+  adb shell input tap "$x" $((h / 2))
+}
+
+cmd_tap_at() {
+  adb shell input tap "${1:?x}" "${2:?y}"
+}
+
+cmd_type() {
+  local text=${1// /%s}
+  adb shell input text "$text"
+}
+
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; }
+
+case ${1:-} in
+  doctor) shift; cmd_doctor "$@" ;;
+  up) shift; cmd_up "$@" ;;
+  down) shift; cmd_down "$@" ;;
+  open) shift; cmd_open "$@" ;;
+  reset) shift; cmd_reset "$@" ;;
+  shot) shift; cmd_shot "$@" ;;
+  import-local) shift; cmd_import_local "$@" ;;
+  db) shift; cmd_db "$@" ;;
+  rdb) shift; cmd_rdb "$@" ;;
+  prefs) shift; cmd_prefs "$@" ;;
+  files) shift; cmd_files "$@" ;;
+  logcat) shift; cmd_logcat "$@" ;;
+  key) shift; cmd_key "$@" ;;
+  back-to) shift; cmd_back_to "$@" ;;
+  page) shift; cmd_page "$@" ;;
+  tap-at) shift; cmd_tap_at "$@" ;;
+  type) shift; cmd_type "$@" ;;
+  ui) shift; ui "$@" ;;
+  tap|tap-stable|tap-last|wait|assert|gone|show) ui "$@" ;;
+  run-dir) run_dir; echo ;;
+  ""|-h|--help|help) usage ;;
+  *) die "unknown command '$1' (try --help)" ;;
+esac

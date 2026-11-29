@@ -10,3 +10,6 @@ local.properties
 .kotlin/
 .DS_Store
 captures/
+
+# verification evidence (verify-banread skill)
+artifacts/
