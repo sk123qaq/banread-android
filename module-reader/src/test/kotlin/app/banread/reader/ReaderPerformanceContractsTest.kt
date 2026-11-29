@@ -417,6 +417,118 @@ class ReaderPerformanceContractsTest {
         assertEquals("Node perf bridge test failed: $output", 0, proc.waitFor())
     }
 
+    @Test
+    fun `reader_bridge JS suppresses tap-induced snap while preserving swipe snap`() {
+        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
+        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+
+        val scriptFile = tempFolder.newFile("verify_tap_snap_guard.js")
+        scriptFile.writeText(
+            """
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            let snapCalls = [];
+            let nextCalls = 0;
+            let prevCalls = 0;
+
+            class FakeRenderer {
+                constructor() {
+                    this.listeners = {};
+                    this.attrs = {};
+                    this.pages = 6;
+                    this.page = 2;
+                }
+                addEventListener(type, fn) {
+                    (this.listeners[type] = this.listeners[type] || []).push(fn);
+                }
+                emit(type, ev) {
+                    for (const fn of (this.listeners[type] || [])) fn(ev);
+                }
+                setAttribute(k, v) { this.attrs[k] = String(v); }
+                removeAttribute(k) { delete this.attrs[k]; }
+                setStyles() {}
+                snap(vx, vy) { snapCalls.push({ vx, vy }); }
+            }
+
+            class FakeView {
+                constructor() {
+                    this.listeners = {};
+                    this.renderer = new FakeRenderer();
+                    this.book = { sections: [{ id: 'OEBPS/ch_02.xhtml' }] };
+                }
+                addEventListener(type, fn) {
+                    (this.listeners[type] = this.listeners[type] || []).push(fn);
+                }
+                async open() {}
+                async init() {}
+                async next() { nextCalls++; }
+                async prev() { prevCalls++; }
+                close() {}
+                remove() {}
+            }
+
+            let view = null;
+            const sandbox = {
+                console, Map, Promise, Set, RegExp, JSON, Math, Number, String, Array, Object, TypeError, Date,
+                setTimeout, clearTimeout,
+                fetch: async () => ({ ok: true, text: async () => '', blob: async () => ({}) }),
+                document: {
+                    getElementById: () => ({ appendChild() {} }),
+                    createElement: () => { view = new FakeView(); return view; }
+                },
+                BanReadNative: { onBridgeReady() {}, onRelocated() {}, onError(e) { throw new Error(e); } },
+                Foliate: {
+                    Overlayer: { highlight: () => {}, underline: () => {}, squiggly: () => {} },
+                    EPUB: class { init() { return Promise.resolve({ sections: [{ id: 'OEBPS/ch_02.xhtml' }] }); } }
+                }
+            };
+            sandbox.globalThis = sandbox;
+            vm.runInNewContext(fs.readFileSync(${org.json.JSONObject.quote(bridgeFile.absolutePath)}, 'utf8'), sandbox);
+
+            (async () => {
+                const bridge = sandbox.BanReadBridge;
+                await bridge.openBook('https://appassets.androidplatform.net/books/B_TAP/');
+
+                // 1. Tap with 1px micro-jitter + nextPage(): snap must be suppressed
+                view.renderer.emit('touchstart', { changedTouches: [{ screenX: 900, screenY: 1200 }] });
+                view.renderer.emit('touchmove', { changedTouches: [{ screenX: 901, screenY: 1201 }] });
+                bridge.nextPage();
+                view.renderer.snap(0, 0);
+                assert.strictEqual(nextCalls, 1);
+                assert.strictEqual(snapCalls.length, 0, 'tap + nextPage must suppress foliate touchend snap');
+
+                // 2. Pure tap without nextPage() must also suppress snap
+                view.renderer.emit('touchstart', { changedTouches: [{ screenX: 540, screenY: 1200 }] });
+                view.renderer.snap(0, 0);
+                assert.strictEqual(snapCalls.length, 0, 'pure tap must not trigger snap');
+
+                // 3. Real swipe (> 6px drag) after suppress window expires MUST still invoke snap
+                const origNow = sandbox.Date.now;
+                let nowOffset = 1000;
+                sandbox.Date.now = () => origNow() + nowOffset;
+                view.renderer.emit('touchstart', { changedTouches: [{ screenX: 850, screenY: 1200 }] });
+                view.renderer.emit('touchmove', { changedTouches: [{ screenX: 200, screenY: 1200 }] });
+                view.renderer.snap(-1.5, 0);
+                assert.strictEqual(snapCalls.length, 1, 'real swipe must still call underlying renderer.snap');
+                assert.strictEqual(snapCalls[0].vx, -1.5);
+
+                // 4. prevPage suppresses snap as well
+                bridge.prevPage();
+                view.renderer.snap(-1.0, 0);
+                assert.strictEqual(prevCalls, 1);
+                assert.strictEqual(snapCalls.length, 1, 'prevPage must suppress snap during turn window');
+            })().catch(err => { console.error(err); process.exit(1); });
+            """.trimIndent(),
+        )
+        val proc = ProcessBuilder("node", scriptFile.absolutePath)
+            .redirectErrorStream(true)
+            .start()
+        val output = proc.inputStream.bufferedReader().readText()
+        assertEquals("Node tap snap guard test failed: $output", 0, proc.waitFor())
+    }
+
     private class CountingRendererPort : BookRendererPort {
         private val _locationEvents = MutableSharedFlow<ReadingAnchor>(extraBufferCapacity = 32)
         override val locationEvents: Flow<ReadingAnchor> = _locationEvents.asSharedFlow()

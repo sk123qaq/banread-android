@@ -196,6 +196,7 @@ internal class RoomLibraryVault private constructor(
                             sourceFiles = ch.sourceFiles,
                             compiledHref = "OEBPS/ch_${chOrd.twoDigit()}.xhtml",
                             blocks = ch.blocks,
+                            virtualSplitParentOrdinal = ch.virtualSplitParentOrdinal,
                         )
                     }
                     val fnResolution = FootnoteResolver.resolveAll(workId.raw, chaptersForResolution)
@@ -461,10 +462,10 @@ internal class RoomLibraryVault private constructor(
                     targetChapterFromHref = targetChapterFromHref,
                     fragment = fragmentPart,
                     allFootnotes = allFootnotes,
-                ) ?: findByNormalizedMarker(currentOrdinal.value, normalizedKey, allFootnotes)
+                ) ?: findByNormalizedMarker(workId.raw, currentOrdinal.value, normalizedKey, allFootnotes)
             }
             normalizedKey.isNotEmpty() -> {
-                findByNormalizedMarker(currentOrdinal.value, normalizedKey, allFootnotes)
+                findByNormalizedMarker(workId.raw, currentOrdinal.value, normalizedKey, allFootnotes)
             }
             else -> null
         } ?: return@withContext null
@@ -708,21 +709,42 @@ internal class RoomLibraryVault private constructor(
         return result
     }
 
-    private fun findByNormalizedMarker(
+    private fun ChapterEntity.toLinkMeta(): ChapterLinkMeta {
+        val sources = runCatching {
+            json.decodeFromString(ListSerializer(String.serializer()), sourceFilesJson)
+        }.getOrDefault(emptyList())
+        return ChapterLinkMeta(
+            ordinal = ordinal,
+            title = title,
+            role = chapterRole,
+            sourceFiles = sources,
+            virtualSplitParentOrdinal = virtualSplitParentOrdinal,
+        )
+    }
+
+    private suspend fun findByNormalizedMarker(
+        workId: String,
         currentOrdinal: Int,
         normalizedKey: String,
         allFootnotes: List<FootnoteEntity>,
     ): FootnoteEntity? {
         if (normalizedKey.isEmpty()) return null
         val lookupAlts = MarkdownBlockParser.markerAltKeys(normalizedKey).toSet()
-        return allFootnotes.firstOrNull { fn ->
-            val (_, fnKey) = MarkdownBlockParser.normalizeMarker(fn.marker)
-            fn.sourceChapterOrdinal == currentOrdinal &&
-                MarkdownBlockParser.markerAltKeys(fnKey).any { it in lookupAlts }
-        } ?: allFootnotes.firstOrNull { fn ->
+        val matches = allFootnotes.filter { fn ->
             val (_, fnKey) = MarkdownBlockParser.normalizeMarker(fn.marker)
             MarkdownBlockParser.markerAltKeys(fnKey).any { it in lookupAlts }
         }
+        if (matches.isEmpty()) return null
+        if (matches.size == 1) return matches.first()
+
+        val priority = FootnoteResolver.buildPriorityContext(dao.getChapters(workId).map { it.toLinkMeta() })
+        return matches.minWith(
+            compareBy<FootnoteEntity> { fn ->
+                if (fn.sourceChapterOrdinal == currentOrdinal) 0 else 1
+            }.thenBy { fn ->
+                priority.rankForTarget(currentOrdinal, fn.targetChapterOrdinal)
+            }.thenBy { it.sourceChapterOrdinal }.thenBy { it.footnoteId },
+        )
     }
 
     private suspend fun findByOriginalHtmlFragment(
@@ -734,6 +756,7 @@ internal class RoomLibraryVault private constructor(
         allFootnotes: List<FootnoteEntity>,
     ): FootnoteEntity? {
         val chapters = dao.getChapters(workId)
+        val priority = FootnoteResolver.buildPriorityContext(chapters.map { it.toLinkMeta() })
         val candidateOrdinals = if (filePart.isNotEmpty()) {
             chapters.filter { ch ->
                 targetChapterFromHref == ch.ordinal ||
@@ -749,16 +772,22 @@ internal class RoomLibraryVault private constructor(
         }
         if (candidateOrdinals.isEmpty()) return null
 
-        val matchingBlocks = dao.getAllBlocksForWork(workId).filter { blk ->
-            if (blk.ordinal !in candidateOrdinals) return@filter false
-            val htmlIds = runCatching {
-                json.parseToJsonElement(blk.locatorJson).jsonObject["htmlIds"]
-                    ?.jsonArray
-                    ?.map { it.jsonPrimitive.content }
-                    .orEmpty()
-            }.getOrDefault(emptyList())
-            fragment in htmlIds
-        }
+        val matchingBlocks = dao.getAllBlocksForWork(workId)
+            .filter { blk ->
+                if (blk.ordinal !in candidateOrdinals) return@filter false
+                val htmlIds = runCatching {
+                    json.parseToJsonElement(blk.locatorJson).jsonObject["htmlIds"]
+                        ?.jsonArray
+                        ?.map { it.jsonPrimitive.content }
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+                fragment in htmlIds
+            }
+            .sortedWith(
+                compareBy<ChapterBlockEntity> { blk ->
+                    priority.rankForTarget(currentOrdinal, blk.ordinal, blk.headingPath)
+                }.thenBy { it.ordinal }.thenBy { it.blockIndex },
+            )
         for (blk in matchingBlocks) {
             val exactSource = allFootnotes.firstOrNull {
                 it.sourceChapterOrdinal == currentOrdinal &&
@@ -1038,6 +1067,7 @@ internal class RoomLibraryVault private constructor(
                 sourceFiles = ch.sourceFiles,
                 compiledHref = "OEBPS/ch_${chOrd.twoDigit()}.xhtml",
                 blocks = ch.blocks,
+                virtualSplitParentOrdinal = ch.virtualSplitParentOrdinal,
             )
         }
 
@@ -1190,6 +1220,7 @@ internal class RoomLibraryVault private constructor(
                 compiledHref = "OEBPS/ch_${chOrd.twoDigit()}.xhtml",
                 blocks = ch.blocks,
                 blockIdToHtmlIds = mappedHtmlIds,
+                virtualSplitParentOrdinal = ch.virtualSplitParentOrdinal,
             )
         }
 
@@ -1258,7 +1289,7 @@ internal class RoomLibraryVault private constructor(
     }
 
     companion object {
-        internal const val CURRENT_REFLOW_PARSER_VERSION = 3
+        internal const val CURRENT_REFLOW_PARSER_VERSION = 4
         private const val MAX_PDF_COVER_WIDTH_PX = 480
 
         fun create(

@@ -104,7 +104,12 @@
         openSeq: 0,
         activeBlockId: null,
         activePulseTimer: null,
-        selectionTimer: null
+        selectionTimer: null,
+        suppressSnapUntil: 0,
+        touchTrackingActive: false,
+        touchDragged: false,
+        touchStartX: 0,
+        touchStartY: 0
     };
 
     function finiteUnit(v) {
@@ -329,8 +334,51 @@
         }
     }
 
+    function trackTouchListeners(target) {
+        if (!target || target.__banreadTouchTracked || typeof target.addEventListener !== 'function') return;
+        target.__banreadTouchTracked = true;
+        target.addEventListener('touchstart', function (e) {
+            var touch = e && e.changedTouches && e.changedTouches[0];
+            if (!touch) return;
+            state.touchTrackingActive = true;
+            state.touchDragged = false;
+            state.touchStartX = touch.screenX;
+            state.touchStartY = touch.screenY;
+        }, { passive: true });
+        target.addEventListener('touchmove', function (e) {
+            if (!state.touchTrackingActive) return;
+            var touch = e && e.changedTouches && e.changedTouches[0];
+            if (!touch) return;
+            var dx = touch.screenX - state.touchStartX;
+            var dy = touch.screenY - state.touchStartY;
+            if (dx * dx + dy * dy > 36) {
+                state.touchDragged = true;
+            }
+        }, { passive: true });
+        target.addEventListener('touchcancel', function () {
+            state.touchDragged = false;
+        }, { passive: true });
+    }
+
+    function installSnapGuard(view) {
+        var renderer = view && view.renderer;
+        if (!renderer || renderer.__banreadSnapGuarded || typeof renderer.snap !== 'function') return;
+        renderer.__banreadSnapGuarded = true;
+        var origSnap = renderer.snap.bind(renderer);
+        renderer.snap = function (vx, vy) {
+            if (Date.now() < state.suppressSnapUntil) {
+                return;
+            }
+            if (state.touchTrackingActive && !state.touchDragged) {
+                return;
+            }
+            return origSnap(vx, vy);
+        };
+    }
+
     function attachDocListeners(doc, index) {
         if (!doc) return;
+        trackTouchListeners(doc);
         var scheduleSelectionEmit = function () {
             if (state.selectionTimer) clearTimeout(state.selectionTimer);
             state.selectionTimer = setTimeout(function () {
@@ -399,6 +447,9 @@
     }
 
     function resetTransientState() {
+        state.suppressSnapUntil = 0;
+        state.touchTrackingActive = false;
+        state.touchDragged = false;
         if (state.selectionTimer) {
             clearTimeout(state.selectionTimer);
             state.selectionTimer = null;
@@ -595,6 +646,8 @@
                     // 章节文档已加载、renderer 已有真实尺寸：先按实际宽度重涂 gap，再设 flow 触发 render()。
                     syncGapWithRenderedWidth();
                     applyPaginationMode(state.paginationMode);
+                    installSnapGuard(view);
+                    trackTouchListeners(view.renderer);
                     if (state.currentCss && view.renderer && view.renderer.setStyles) {
                         view.renderer.setStyles(state.currentCss);
                         state.stylesAppliedToView = view;
@@ -713,6 +766,8 @@
 
                 state.viewReady = true;
                 applyPaginationMode(state.paginationMode);
+                installSnapGuard(view);
+                trackTouchListeners(view.renderer);
                 if (state.currentCss && state.stylesAppliedToView !== view && view.renderer && view.renderer.setStyles) {
                     view.renderer.setStyles(state.currentCss);
                     state.stylesAppliedToView = view;
@@ -881,10 +936,14 @@
     }
 
     function prevPage() {
+        state.suppressSnapUntil = Date.now() + 450;
+        state.touchDragged = false;
         if (state.view) return state.view.prev();
     }
 
     function nextPage() {
+        state.suppressSnapUntil = Date.now() + 450;
+        state.touchDragged = false;
         if (state.view) return state.view.next();
     }
 

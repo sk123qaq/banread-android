@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
@@ -59,6 +60,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,6 +142,22 @@ fun ReflowReaderScreen(
             .background(palette.paperReading),
     ) {
         val readerWebViewRef = remember { java.util.concurrent.atomic.AtomicReference<WebView?>(null) }
+        val currentViewModel by rememberUpdatedState(viewModel)
+        val tapListener = remember(context) {
+            val tapSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+            ReaderTapZoneTouchListener(
+                tapSlopPx = tapSlop,
+                hasOverlayActive = {
+                    val curState = currentViewModel.uiState.value
+                    curState.activeSelection != null ||
+                        curState.activeFootnote != null ||
+                        curState.activeSheet != ReaderSheet.NONE
+                },
+                onPrevPage = { currentViewModel.onPrevPage() },
+                onNextPage = { currentViewModel.onNextPage() },
+                onTapCenterZone = { currentViewModel.onTapCenterZone() },
+            )
+        }
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -147,51 +165,14 @@ fun ReflowReaderScreen(
                 .navigationBarsPadding()
                 .padding(top = if (state.hudVisible) 50.dp else 30.dp, bottom = 64.dp),
             factory = { ctx ->
-                val tapSlop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
-                var downX = 0f
-                var downY = 0f
-                var downTimeMs = 0L
                 foliateWebAdapter.acquireWebView(ctx).apply {
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    setOnTouchListener { view, event ->
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                downX = event.x
-                                downY = event.y
-                                downTimeMs = System.currentTimeMillis()
-                            }
-                            MotionEvent.ACTION_UP -> {
-                                val dt = System.currentTimeMillis() - downTimeMs
-                                val dist = hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
-                                if (dt <= 240L && dist <= tapSlop && view.width > 0 && view.height > 0) {
-                                    val hitType = (view as? WebView)?.hitTestResult?.type
-                                    if (hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                                        hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-                                    ) {
-                                        return@setOnTouchListener false
-                                    }
-                                    val curState = viewModel.uiState.value
-                                    if (curState.activeSelection != null ||
-                                        curState.activeFootnote != null ||
-                                        curState.activeSheet != ReaderSheet.NONE
-                                    ) {
-                                        viewModel.onTapCenterZone()
-                                        return@setOnTouchListener false
-                                    }
-                                    val nx = event.x / view.width.toFloat()
-                                    val ny = event.y / view.height.toFloat()
-                                    when {
-                                        nx < 0.30f || (ny > 0.66f && nx < 0.42f) -> viewModel.onPrevPage()
-                                        nx > 0.70f || (ny > 0.66f && nx > 0.58f) -> viewModel.onNextPage()
-                                        else -> viewModel.onTapCenterZone()
-                                    }
-                                }
-                            }
-                        }
-                        false
-                    }
+                    setOnTouchListener(tapListener)
                     readerWebViewRef.set(this)
                 }
+            },
+            update = { webView ->
+                webView.setOnTouchListener(tapListener)
             },
             onRelease = {
                 readerWebViewRef.getAndSet(null)?.let { webView ->
@@ -763,4 +744,52 @@ private fun SelectionNoteDialog(
             }
         },
     )
+}
+
+internal class ReaderTapZoneTouchListener(
+    private val tapSlopPx: Float,
+    private val hasOverlayActive: () -> Boolean,
+    private val onPrevPage: () -> Unit,
+    private val onNextPage: () -> Unit,
+    private val onTapCenterZone: () -> Unit,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val tapTimeoutMs: Long = 300L,
+) : View.OnTouchListener {
+    private var downX = 0f
+    private var downY = 0f
+    private var downTimeMs = 0L
+
+    override fun onTouch(view: View, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                downTimeMs = clockMs()
+            }
+            MotionEvent.ACTION_UP -> {
+                val dt = clockMs() - downTimeMs
+                val dist = hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
+                if (dt <= tapTimeoutMs && dist <= tapSlopPx && view.width > 0 && view.height > 0) {
+                    val hitType = (view as? WebView)?.hitTestResult?.type
+                    if (hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                        hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                    ) {
+                        return false
+                    }
+                    if (hasOverlayActive()) {
+                        onTapCenterZone()
+                        return false
+                    }
+                    val nx = event.x / view.width.toFloat()
+                    val ny = event.y / view.height.toFloat()
+                    when {
+                        nx < 0.30f || (ny > 0.66f && nx < 0.42f) -> onPrevPage()
+                        nx > 0.70f || (ny > 0.66f && nx > 0.58f) -> onNextPage()
+                        else -> onTapCenterZone()
+                    }
+                }
+            }
+        }
+        return false
+    }
 }

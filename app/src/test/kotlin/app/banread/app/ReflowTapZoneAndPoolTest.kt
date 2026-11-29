@@ -1,0 +1,145 @@
+package app.banread.app.ui.reader
+
+import android.app.Activity
+import android.os.Looper
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.webkit.WebView
+import android.widget.FrameLayout
+import app.banread.reader.FoliateWebAdapter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowWebView
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w1080dp-h2316dp-mdpi")
+class ReflowTapZoneAndPoolTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun `pooled WebView rebinds tap zones across releaseToPool and acquireWebView without breaking noteref taps`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val filesRoot = tempFolder.newFolder("tap_pool_files")
+        val adapter = FoliateWebAdapter(activity, filesRoot)
+        val tapSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+
+        var nowMs = 1_000L
+        var prevCount = 0
+        var nextCount = 0
+        var centerCount = 0
+
+        fun newListener(): ReaderTapZoneTouchListener = ReaderTapZoneTouchListener(
+            tapSlopPx = tapSlop,
+            hasOverlayActive = { false },
+            onPrevPage = { prevCount++ },
+            onNextPage = { nextCount++ },
+            onTapCenterZone = { centerCount++ },
+            clockMs = { nowMs },
+        )
+
+        val firstWebView = adapter.acquireWebView(activity)
+        container.addView(firstWebView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        firstWebView.left = 0
+        firstWebView.top = 0
+        firstWebView.right = 1080
+        firstWebView.bottom = 2000
+        firstWebView.setOnTouchListener(newListener())
+        assertNotNull(Shadows.shadowOf(firstWebView).onTouchListener)
+
+        // Release clears old listener so ViewModel is not leaked; re-acquire returns same WebView and rebinds.
+        adapter.releaseToPool(firstWebView)
+        assertNull(Shadows.shadowOf(firstWebView).onTouchListener)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val reusedWebView = adapter.acquireWebView(activity)
+        assertSame(firstWebView, reusedWebView)
+        container.addView(reusedWebView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        reusedWebView.left = 0
+        reusedWebView.top = 0
+        reusedWebView.right = 1080
+        reusedWebView.bottom = 2000
+        assertEquals(1080, reusedWebView.width)
+        assertEquals(2000, reusedWebView.height)
+        reusedWebView.setOnTouchListener(newListener())
+        assertNotNull(Shadows.shadowOf(reusedWebView).onTouchListener)
+
+        fun tap(x: Float, y: Float, durationMs: Long = 60L) {
+            val down = MotionEvent.obtain(nowMs, nowMs, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            reusedWebView.dispatchTouchEvent(down)
+            down.recycle()
+            nowMs += durationMs
+            val up = MotionEvent.obtain(nowMs - durationMs, nowMs, MotionEvent.ACTION_UP, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            reusedWebView.dispatchTouchEvent(up)
+            up.recycle()
+        }
+
+        // Left edge -> prevPage
+        Shadows.shadowOf(reusedWebView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+        tap(150f, 1200f)
+        assertEquals(1, prevCount)
+        assertEquals(0, centerCount)
+        assertEquals(0, nextCount)
+
+        // Center -> HUD toggle
+        tap(540f, 1200f)
+        assertEquals(1, centerCount)
+
+        // Right zone (x=820 and x=950 on 1080px viewport) -> nextPage
+        tap(820f, 1200f)
+        tap(950f, 1200f)
+        assertEquals(2, nextCount)
+
+        // Tapping a noteref anchor on right edge must NOT trigger page turn
+        Shadows.shadowOf(reusedWebView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.SRC_ANCHOR_TYPE, "ch_09.xhtml#B01"),
+        )
+        tap(900f, 1200f)
+        assertEquals(2, nextCount)
+        assertEquals(1, prevCount)
+        assertEquals(1, centerCount)
+
+        // Swiping from right to left must NOT fire tap-turn
+        Shadows.shadowOf(reusedWebView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+        val downSwipe = MotionEvent.obtain(nowMs, nowMs, MotionEvent.ACTION_DOWN, 850f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        reusedWebView.dispatchTouchEvent(downSwipe)
+        downSwipe.recycle()
+        nowMs += 90L
+        val upSwipe = MotionEvent.obtain(nowMs - 90L, nowMs, MotionEvent.ACTION_UP, 200f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        reusedWebView.dispatchTouchEvent(upSwipe)
+        upSwipe.recycle()
+        assertEquals(2, nextCount)
+        assertEquals(1, prevCount)
+
+        adapter.destroyPooledWebView()
+    }
+}

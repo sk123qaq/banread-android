@@ -12,6 +12,15 @@ internal data class ChapterForResolution(
     val compiledHref: String,
     val blocks: List<ParsedBlock>,
     val blockIdToHtmlIds: Map<String, Set<String>> = emptyMap(),
+    val virtualSplitParentOrdinal: Int? = null,
+)
+
+internal data class ChapterLinkMeta(
+    val ordinal: Int,
+    val title: String,
+    val role: ChapterRole,
+    val sourceFiles: List<String>,
+    val virtualSplitParentOrdinal: Int? = null,
 )
 
 internal data class ResolvedRefTarget(
@@ -51,14 +60,213 @@ internal object FootnoteResolver {
         val isTranslatorOrBib: Boolean,
     )
 
+    internal data class ChapterCandidateRank(
+        val tier: Int,
+        val subTier: Int,
+        val distance: Int,
+        val ordinal: Int,
+    ) : Comparable<ChapterCandidateRank> {
+        override fun compareTo(other: ChapterCandidateRank): Int {
+            if (tier != other.tier) return tier.compareTo(other.tier)
+            if (subTier != other.subTier) return subTier.compareTo(other.subTier)
+            if (distance != other.distance) return distance.compareTo(other.distance)
+            return ordinal.compareTo(other.ordinal)
+        }
+    }
+
+    internal class ChapterPriorityContext(
+        chapters: List<ChapterLinkMeta>,
+    ) {
+        private val sorted = chapters.sortedBy { it.ordinal }
+        private val byOrdinal = sorted.associateBy { it.ordinal }
+        private val normalizedSourceFilesByOrdinal = sorted.associate { ch ->
+            ch.ordinal to ch.sourceFiles
+                .map { File(it).name.lowercase().trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+        private val titleBaseByOrdinal = sorted.associate { ch ->
+            ch.ordinal to normalizeForMatch(extractLogicalTitleBase(ch.title))
+        }
+        private val multiChapterSharedFiles: Set<String> = buildSet {
+            val chaptersByFile = linkedMapOf<String, MutableList<ChapterLinkMeta>>()
+            for (ch in sorted) {
+                for (sf in normalizedSourceFilesByOrdinal[ch.ordinal].orEmpty()) {
+                    chaptersByFile.getOrPut(sf) { mutableListOf() }.add(ch)
+                }
+            }
+            for ((sf, list) in chaptersByFile) {
+                if (list.size > 2) {
+                    val distinctParents = list.mapNotNull { it.virtualSplitParentOrdinal }.toSet()
+                    val distinctTitleBases = list.mapNotNull {
+                        titleBaseByOrdinal[it.ordinal]?.takeIf { b -> b.isNotEmpty() }
+                    }.toSet()
+                    if (distinctParents.size != 1 && distinctTitleBases.size >= 2) {
+                        add(sf)
+                    }
+                }
+            }
+        }
+        private val followingNotesCache = mutableMapOf<Int, Set<Int>>()
+
+        fun isSameLogicalSource(sourceOrdinal: Int, targetOrdinal: Int): Boolean {
+            if (sourceOrdinal == targetOrdinal) return true
+            val src = byOrdinal[sourceOrdinal] ?: return false
+            val tgt = byOrdinal[targetOrdinal] ?: return false
+
+            if (src.virtualSplitParentOrdinal != null || tgt.virtualSplitParentOrdinal != null) {
+                if (src.virtualSplitParentOrdinal != null &&
+                    src.virtualSplitParentOrdinal == tgt.virtualSplitParentOrdinal
+                ) {
+                    return true
+                }
+                val srcBase = titleBaseByOrdinal[sourceOrdinal].orEmpty()
+                val tgtBase = titleBaseByOrdinal[targetOrdinal].orEmpty()
+                if (srcBase.isNotEmpty() && srcBase == tgtBase) {
+                    return true
+                }
+                return false
+            }
+
+            val srcBase = titleBaseByOrdinal[sourceOrdinal].orEmpty()
+            val tgtBase = titleBaseByOrdinal[targetOrdinal].orEmpty()
+            if (srcBase.isNotEmpty() && srcBase == tgtBase) {
+                return true
+            }
+
+            val srcFiles = normalizedSourceFilesByOrdinal[sourceOrdinal].orEmpty()
+            val tgtFiles = normalizedSourceFilesByOrdinal[targetOrdinal].orEmpty()
+            return srcFiles.any { it in tgtFiles && it !in multiChapterSharedFiles }
+        }
+
+        private fun immediateFollowingNotesOrdinals(sourceOrdinal: Int): Set<Int> =
+            followingNotesCache.getOrPut(sourceOrdinal) {
+                val out = linkedSetOf<Int>()
+                for (ch in sorted) {
+                    if (ch.ordinal <= sourceOrdinal) continue
+                    if (isSameLogicalSource(sourceOrdinal, ch.ordinal)) continue
+                    if (ch.role == ChapterRole.NOTES) {
+                        out += ch.ordinal
+                    } else if (ch.role == ChapterRole.BODY) {
+                        break
+                    }
+                }
+                out
+            }
+
+        fun rankForTarget(
+            sourceOrdinal: Int,
+            targetOrdinal: Int,
+            targetHeadingHint: String = "",
+        ): ChapterCandidateRank {
+            if (targetOrdinal == sourceOrdinal) {
+                return ChapterCandidateRank(tier = 0, subTier = 0, distance = 0, ordinal = targetOrdinal)
+            }
+            val src = byOrdinal[sourceOrdinal]
+            val tgt = byOrdinal[targetOrdinal]
+
+            if (isSameLogicalSource(sourceOrdinal, targetOrdinal)) {
+                val isForward = targetOrdinal >= sourceOrdinal
+                val isNote = tgt != null && isNoteChapterOrSlice(tgt.role, tgt.title)
+                val subTier = when {
+                    isForward && isNote -> 0
+                    isForward -> 1
+                    isNote -> 2
+                    else -> 3
+                }
+                return ChapterCandidateRank(
+                    tier = 1,
+                    subTier = subTier,
+                    distance = kotlin.math.abs(targetOrdinal - sourceOrdinal),
+                    ordinal = targetOrdinal,
+                )
+            }
+
+            if (targetOrdinal in immediateFollowingNotesOrdinals(sourceOrdinal)) {
+                return ChapterCandidateRank(
+                    tier = 2,
+                    subTier = 0,
+                    distance = targetOrdinal - sourceOrdinal,
+                    ordinal = targetOrdinal,
+                )
+            }
+
+            val srcTitleNorm = normalizeForMatch(src?.title.orEmpty())
+            val tgtTitleNorm = normalizeForMatch(tgt?.title.orEmpty())
+            val headingNorm = normalizeForMatch(targetHeadingHint)
+            val headingMatch = srcTitleNorm.isNotEmpty() && (
+                (headingNorm.isNotEmpty() && (srcTitleNorm in headingNorm || headingNorm in srcTitleNorm)) ||
+                    (tgtTitleNorm.isNotEmpty() && (srcTitleNorm in tgtTitleNorm || tgtTitleNorm in srcTitleNorm))
+                )
+
+            if (tgt?.role == ChapterRole.NOTES) {
+                return ChapterCandidateRank(
+                    tier = 3,
+                    subTier = if (headingMatch) 0 else 1,
+                    distance = kotlin.math.abs(targetOrdinal - sourceOrdinal),
+                    ordinal = targetOrdinal,
+                )
+            }
+
+            return ChapterCandidateRank(
+                tier = 4,
+                subTier = if (headingMatch) 0 else 1,
+                distance = targetOrdinal,
+                ordinal = targetOrdinal,
+            )
+        }
+    }
+
+    fun buildPriorityContext(chapters: List<ChapterLinkMeta>): ChapterPriorityContext =
+        ChapterPriorityContext(chapters)
+
+    internal fun extractLogicalTitleBase(title: String): String {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return ""
+        val beforeDot = trimmed.substringBefore(" · ").trim()
+        val withoutSectionSuffix = beforeDot
+            .replace(SECTION_SUFFIX_RE, "")
+            .trim()
+        return if (withoutSectionSuffix == "正文") "" else withoutSectionSuffix
+    }
+
+    internal fun isNoteChapterOrSlice(role: ChapterRole, title: String): Boolean {
+        if (role == ChapterRole.NOTES) return true
+        val trimmed = title.trim()
+        if (RoleAndSplit.isNoteChapterTitle(trimmed)) return true
+        val suffix = trimmed.substringAfter(" · ", "").trim()
+        if (suffix.isNotEmpty() && RoleAndSplit.isNoteChapterTitle(suffix)) return true
+        return TRAILING_NOTE_MARKER_RE.containsMatchIn(trimmed)
+    }
+
+    private fun normalizeForMatch(raw: String): String =
+        raw.replace(NON_MATCH_CHAR_RE, "").lowercase()
+
+    private val SECTION_SUFFIX_RE = Regex("""[（(]\s*第\s*\d+\s*节\s*[）)]\s*$""")
+    private val TRAILING_NOTE_MARKER_RE = Regex(
+        """(?:【\s*注\s*释\s*】|\[注\s*释\]|注\s*释|註\s*釋|脚\s*注|尾\s*注|notes|footnotes|endnotes)\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val NON_MATCH_CHAR_RE = Regex("""[\s\p{Punct}]+""")
+
     fun resolveAll(
         workId: String,
         chapters: List<ChapterForResolution>,
     ): FootnoteResolutionResult {
+        val priorityContext = ChapterPriorityContext(
+            chapters.map { ch ->
+                ChapterLinkMeta(
+                    ordinal = ch.ordinal,
+                    title = ch.title,
+                    role = ch.role,
+                    sourceFiles = ch.sourceFiles,
+                    virtualSplitParentOrdinal = ch.virtualSplitParentOrdinal,
+                )
+            },
+        )
         val defsByChapterAndKey = mutableMapOf<Pair<Int, String>, MutableList<DefEntry>>()
         val defsByFileAndFragment = mutableMapOf<Pair<String, String>, DefEntry>()
         val defsByFileAndKey = mutableMapOf<Pair<String, String>, MutableList<DefEntry>>()
-        val notesChapterDefsByKey = mutableMapOf<String, MutableList<DefEntry>>()
         val allDefsByKey = mutableMapOf<String, MutableList<DefEntry>>()
 
         for (ch in chapters) {
@@ -88,9 +296,6 @@ internal object FootnoteResolver {
                     for (altKey in MarkdownBlockParser.markerAltKeys(blk.fnMarkerKey)) {
                         defsByChapterAndKey.getOrPut(ch.ordinal to altKey) { mutableListOf() }.add(entry)
                         allDefsByKey.getOrPut(altKey) { mutableListOf() }.add(entry)
-                        if (ch.role == ChapterRole.NOTES) {
-                            notesChapterDefsByKey.getOrPut(altKey) { mutableListOf() }.add(entry)
-                        }
                         for (fname in fileNames) {
                             if (fname.isNotEmpty()) {
                                 defsByFileAndKey.getOrPut(fname to altKey) { mutableListOf() }.add(entry)
@@ -105,7 +310,6 @@ internal object FootnoteResolver {
                         }
                     }
                 } else if (htmlIds.isNotEmpty()) {
-                    // Even non-footnote blocks with an HTML id (e.g. <p id="fn1">) can be footnote targets
                     val entry = DefEntry(
                         chapterOrdinal = ch.ordinal,
                         blockIndex = blk.blockIndex,
@@ -152,13 +356,12 @@ internal object FootnoteResolver {
                     val resolved = findTarget(
                         sourceOrdinal = ch.ordinal,
                         sourceBlockIndex = blkIndex,
-                        sourceTitle = ch.title,
                         sourceFileNames = chFileNames,
                         ref = ref,
+                        priorityContext = priorityContext,
                         defsByChapterAndKey = defsByChapterAndKey,
                         defsByFileAndFragment = defsByFileAndFragment,
                         defsByFileAndKey = defsByFileAndKey,
-                        notesChapterDefsByKey = notesChapterDefsByKey,
                         allDefsByKey = allDefsByKey,
                     ) ?: continue
 
@@ -219,13 +422,12 @@ internal object FootnoteResolver {
     private fun findTarget(
         sourceOrdinal: Int,
         sourceBlockIndex: Int,
-        sourceTitle: String,
         sourceFileNames: List<String>,
         ref: InlineFnRef,
+        priorityContext: ChapterPriorityContext,
         defsByChapterAndKey: Map<Pair<Int, String>, List<DefEntry>>,
         defsByFileAndFragment: Map<Pair<String, String>, DefEntry>,
         defsByFileAndKey: Map<Pair<String, String>, List<DefEntry>>,
-        notesChapterDefsByKey: Map<String, List<DefEntry>>,
         allDefsByKey: Map<String, List<DefEntry>>,
     ): DefEntry? {
         val targetFile = ref.targetFile.lowercase()
@@ -256,38 +458,29 @@ internal object FootnoteResolver {
             for (altKey in altKeys) {
                 val candidates = defsByFileAndKey[targetFile to altKey]
                 if (!candidates.isNullOrEmpty()) {
-                    return pickBestCandidate(candidates, sourceTitle)
+                    return pickBestCandidate(candidates, sourceOrdinal, priorityContext)
                 }
             }
         }
 
-        for (altKey in altKeys) {
-            val notesCandidates = notesChapterDefsByKey[altKey]
-            if (!notesCandidates.isNullOrEmpty()) {
-                return pickBestCandidate(notesCandidates, sourceTitle)
-            }
-        }
-
-        for (altKey in altKeys) {
-            val anyCandidates = allDefsByKey[altKey]
-            if (!anyCandidates.isNullOrEmpty()) {
-                return pickBestCandidate(anyCandidates, sourceTitle)
-            }
+        val allCandidates = altKeys.flatMap { allDefsByKey[it].orEmpty() }
+        if (allCandidates.isNotEmpty()) {
+            return pickBestCandidate(allCandidates, sourceOrdinal, priorityContext)
         }
 
         return null
     }
 
-    private fun pickBestCandidate(candidates: List<DefEntry>, sourceTitle: String): DefEntry {
-        if (candidates.size == 1 || sourceTitle.isBlank()) return candidates.first()
-        val normTitle = sourceTitle.replace(Regex("""[\s\p{Punct}]+"""), "").lowercase()
-        if (normTitle.isNotEmpty()) {
-            val byHeading = candidates.firstOrNull { entry ->
-                val normHeading = entry.headingPath.replace(Regex("""[\s\p{Punct}]+"""), "").lowercase()
-                normHeading.isNotEmpty() && (normTitle in normHeading || normHeading in normTitle)
-            }
-            if (byHeading != null) return byHeading
-        }
-        return candidates.first()
+    private fun pickBestCandidate(
+        candidates: List<DefEntry>,
+        sourceOrdinal: Int,
+        priorityContext: ChapterPriorityContext,
+    ): DefEntry {
+        if (candidates.size == 1) return candidates.first()
+        return candidates.minWith(
+            compareBy<DefEntry> { entry ->
+                priorityContext.rankForTarget(sourceOrdinal, entry.chapterOrdinal, entry.headingPath)
+            }.thenBy { it.blockIndex },
+        )
     }
 }
