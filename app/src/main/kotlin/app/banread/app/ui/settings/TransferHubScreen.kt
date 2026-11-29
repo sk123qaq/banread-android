@@ -1,0 +1,1263 @@
+package app.banread.app.ui.settings
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.banread.app.ui.components.BanReadSurfaceCard
+import app.banread.app.ui.components.CompactActionButton
+import app.banread.app.ui.components.SingleLinePill
+import app.banread.app.ui.theme.BanReadTheme
+import app.banread.app.ui.theme.parseHexColorOrFallback
+import app.banread.model.WorkId
+import app.banread.model.WorkSummary
+import app.banread.sync.ShareChannel
+
+internal enum class TransferHubTab(val label: String, val glyph: String) {
+    SCAN("扫码", "⊞"),
+    QR("二维码", "▣"),
+    LINK("链接", "↗"),
+    OFFLINE("离线", "↓"),
+}
+
+private data class MultiBookSummary(
+    val selectedBooks: List<WorkSummary>,
+    val noteOnlyCount: Int,
+    val fullBookCount: Int,
+    val totalBytes: Long,
+) {
+    val sizeText: String
+        get() = when {
+            totalBytes >= 1024L * 1024L -> "%.1f MB".format(totalBytes / (1024.0 * 1024.0))
+            else -> "${maxOf(1L, totalBytes / 1024L)} KB"
+        }
+}
+
+private fun summarizeSelection(
+    works: List<WorkSummary>,
+    state: ShareSendDialogState,
+): MultiBookSummary {
+    val selected = mutableListOf<WorkSummary>()
+    var noteCount = 0
+    var fullCount = 0
+    var totalBytes = 0L
+    works.forEach { w ->
+        val sel = state.bookSelections[w.workId]
+        val isSelected = sel?.selected ?: (w.workId == state.selectedWorkId)
+        if (isSelected) {
+            selected += w
+            val manifest = state.bookManifests[w.workId]
+                ?: state.previewManifest?.takeIf { it.workId == w.workId }
+            val compBytes = manifest?.companionSizeBytes ?: 36L * 1024L
+            val bookBytes = manifest?.bookSizeBytes ?: 0L
+            val isFull = sel?.mode == BookShareMode.FULL_BOOK
+            if (isFull) {
+                fullCount++
+                totalBytes += compBytes + bookBytes
+            } else {
+                noteCount++
+                totalBytes += compBytes
+            }
+        }
+    }
+    return MultiBookSummary(
+        selectedBooks = selected,
+        noteOnlyCount = noteCount,
+        fullBookCount = fullCount,
+        totalBytes = totalBytes,
+    )
+}
+
+@Composable
+internal fun TransferHubContent(
+    activeTab: TransferHubTab,
+    onSelectTab: (TransferHubTab) -> Unit,
+    state: SettingsUiState,
+    contentPadding: PaddingValues,
+    onOpenBookPicker: () -> Unit,
+    onUpdateSendOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
+    onSaveR2Config: () -> Unit,
+    onSendR2: () -> Unit,
+    onStartLan: () -> Unit,
+    onStopLan: () -> Unit,
+    onExportOffline: () -> Unit,
+    onUpdateReceiveInput: (String?, String?) -> Unit,
+    onParseReceive: (String?) -> Unit,
+    onConfirmImport: () -> Unit,
+    onClearReceivePreview: () -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val context = LocalContext.current
+    val sendState = state.shareSend
+    val receiveState = state.shareReceive
+    val summary = remember(state.shareWorks, sendState.bookSelections, sendState.bookManifests, sendState.selectedWorkId, sendState.previewManifest) {
+        summarizeSelection(state.shareWorks, sendState)
+    }
+
+    var torchEnabled by remember { mutableStateOf(false) }
+    var showManualPaste by remember { mutableStateOf(false) }
+
+    val albumQrLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val decoded = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.let { bmp ->
+                        try {
+                            QrCodeGenerator.decodeFromBitmap(bmp)
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }.getOrNull()
+            if (!decoded.isNullOrBlank()) {
+                onParseReceive(decoded)
+            } else {
+                onNotify("未在所选图片中识别到二维码")
+            }
+        }
+    }
+
+    val offlinePkgLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            onParseReceive(uri.toString())
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.paper)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            TransferHubTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectTab(tab) },
+                    color = if (selected) palette.surface else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp),
+                    shadowElevation = if (selected && !palette.isEink) 1.dp else 0.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = tab.glyph,
+                            color = if (selected) palette.cinnabar else palette.ink3,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = tab.label,
+                            color = if (selected) palette.cinnabar else palette.ink3,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+
+        if (activeTab == TransferHubTab.SCAN) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                QrCameraScannerStage(
+                    paused = receiveState.preview != null || receiveState.isParsing || showManualPaste,
+                    torchEnabled = torchEnabled,
+                    onToggleTorch = { torchEnabled = !torchEnabled },
+                    onPickAlbumQr = { albumQrLauncher.launch("image/*") },
+                    onPickOfflinePackage = {
+                        offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                    },
+                    onOpenManualPaste = { showManualPaste = true },
+                    onQrDetected = { raw ->
+                        onParseReceive(raw)
+                    },
+                )
+
+                if (receiveState.errorMessage != null && receiveState.preview == null && !showManualPaste) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(12.dp),
+                        color = palette.danger,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            text = receiveState.errorMessage,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+
+                if (showManualPaste) {
+                    ManualReceiveOverlay(
+                        state = receiveState,
+                        onUpdateInput = onUpdateReceiveInput,
+                        onPickFile = {
+                            showManualPaste = false
+                            offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                        },
+                        onParse = {
+                            showManualPaste = false
+                            onParseReceive(null)
+                        },
+                        onClose = { showManualPaste = false },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+
+                receiveState.preview?.let { preview ->
+                    ScanImportConfirmCard(
+                        preview = preview,
+                        isImporting = receiveState.isImporting,
+                        onConfirm = onConfirmImport,
+                        onDismiss = onClearReceivePreview,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(12.dp),
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BookSummarySelectorCard(
+                    summary = summary,
+                    onClick = onOpenBookPicker,
+                )
+
+                when (activeTab) {
+                    TransferHubTab.QR -> {
+                        QrShareTabBody(
+                            sendState = sendState,
+                            summary = summary,
+                            r2Configured = state.syncStatus?.r2RelayConfig != null && !sendState.isConfiguringR2,
+                            onUpdateOptions = onUpdateSendOptions,
+                            onSaveR2Config = onSaveR2Config,
+                            onSendR2 = onSendR2,
+                            onStartLan = onStartLan,
+                            onStopLan = onStopLan,
+                            onCopy = { url -> copyShareText(context, url, onNotify) },
+                        )
+                    }
+                    TransferHubTab.LINK -> {
+                        LinkShareTabBody(
+                            sendState = sendState,
+                            summary = summary,
+                            r2Configured = state.syncStatus?.r2RelayConfig != null && !sendState.isConfiguringR2,
+                            onUpdateOptions = onUpdateSendOptions,
+                            onSaveR2Config = onSaveR2Config,
+                            onSendR2 = onSendR2,
+                            onStartLan = onStartLan,
+                            onStopLan = onStopLan,
+                            onCopy = { url -> copyShareText(context, url, onNotify) },
+                            onSystemShare = { url -> shareTextViaSystem(context, url) },
+                        )
+                    }
+                    TransferHubTab.OFFLINE -> {
+                        OfflineShareTabBody(
+                            sendState = sendState,
+                            summary = summary,
+                            onUpdateOptions = onUpdateSendOptions,
+                            onOpenBookPicker = onOpenBookPicker,
+                            onExportOffline = onExportOffline,
+                        )
+                    }
+                    TransferHubTab.SCAN -> Unit
+                }
+
+                sendState.errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        color = palette.danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ShareBookPickerPage(
+    works: List<WorkSummary>,
+    sendState: ShareSendDialogState,
+    contentPadding: PaddingValues,
+    onToggleAll: () -> Unit,
+    onSetAllMode: (BookShareMode) -> Unit,
+    onToggleBook: (WorkId) -> Unit,
+    onSetBookMode: (WorkId, BookShareMode) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val summary = remember(works, sendState.bookSelections, sendState.bookManifests, sendState.selectedWorkId) {
+        summarizeSelection(works, sendState)
+    }
+    val allSelected = works.isNotEmpty() && summary.selectedBooks.size == works.size
+    val allNote = summary.selectedBooks.isNotEmpty() && summary.fullBookCount == 0
+    val allFull = summary.selectedBooks.isNotEmpty() && summary.noteOnlyCount == 0
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.surface)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SingleLinePill(
+                text = if (allSelected) "取消全选" else "全选所有",
+                containerColor = if (allSelected) palette.ink else palette.surfaceSubtle,
+                contentColor = if (allSelected) palette.surface else palette.ink,
+                borderColor = if (allSelected) palette.ink else palette.lineStrong,
+                onClick = onToggleAll,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SingleLinePill(
+                    text = "全部仅资料",
+                    containerColor = if (allNote) palette.pineSoft else palette.surfaceSubtle,
+                    contentColor = if (allNote) palette.pine else palette.ink2,
+                    borderColor = if (allNote) palette.pine else palette.lineStrong,
+                    onClick = { onSetAllMode(BookShareMode.NOTE_ONLY) },
+                )
+                SingleLinePill(
+                    text = "全部整书+资料",
+                    containerColor = if (allFull) palette.cinnabarSoft else palette.surfaceSubtle,
+                    contentColor = if (allFull) palette.cinnabar else palette.ink2,
+                    borderColor = if (allFull) palette.cinnabar else palette.lineStrong,
+                    onClick = { onSetAllMode(BookShareMode.FULL_BOOK) },
+                )
+            }
+        }
+        HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+
+        if (works.isEmpty()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("书架暂无可分享书籍", color = palette.ink3, fontSize = 13.sp)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(works, key = { it.workId.raw }) { book ->
+                    val sel = sendState.bookSelections[book.workId]
+                        ?: BookShareSelection(selected = book.workId == sendState.selectedWorkId)
+                    val manifest = sendState.bookManifests[book.workId]
+                    val compKb = maxOf(1L, (manifest?.companionSizeBytes ?: 36L * 1024L) / 1024L)
+                    val fullBytes = (manifest?.companionSizeBytes ?: 0L) + (manifest?.bookSizeBytes ?: 0L)
+                    val sizeLabel = if (sel.mode == BookShareMode.FULL_BOOK && fullBytes > 0L) {
+                        "%.1f MB".format(fullBytes / (1024.0 * 1024.0))
+                    } else {
+                        "$compKb KB"
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = palette.surface,
+                        shape = RoundedCornerShape(13.dp),
+                        border = BorderStroke(
+                            palette.borderWidth,
+                            if (sel.selected) palette.lineStrong else palette.line,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onToggleBook(book.workId) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (sel.selected) palette.cinnabar else Color.Transparent)
+                                        .border(
+                                            1.5.dp,
+                                            if (sel.selected) palette.cinnabar else palette.lineStrong,
+                                            RoundedCornerShape(6.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (sel.selected) {
+                                        Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 28.dp, height = 38.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(parseHexColorOrFallback(book.clothColor)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = book.title.take(1).ifBlank { "书" },
+                                        color = Color.White,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = book.title,
+                                        color = if (sel.selected) palette.ink else palette.ink3,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = sizeLabel,
+                                        color = palette.ink3,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = palette.surfaceSubtle,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Row(modifier = Modifier.padding(2.dp)) {
+                                    val isNote = sel.selected && sel.mode == BookShareMode.NOTE_ONLY
+                                    val isFull = sel.selected && sel.mode == BookShareMode.FULL_BOOK
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isNote) palette.surface else Color.Transparent)
+                                            .clickable { onSetBookMode(book.workId, BookShareMode.NOTE_ONLY) }
+                                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = "仅资料",
+                                            color = if (isNote) palette.pine else palette.ink3,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (isNote) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isFull) palette.cinnabar else Color.Transparent)
+                                            .clickable { onSetBookMode(book.workId, BookShareMode.FULL_BOOK) }
+                                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = "整书+资料",
+                                            color = if (isFull) Color.White else palette.ink3,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (isFull) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            color = palette.surface,
+            shadowElevation = 0.dp,
+        ) {
+            Column(modifier = Modifier.navigationBarsPadding()) {
+                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "已选 ${summary.selectedBooks.size} 本 · ${summary.sizeText}",
+                            color = palette.ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            text = "${summary.noteOnlyCount} 本仅资料 · ${summary.fullBookCount} 本整书",
+                            color = palette.ink3,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    CompactActionButton(
+                        label = "确定",
+                        primary = true,
+                        enabled = summary.selectedBooks.isNotEmpty(),
+                        onClick = onConfirm,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookSummarySelectorCard(
+    summary: MultiBookSummary,
+    onClick: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val count = summary.selectedBooks.size
+    val headline = when {
+        count == 0 -> "未选择书籍"
+        count == 1 -> "《${summary.selectedBooks.first().title}》"
+        else -> "已选 $count 本书"
+    }
+    BanReadSurfaceCard(
+        padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                    summary.selectedBooks.take(3).forEach { b ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = 24.dp, height = 32.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(parseHexColorOrFallback(b.clothColor))
+                                .border(1.dp, palette.surface, RoundedCornerShape(4.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = b.title.take(1).ifBlank { "书" },
+                                color = Color.White,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                            )
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = headline,
+                        color = palette.ink,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${summary.noteOnlyCount} 仅资料 · ${summary.fullBookCount} 整书 · ${summary.sizeText}",
+                        color = palette.ink3,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "选书 ›",
+                color = palette.cinnabar,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelSegmentedBar(
+    isLan: Boolean,
+    onSelectLan: () -> Unit,
+    onSelectCloud: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = palette.surfaceSubtle,
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isLan) palette.surface else Color.Transparent)
+                    .clickable(onClick = onSelectLan)
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "局域网直连",
+                    color = if (isLan) palette.ink else palette.ink2,
+                    fontSize = 12.sp,
+                    fontWeight = if (isLan) FontWeight.Bold else FontWeight.Medium,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (!isLan) palette.surface else Color.Transparent)
+                    .clickable(onClick = onSelectCloud)
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "云端加密中转",
+                    color = if (!isLan) palette.ink else palette.ink2,
+                    fontSize = 12.sp,
+                    fontWeight = if (!isLan) FontWeight.Bold else FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContentScopeChips(
+    sendState: ShareSendDialogState,
+    onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val items = listOf(
+            Triple("导图", sendState.includeMaps) { s: ShareSendDialogState -> s.copy(includeMaps = !s.includeMaps) },
+            Triple("批注", sendState.includeNotes) { s: ShareSendDialogState -> s.copy(includeNotes = !s.includeNotes) },
+            Triple("问答", sendState.includeQa) { s: ShareSendDialogState -> s.copy(includeQa = !s.includeQa) },
+            Triple("阅读进度", sendState.includeProgress) { s: ShareSendDialogState -> s.copy(includeProgress = !s.includeProgress) },
+        )
+        items.forEach { (label, active, toggle) ->
+            SingleLinePill(
+                text = label,
+                containerColor = if (active) palette.cinnabarSoft else palette.surfaceSubtle,
+                contentColor = if (active) palette.cinnabar else palette.ink2,
+                borderColor = if (active) palette.cinnabar else palette.line,
+                onClick = { onUpdateOptions(toggle) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun R2InlineSetupCard(
+    sendState: ShareSendDialogState,
+    onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
+    onSave: () -> Unit,
+    onSwitchLan: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    BanReadSurfaceCard {
+        Text("配置云端中转", color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = sendState.r2RelayUrlInput,
+            onValueChange = { v -> onUpdateOptions { it.copy(r2RelayUrlInput = v) } },
+            label = { Text("中转地址") },
+            placeholder = { Text("https://share.banread.app") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = sendState.r2UploadTokenInput,
+            onValueChange = { v -> onUpdateOptions { it.copy(r2UploadTokenInput = v) } },
+            label = { Text("上传令牌（可选）") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactActionButton(label = "改用局域网", onClick = onSwitchLan, modifier = Modifier.weight(1f))
+            CompactActionButton(label = "保存启用", primary = true, onClick = onSave, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun QrShareTabBody(
+    sendState: ShareSendDialogState,
+    summary: MultiBookSummary,
+    r2Configured: Boolean,
+    onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
+    onSaveR2Config: () -> Unit,
+    onSendR2: () -> Unit,
+    onStartLan: () -> Unit,
+    onStopLan: () -> Unit,
+    onCopy: (String) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val isLan = sendState.channel == ShareChannel.LAN_DIRECT
+
+    ChannelSegmentedBar(
+        isLan = isLan,
+        onSelectLan = { onUpdateOptions { it.copy(channel = ShareChannel.LAN_DIRECT, presentationMode = SharePresentationMode.QR) } },
+        onSelectCloud = { onUpdateOptions { it.copy(channel = ShareChannel.R2_RELAY, presentationMode = SharePresentationMode.QR) } },
+    )
+
+    if (!isLan && !r2Configured) {
+        R2InlineSetupCard(
+            sendState = sendState,
+            onUpdateOptions = onUpdateOptions,
+            onSave = onSaveR2Config,
+            onSwitchLan = { onUpdateOptions { it.copy(channel = ShareChannel.LAN_DIRECT) } },
+        )
+        return
+    }
+
+    val activeUrl = if (isLan) sendState.activeLanSession?.baseUrl else sendState.generatedR2Url
+    val pairingCode = if (isLan) sendState.activeLanSession?.pairingCode else null
+    val qrBitmap = remember(activeUrl) { activeUrl?.let { QrCodeGenerator.encodeBitmap(it, 420) } }
+
+    BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "共 ${summary.selectedBooks.size} 本 · ${summary.sizeText}",
+                    color = palette.ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp,
+                )
+                SingleLinePill(
+                    text = if (isLan) "同 Wi-Fi 直传" else "端到端加密 · 24h",
+                    containerColor = palette.pineSoft,
+                    contentColor = palette.pine,
+                    borderColor = palette.pine,
+                )
+            }
+
+            if (qrBitmap != null) {
+                Surface(
+                    color = Color.White,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, palette.line),
+                ) {
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "分享二维码",
+                        modifier = Modifier
+                            .size(188.dp)
+                            .padding(8.dp),
+                    )
+                }
+                if (!pairingCode.isNullOrBlank()) {
+                    Surface(
+                        color = palette.surfaceSubtle,
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(
+                            text = pairingCode.chunked(3).joinToString(" "),
+                            color = palette.ink,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactActionButton(
+                        label = "复制链接",
+                        onClick = { onCopy(activeUrl!!) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactActionButton(
+                        label = if (isLan) "停止服务" else "刷新",
+                        primary = !isLan,
+                        onClick = { if (isLan) onStopLan() else onSendR2() },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(6.dp))
+                CompactActionButton(
+                    label = when {
+                        sendState.isBusy -> "准备中…"
+                        isLan -> "开启局域网二维码"
+                        else -> "生成加密二维码"
+                    },
+                    primary = true,
+                    enabled = !sendState.isBusy && summary.selectedBooks.isNotEmpty(),
+                    onClick = { if (isLan) onStartLan() else onSendR2() },
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+
+    ContentScopeChips(sendState = sendState, onUpdateOptions = onUpdateOptions)
+}
+
+@Composable
+private fun LinkShareTabBody(
+    sendState: ShareSendDialogState,
+    summary: MultiBookSummary,
+    r2Configured: Boolean,
+    onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
+    onSaveR2Config: () -> Unit,
+    onSendR2: () -> Unit,
+    onStartLan: () -> Unit,
+    onStopLan: () -> Unit,
+    onCopy: (String) -> Unit,
+    onSystemShare: (String) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val isLan = sendState.channel == ShareChannel.LAN_DIRECT
+
+    ChannelSegmentedBar(
+        isLan = isLan,
+        onSelectLan = { onUpdateOptions { it.copy(channel = ShareChannel.LAN_DIRECT, presentationMode = SharePresentationMode.LINK) } },
+        onSelectCloud = { onUpdateOptions { it.copy(channel = ShareChannel.R2_RELAY, presentationMode = SharePresentationMode.LINK) } },
+    )
+
+    ContentScopeChips(sendState = sendState, onUpdateOptions = onUpdateOptions)
+
+    if (!isLan && !r2Configured) {
+        R2InlineSetupCard(
+            sendState = sendState,
+            onUpdateOptions = onUpdateOptions,
+            onSave = onSaveR2Config,
+            onSwitchLan = { onUpdateOptions { it.copy(channel = ShareChannel.LAN_DIRECT) } },
+        )
+        return
+    }
+
+    val activeUrl = if (isLan) sendState.activeLanSession?.baseUrl else sendState.generatedR2Url
+    BanReadSurfaceCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (isLan) "局域网直传链接" else "加密分享链接",
+                color = palette.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+            )
+            Text(
+                text = if (isLan) summary.sizeText else "24h 自动焚毁",
+                color = palette.pine,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        if (activeUrl != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.surfaceSubtle,
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(
+                    text = activeUrl,
+                    color = palette.ink2,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactActionButton(
+                    label = "复制链接",
+                    primary = true,
+                    onClick = { onCopy(activeUrl) },
+                    modifier = Modifier.weight(1f),
+                )
+                CompactActionButton(
+                    label = "发给好友",
+                    onClick = { onSystemShare(activeUrl) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (isLan) {
+                Spacer(Modifier.height(6.dp))
+                CompactActionButton(
+                    label = "停止服务",
+                    onClick = onStopLan,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            CompactActionButton(
+                label = if (sendState.isBusy) "生成中…" else "生成分享链接",
+                primary = true,
+                enabled = !sendState.isBusy && summary.selectedBooks.isNotEmpty(),
+                onClick = { if (isLan) onStartLan() else onSendR2() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    if (!isLan) {
+        Text(
+            text = "修改中转地址 ›",
+            color = palette.ink3,
+            fontSize = 11.5.sp,
+            modifier = Modifier
+                .clickable { onUpdateOptions { it.copy(isConfiguringR2 = true) } }
+                .padding(vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun OfflineShareTabBody(
+    sendState: ShareSendDialogState,
+    summary: MultiBookSummary,
+    onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
+    onOpenBookPicker: () -> Unit,
+    onExportOffline: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val ext = if (summary.fullBookCount > 0) ".bcshare" else ".bcnote"
+
+    BanReadSurfaceCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("打包清单", color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(
+                text = "$ext · ${summary.sizeText}",
+                color = palette.cinnabar,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        summary.selectedBooks.take(5).forEach { b ->
+            val isFull = sendState.bookSelections[b.workId]?.mode == BookShareMode.FULL_BOOK
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = b.title,
+                    color = palette.ink,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isFull) "整书+资料" else "仅资料",
+                    color = if (isFull) palette.cinnabar else palette.pine,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+        }
+        if (summary.selectedBooks.size > 5) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "等共 ${summary.selectedBooks.size} 本 · 点击调整 ›",
+                color = palette.ink3,
+                fontSize = 11.5.sp,
+                modifier = Modifier.clickable(onClick = onOpenBookPicker),
+            )
+        }
+    }
+
+    ContentScopeChips(sendState = sendState, onUpdateOptions = onUpdateOptions)
+
+    CompactActionButton(
+        label = if (sendState.isBusy) "打包中…" else "导出并分享（${summary.selectedBooks.size} 本 · ${summary.sizeText}）",
+        primary = true,
+        enabled = !sendState.isBusy && summary.selectedBooks.isNotEmpty(),
+        onClick = onExportOffline,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun ManualReceiveOverlay(
+    state: ShareReceiveDialogState,
+    onUpdateInput: (String?, String?) -> Unit,
+    onPickFile: () -> Unit,
+    onParse: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = BanReadTheme.palette
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = palette.paper,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shadowElevation = 12.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("粘贴链接或选择离线包", color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    text = "✕",
+                    color = palette.ink3,
+                    fontSize = 15.sp,
+                    modifier = Modifier.clickable(onClick = onClose).padding(4.dp),
+                )
+            }
+            OutlinedTextField(
+                value = state.linkOrUriInput,
+                onValueChange = { onUpdateInput(it, null) },
+                label = { Text("分享链接") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = state.lanCodeInput,
+                onValueChange = { onUpdateInput(null, it) },
+                label = { Text("6 位配对码（局域网可选）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactActionButton(label = "选离线包", onClick = onPickFile, modifier = Modifier.weight(1f))
+                CompactActionButton(
+                    label = if (state.isParsing) "解析中…" else "解析连接",
+                    primary = true,
+                    enabled = !state.isParsing,
+                    onClick = onParse,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScanImportConfirmCard(
+    preview: app.banread.sync.SharePreview,
+    isImporting: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = BanReadTheme.palette
+    val m = preview.manifest
+    val bookMb = "%.1f".format(m.bookSizeBytes / (1024.0 * 1024.0))
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = palette.surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, palette.pine),
+        shadowElevation = 10.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "《${m.title}》",
+                    color = palette.ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "✕",
+                    color = palette.ink3,
+                    fontSize = 14.sp,
+                    modifier = Modifier.clickable(onClick = onDismiss).padding(4.dp),
+                )
+            }
+            Text(
+                text = if (preview.localMatchedWorkId != null) {
+                    "✓ 本地已有同书，自动跳过 $bookMb MB 原书，仅合并资料"
+                } else {
+                    "＋ 本地无此书，将导入新书（$bookMb MB）与伴读资料"
+                },
+                color = palette.pine,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "导图 ${m.mapCount} · 批注 ${m.noteCount} · 问答 ${m.qaCount}",
+                color = palette.ink3,
+                fontSize = 11.5.sp,
+            )
+            CompactActionButton(
+                label = if (isImporting) "导入中…" else "确认导入",
+                primary = true,
+                enabled = !isImporting,
+                onClick = onConfirm,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+private fun copyShareText(context: Context, text: String, onNotify: (String) -> Unit) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cm?.setPrimaryClip(ClipData.newPlainText("banread_share", text))
+    onNotify("已复制分享链接")
+}
+
+private fun shareTextViaSystem(context: Context, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, "分享伴读链接"))
+}

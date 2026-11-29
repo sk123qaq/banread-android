@@ -50,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +85,8 @@ private enum class SettingsSubPage {
     MAIN,
     MODELS,
     SYNC,
+    TRANSFER_HUB,
+    BOOK_PICKER,
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -96,10 +99,40 @@ fun SettingsScreen(
     val palette = BanReadTheme.palette
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
     var subPage by remember { mutableStateOf(SettingsSubPage.MAIN) }
+    var transferTab by remember { mutableStateOf(TransferHubTab.SCAN) }
+
+    fun openTransferTab(tab: TransferHubTab) {
+        transferTab = tab
+        when (tab) {
+            TransferHubTab.SCAN -> viewModel.openShareReceiveDialog()
+            TransferHubTab.QR -> viewModel.openShareSendDialog(ShareChannel.LAN_DIRECT, SharePresentationMode.QR)
+            TransferHubTab.LINK -> viewModel.openShareSendDialog(ShareChannel.LAN_DIRECT, SharePresentationMode.LINK)
+            TransferHubTab.OFFLINE -> viewModel.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE, SharePresentationMode.LINK)
+        }
+        subPage = SettingsSubPage.TRANSFER_HUB
+    }
+
+    fun closeTransferHub() {
+        viewModel.dismissShareSendDialog()
+        viewModel.dismissShareReceiveDialog()
+        subPage = SettingsSubPage.MAIN
+    }
+
+    LaunchedEffect(state.shareReceive.isOpen) {
+        if (state.shareReceive.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
+            transferTab = TransferHubTab.SCAN
+            subPage = SettingsSubPage.TRANSFER_HUB
+        }
+    }
 
     BackHandler(enabled = subPage != SettingsSubPage.MAIN) {
-        subPage = SettingsSubPage.MAIN
+        when (subPage) {
+            SettingsSubPage.BOOK_PICKER -> subPage = SettingsSubPage.TRANSFER_HUB
+            SettingsSubPage.TRANSFER_HUB -> closeTransferHub()
+            else -> subPage = SettingsSubPage.MAIN
+        }
     }
 
     LaunchedEffect(state.shareSend.pendingSystemSharePath) {
@@ -183,6 +216,29 @@ fun SettingsScreen(
                         onBack = { subPage = SettingsSubPage.MAIN },
                     )
                 }
+                SettingsSubPage.TRANSFER_HUB -> {
+                    BanReadTopBar(
+                        title = "传书与分享",
+                        onBack = { closeTransferHub() },
+                    )
+                }
+                SettingsSubPage.BOOK_PICKER -> {
+                    val selectedCount = state.shareWorks.count {
+                        state.shareSend.bookSelections[it.workId]?.selected == true
+                    }
+                    BanReadTopBar(
+                        title = "选择分享书籍",
+                        onBack = { subPage = SettingsSubPage.TRANSFER_HUB },
+                        actions = {
+                            Text(
+                                text = "$selectedCount/${state.shareWorks.size}",
+                                color = palette.ink3,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                    )
+                }
             }
         },
         bottomBar = {
@@ -201,10 +257,10 @@ fun SettingsScreen(
                 SettingsMainContent(
                     state = state,
                     contentPadding = innerPadding,
-                    onOpenScanReceive = { viewModel.openShareReceiveDialog() },
-                    onOpenQrShare = { viewModel.openShareSendDialog(ShareChannel.R2_RELAY, SharePresentationMode.QR) },
-                    onOpenLinkShare = { viewModel.openShareSendDialog(ShareChannel.R2_RELAY, SharePresentationMode.LINK) },
-                    onOpenOfflineShare = { viewModel.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE, SharePresentationMode.LINK) },
+                    onOpenScanReceive = { openTransferTab(TransferHubTab.SCAN) },
+                    onOpenQrShare = { openTransferTab(TransferHubTab.QR) },
+                    onOpenLinkShare = { openTransferTab(TransferHubTab.LINK) },
+                    onOpenOfflineShare = { openTransferTab(TransferHubTab.OFFLINE) },
                     onSelectTheme = viewModel::selectTheme,
                     onImportFont = { fontPickerLauncher.launch(arrayOf("font/*", "application/octet-stream", "*/*")) },
                     onToggleVolumeKey = viewModel::toggleVolumeKeyPageTurn,
@@ -236,6 +292,46 @@ fun SettingsScreen(
                     onUnpair = viewModel::unpairDesktop,
                     onOpenCloudConfig = viewModel::openCloudConfigDialog,
                     onSyncAllNow = viewModel::syncAllBooksNow,
+                )
+            }
+            SettingsSubPage.TRANSFER_HUB -> {
+                TransferHubContent(
+                    activeTab = transferTab,
+                    onSelectTab = { nextTab -> openTransferTab(nextTab) },
+                    state = state,
+                    contentPadding = innerPadding,
+                    onOpenBookPicker = { subPage = SettingsSubPage.BOOK_PICKER },
+                    onUpdateSendOptions = viewModel::updateShareSendOptions,
+                    onSaveR2Config = viewModel::saveR2RelayConfig,
+                    onSendR2 = viewModel::sendViaR2RelayNow,
+                    onStartLan = viewModel::startLanDirectShareNow,
+                    onStopLan = viewModel::stopLanDirectShare,
+                    onExportOffline = viewModel::exportOfflinePackageNow,
+                    onUpdateReceiveInput = viewModel::updateReceiveInput,
+                    onParseReceive = viewModel::parseIncomingShare,
+                    onConfirmImport = viewModel::confirmIncomingShareImport,
+                    onClearReceivePreview = {
+                        viewModel.dismissShareReceiveDialog()
+                        viewModel.openShareReceiveDialog()
+                    },
+                    onNotify = { msg ->
+                        uiScope.launch { snackbarHostState.showSnackbar(msg) }
+                    },
+                )
+            }
+            SettingsSubPage.BOOK_PICKER -> {
+                ShareBookPickerPage(
+                    works = state.shareWorks,
+                    sendState = state.shareSend,
+                    contentPadding = innerPadding,
+                    onToggleAll = viewModel::toggleSelectAllShareBooks,
+                    onSetAllMode = viewModel::setAllSelectedShareBooksMode,
+                    onToggleBook = viewModel::toggleShareBook,
+                    onSetBookMode = viewModel::setShareBookMode,
+                    onConfirm = {
+                        viewModel.confirmShareBookSelection()
+                        subPage = SettingsSubPage.TRANSFER_HUB
+                    },
                 )
             }
         }
@@ -282,30 +378,7 @@ fun SettingsScreen(
         )
     }
 
-    if (state.shareSend.isOpen) {
-        ShareSendDialog(
-            state = state.shareSend,
-            works = state.shareWorks,
-            r2RelayConfig = state.syncStatus?.r2RelayConfig,
-            onUpdateOptions = viewModel::updateShareSendOptions,
-            onSaveR2Config = viewModel::saveR2RelayConfig,
-            onSendR2 = viewModel::sendViaR2RelayNow,
-            onStartLan = viewModel::startLanDirectShareNow,
-            onStopLan = viewModel::stopLanDirectShare,
-            onExportOffline = viewModel::exportOfflinePackageNow,
-            onDismiss = viewModel::dismissShareSendDialog,
-        )
-    }
 
-    if (state.shareReceive.isOpen) {
-        ShareReceiveDialog(
-            state = state.shareReceive,
-            onUpdateInput = viewModel::updateReceiveInput,
-            onParse = viewModel::parseIncomingShare,
-            onConfirmImport = viewModel::confirmIncomingShareImport,
-            onDismiss = viewModel::dismissShareReceiveDialog,
-        )
-    }
 }
 
 @Composable

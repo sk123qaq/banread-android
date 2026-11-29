@@ -1,0 +1,381 @@
+package app.banread.app.ui.settings
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.banread.app.ui.theme.BanReadTheme
+import java.util.concurrent.Executors
+
+@Composable
+internal fun QrCameraScannerStage(
+    paused: Boolean,
+    torchEnabled: Boolean,
+    onToggleTorch: () -> Unit,
+    onPickAlbumQr: () -> Unit,
+    onPickOfflinePackage: () -> Unit,
+    onOpenManualPaste: () -> Unit,
+    onQrDetected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val palette = BanReadTheme.palette
+
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var cameraRef by remember { mutableStateOf<Camera?>(null) }
+    var lastDecodedPayload by remember { mutableStateOf<String?>(null) }
+    var lastDecodedAtMs by remember { mutableStateOf(0L) }
+
+    val latestPaused by rememberUpdatedState(paused)
+    val latestOnQrDetected by rememberUpdatedState(onQrDetected)
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasCameraPermission = granted
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    LaunchedEffect(cameraRef, torchEnabled) {
+        runCatching {
+            cameraRef?.cameraControl?.enableTorch(torchEnabled)
+        }
+    }
+
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) {
+        onDispose {
+            analysisExecutor.shutdown()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0F1218)),
+    ) {
+        if (hasCameraPermission) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    val previewView = PreviewView(ctx).apply {
+                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                    }
+                    val providerFuture = ProcessCameraProvider.getInstance(ctx)
+                    providerFuture.addListener(
+                        {
+                            runCatching {
+                                val provider = providerFuture.get()
+                                val preview = Preview.Builder().build().also {
+                                    it.surfaceProvider = previewView.surfaceProvider
+                                }
+                                val analysis = ImageAnalysis.Builder()
+                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                    .build()
+                                    .also { imageAnalysis ->
+                                        imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                                            try {
+                                                if (!latestPaused) {
+                                                    val decoded = decodeQrFromImageProxy(imageProxy)
+                                                    if (!decoded.isNullOrBlank()) {
+                                                        val now = System.currentTimeMillis()
+                                                        if (decoded != lastDecodedPayload || now - lastDecodedAtMs > 2_500L) {
+                                                            lastDecodedPayload = decoded
+                                                            lastDecodedAtMs = now
+                                                            previewView.post {
+                                                                latestOnQrDetected(decoded)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } finally {
+                                                imageProxy.close()
+                                            }
+                                        }
+                                    }
+                                provider.unbindAll()
+                                val cam = provider.bindToLifecycle(
+                                    lifecycleOwner,
+                                    CameraSelector.DEFAULT_BACK_CAMERA,
+                                    preview,
+                                    analysis,
+                                )
+                                cameraRef = cam
+                            }
+                        },
+                        ContextCompat.getMainExecutor(ctx),
+                    )
+                    previewView
+                },
+            )
+            ScannerViewfinderOverlay(accentColor = palette.cinnabar)
+        } else {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "需要相机权限以扫描伴读二维码",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Surface(
+                    modifier = Modifier.clickable {
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    color = palette.cinnabar,
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = "授权相机",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 26.dp, start = 16.dp, end = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (hasCameraPermission) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = "对准伴读二维码自动识别",
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ScannerCircleAction(
+                    glyph = "⚡",
+                    label = "手电筒",
+                    active = torchEnabled,
+                    activeColor = palette.cinnabar,
+                    onClick = onToggleTorch,
+                )
+                ScannerCircleAction(
+                    glyph = "▣",
+                    label = "相册",
+                    active = false,
+                    activeColor = palette.cinnabar,
+                    onClick = onPickAlbumQr,
+                )
+                ScannerCircleAction(
+                    glyph = "↓",
+                    label = "离线包",
+                    active = false,
+                    activeColor = palette.cinnabar,
+                    onClick = onPickOfflinePackage,
+                )
+                ScannerCircleAction(
+                    glyph = "⧉",
+                    label = "粘贴链接",
+                    active = false,
+                    activeColor = palette.cinnabar,
+                    onClick = onOpenManualPaste,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScannerCircleAction(
+    glyph: String,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(if (active) activeColor else Color.White.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = glyph,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun ScannerViewfinderOverlay(accentColor: Color) {
+    val infinite = rememberInfiniteTransition(label = "scanner_laser")
+    val laserProgress by infinite.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "laser_y",
+    )
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+    ) {
+        val boxSide = (size.minDimension * 0.62f).coerceIn(180.dp.toPx(), 256.dp.toPx())
+        val left = (size.width - boxSide) / 2f
+        val top = (size.height - boxSide) / 2f - 28.dp.toPx()
+        val cornerLen = 22.dp.toPx()
+        val strokeW = 3.dp.toPx()
+
+        drawRect(color = Color.Black.copy(alpha = 0.52f))
+        drawRoundRect(
+            color = Color.Transparent,
+            topLeft = Offset(left, top),
+            size = Size(boxSide, boxSide),
+            cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+            blendMode = BlendMode.Clear,
+        )
+
+        val right = left + boxSide
+        val bottom = top + boxSide
+
+        drawLine(accentColor, Offset(left, top), Offset(left + cornerLen, top), strokeW, StrokeCap.Round)
+        drawLine(accentColor, Offset(left, top), Offset(left, top + cornerLen), strokeW, StrokeCap.Round)
+
+        drawLine(accentColor, Offset(right - cornerLen, top), Offset(right, top), strokeW, StrokeCap.Round)
+        drawLine(accentColor, Offset(right, top), Offset(right, top + cornerLen), strokeW, StrokeCap.Round)
+
+        drawLine(accentColor, Offset(left, bottom - cornerLen), Offset(left, bottom), strokeW, StrokeCap.Round)
+        drawLine(accentColor, Offset(left, bottom), Offset(left + cornerLen, bottom), strokeW, StrokeCap.Round)
+
+        drawLine(accentColor, Offset(right - cornerLen, bottom), Offset(right, bottom), strokeW, StrokeCap.Round)
+        drawLine(accentColor, Offset(right, bottom - cornerLen), Offset(right, bottom), strokeW, StrokeCap.Round)
+
+        val laserY = top + boxSide * laserProgress
+        drawLine(
+            color = accentColor.copy(alpha = 0.9f),
+            start = Offset(left + 12.dp.toPx(), laserY),
+            end = Offset(right - 12.dp.toPx(), laserY),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+private fun decodeQrFromImageProxy(imageProxy: ImageProxy): String? {
+    val plane = imageProxy.planes.firstOrNull() ?: return null
+    val buffer = plane.buffer
+    val rowStride = plane.rowStride
+    val width = imageProxy.width
+    val height = imageProxy.height
+    val bytes = ByteArray(width * height)
+    if (rowStride == width) {
+        buffer.get(bytes, 0, bytes.size)
+    } else {
+        val rowBuf = ByteArray(rowStride)
+        for (row in 0 until height) {
+            buffer.position(row * rowStride)
+            val toRead = minOf(rowStride, buffer.remaining())
+            buffer.get(rowBuf, 0, toRead)
+            System.arraycopy(rowBuf, 0, bytes, row * width, width)
+        }
+    }
+    return QrCodeGenerator.decodeFromYuv(bytes, width, height)
+}
