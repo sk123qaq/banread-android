@@ -106,6 +106,7 @@
         activePulseTimer: null,
         selectionTimer: null,
         suppressSnapUntil: 0,
+        restoringInitialAnchor: false,
         touchTrackingActive: false,
         touchDragged: false,
         touchStartX: 0,
@@ -315,22 +316,24 @@
         var renderer = state.view && state.view.renderer;
         if (!renderer) return;
         applyGapMargin();
-        if (state.appliedPaginationRenderer === renderer && state.appliedPaginationMode === state.paginationMode) {
+        var desiredFlow = state.paginationMode === 'VERTICAL_SCROLL' ? 'scrolled' : 'paginated';
+        var desiredAnimated = state.paginationMode !== 'VERTICAL_SCROLL' && state.paginationMode !== 'NONE';
+        var currentFlow = typeof renderer.getAttribute === 'function' ? renderer.getAttribute('flow') : desiredFlow;
+        var currentAnimated = typeof renderer.hasAttribute === 'function' ? renderer.hasAttribute('animated') : desiredAnimated;
+        if (state.appliedPaginationRenderer === renderer
+            && state.appliedPaginationMode === state.paginationMode
+            && currentFlow === desiredFlow
+            && currentAnimated === desiredAnimated) {
             return;
         }
         state.appliedPaginationRenderer = renderer;
         state.appliedPaginationMode = state.paginationMode;
-        if (state.paginationMode === 'VERTICAL_SCROLL') {
-            renderer.setAttribute('flow', 'scrolled');
-            renderer.removeAttribute('animated');
+        renderer.setAttribute('flow', desiredFlow);
+        if (desiredAnimated) {
+            // SLIDE or COVER (no page-curl)
+            renderer.setAttribute('animated', '');
         } else {
-            renderer.setAttribute('flow', 'paginated');
-            if (state.paginationMode === 'NONE') {
-                renderer.removeAttribute('animated');
-            } else {
-                // SLIDE or COVER (no page-curl)
-                renderer.setAttribute('animated', '');
-            }
+            renderer.removeAttribute('animated');
         }
     }
 
@@ -612,6 +615,7 @@
     async function openBook(bookUrl, initialAnchorJson) {
         var seq = ++state.openSeq;
         state.viewReady = false;
+        state.restoringInitialAnchor = Boolean(initialAnchorJson);
         state.pendingAnchor = null;
         state.activeBlockId = null;
         state.navChain = Promise.resolve();
@@ -657,6 +661,7 @@
 
                 view.addEventListener('relocate', function (e) {
                     if (seq !== state.openSeq) return;
+                    if (state.restoringInitialAnchor) return;
                     // 首次渲染完成 / 转屏后视口宽度变化时，按真实宽度重算 gap（宽度未变不会重涂）。
                     syncGapWithRenderedWidth();
                     var detail = e.detail || {};
@@ -776,18 +781,25 @@
                 // 若在 openBook 异步加载期间已有 TOC/锚点跳转入队，直接跳到目标章节，跳过旧的 initialAnchorJson。
                 var queued = state.pendingAnchor;
                 state.pendingAnchor = null;
-                if (queued) {
-                    await enqueueNav(seq, function () {
-                        return performGoToAnchor(queued.anchorJson, queued.pulseMs);
-                    });
-                } else if (initialAnchorJson) {
-                    await enqueueNav(seq, function () {
-                        return performGoToAnchor(initialAnchorJson, 0);
-                    });
-                } else {
-                    await enqueueNav(seq, function () {
-                        return view.init({ showTextStart: false });
-                    });
+                state.restoringInitialAnchor = Boolean(queued || initialAnchorJson);
+                try {
+                    if (queued) {
+                        await enqueueNav(seq, function () {
+                            return performGoToAnchor(queued.anchorJson, queued.pulseMs);
+                        });
+                    } else if (initialAnchorJson) {
+                        await enqueueNav(seq, function () {
+                            return performGoToAnchor(initialAnchorJson, 0);
+                        });
+                    } else {
+                        await enqueueNav(seq, function () {
+                            return view.init({ showTextStart: false });
+                        });
+                    }
+                } finally {
+                    if (seq === state.openSeq) {
+                        state.restoringInitialAnchor = false;
+                    }
                 }
                 if (seq !== state.openSeq) return;
                 syncGapWithRenderedWidth();
@@ -814,6 +826,18 @@
 
         try {
             var resolved = resolveTargetSection(state.view, anchor);
+            var hasProgression = typeof anchor.progression === 'number'
+                && Number.isFinite(anchor.progression)
+                && anchor.progression > 0
+                && anchor.progression <= 1;
+            if (anchor.cfi && !anchor.blockId && typeof state.view.goTo === 'function') {
+                try {
+                    await state.view.goTo(anchor.cfi);
+                    return;
+                } catch (_) {
+                    // Fall back to resolved section + progression below
+                }
+            }
             if (anchor.blockId && resolved && state.view.renderer && state.view.renderer.goTo) {
                 await state.view.renderer.goTo({
                     index: resolved.index,
@@ -823,13 +847,20 @@
                         if (el && pulseMs > 0) {
                             setTimeout(function () { pulseBlockElement(doc, el, pulseMs); }, 60);
                         }
-                        return el || 0;
+                        return el || (hasProgression ? anchor.progression : 0);
                     }
                 });
                 return;
             }
             if (resolved && state.view.renderer && state.view.renderer.goTo) {
-                await state.view.renderer.goTo(resolved);
+                if (hasProgression) {
+                    await state.view.renderer.goTo({
+                        index: resolved.index,
+                        anchor: anchor.progression
+                    });
+                } else {
+                    await state.view.renderer.goTo(resolved);
+                }
                 return;
             }
             if (anchor.cfi) {

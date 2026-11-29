@@ -101,6 +101,7 @@ class BanReadAppContainer(context: Context) : Closeable {
 
     val foliateWebAdapter: FoliateWebAdapter by lazy {
         FoliateWebAdapter(appContext, filesRoot).also {
+            it.setPaginationMode(appPreferences.state.value.paginationMode)
             foliateAdapterInitialized.set(true)
         }
     }

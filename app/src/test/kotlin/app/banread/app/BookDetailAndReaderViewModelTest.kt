@@ -328,4 +328,49 @@ class BookDetailAndReaderViewModelTest {
         assertEquals(26f, reader.appliedTypographies.last().fontSizeSp, 0.01f)
         assertEquals(26f, prefs.state.value.typography.fontSizeSp, 0.01f)
     }
+
+    @Test
+    fun `BookDetailViewModel restores persisted chapter ordinal on cold start before engine open`() = runTest {
+        val workId = WorkId("w_cold_progress")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "持久化进度测试"))
+        }
+        val reader = FakeReaderEngine().apply {
+            persistedProgressByWork[workId.raw] = app.banread.model.DeviceProgressShard(
+                workId = workId,
+                deviceId = app.banread.model.DeviceId("test-device"),
+                cursor = ReadingAnchor.ReflowCfi(
+                    ordinal = ChapterOrdinal(7),
+                    href = "OEBPS/ch_07.xhtml",
+                    progression = 0.42f,
+                    totalProgression = 0.55f,
+                    cfi = "epubcfi(/6/14!/4/8)",
+                    textQuote = TextQuote("", "第七章正文", ""),
+                    blockId = BlockId("B04"),
+                ),
+                updatedAtEpochMs = 2_000L,
+            )
+        }
+        val registry = loadTestProfileRegistry()
+
+        val vm = BookDetailViewModel(workId, vault, reader, registry)
+        assertEquals(ChapterOrdinal(7), vm.uiState.value.currentOrdinal)
+    }
+
+    @Test
+    fun `ReflowReaderViewModel setPaginationMode persists preference and syncs engine appearance`() = runTest {
+        val workId = WorkId("w_pagination_sync")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "翻页模式持久化测试"))
+        }
+        val reader = FakeReaderEngine()
+        val surface = FakeReflowSurfaceController()
+        val prefs = InMemoryAppPreferencesStore()
+
+        val vm = ReflowReaderViewModel(workId, vault, reader, surface, null, prefs)
+        vm.setPaginationMode(app.banread.reader.PaginationMode.VERTICAL_SCROLL)
+
+        assertEquals(app.banread.reader.PaginationMode.VERTICAL_SCROLL, prefs.state.value.paginationMode)
+        assertEquals(app.banread.reader.PaginationMode.VERTICAL_SCROLL, reader.appliedPaginationModes.last())
+    }
 }

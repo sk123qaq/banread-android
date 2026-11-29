@@ -148,11 +148,24 @@ class MainActivity : ComponentActivity() {
         return null
     }
 
-    override fun onStop() {
-        super.onStop()
+    override fun onPause() {
+        super.onPause()
         if (::appContainer.isInitialized) {
             lifecycleScope.launch {
                 appContainer.flushPendingProgressIfInitialized()
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::appContainer.isInitialized) {
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(500L) {
+                        appContainer.flushPendingProgressIfInitialized()
+                    }
+                }
             }
         }
     }

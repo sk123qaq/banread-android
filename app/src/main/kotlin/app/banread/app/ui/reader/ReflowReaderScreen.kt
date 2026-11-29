@@ -163,7 +163,7 @@ fun ReflowReaderScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(top = if (state.hudVisible) 50.dp else 30.dp, bottom = 64.dp),
+                .padding(top = 30.dp, bottom = 64.dp),
             factory = { ctx ->
                 foliateWebAdapter.acquireWebView(ctx).apply {
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)

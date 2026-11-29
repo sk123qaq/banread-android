@@ -70,6 +70,7 @@ class BookDetailViewModel(
                     .takeIf { it.workId == workId }
                     ?.currentCursor
                     ?.ordinal
+                    ?: runCatching { readerEngine.snapshotProgress(workId)?.cursor?.ordinal }.getOrNull()
                     ?: outline.bodyChapters.firstOrNull()?.ordinal
                 val profileId = outline.readProfileId ?: summary?.readProfileId ?: profileRegistry.defaultReadType
                 val profile = profileRegistry.profileById(profileId)
