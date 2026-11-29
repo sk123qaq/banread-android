@@ -175,6 +175,8 @@ internal class FakeReaderEngine : ReaderEngine {
     var applyAppearanceCalls = 0
     val appliedThemes = mutableListOf<ReaderTheme>()
     val appliedTypographies = mutableListOf<TypographyProfile>()
+    val appliedPaginationModes = mutableListOf<PaginationMode?>()
+    val persistedProgressByWork = mutableMapOf<String, DeviceProgressShard>()
     val goToCalls = mutableListOf<Pair<ReadingAnchor, Long>>()
     val savedAnnotations = mutableListOf<Triple<WorkId, ReadingAnchor, Pair<String, String>>>()
 
@@ -224,6 +226,7 @@ internal class FakeReaderEngine : ReaderEngine {
         applyAppearanceCalls++
         appliedThemes += theme
         appliedTypographies += profile
+        appliedPaginationModes += paginationMode
     }
 
     override suspend fun saveAnnotation(
@@ -239,7 +242,8 @@ internal class FakeReaderEngine : ReaderEngine {
 
     override suspend fun snapshotProgress(workId: WorkId): DeviceProgressShard? {
         val state = _activeState.value
-        val cursor = state.takeIf { it.workId == workId }?.currentCursor ?: return null
+        val cursor = state.takeIf { it.workId == workId }?.currentCursor
+            ?: return persistedProgressByWork[workId.raw]
         return DeviceProgressShard(
             workId = workId,
             deviceId = DeviceId("fake-android"),

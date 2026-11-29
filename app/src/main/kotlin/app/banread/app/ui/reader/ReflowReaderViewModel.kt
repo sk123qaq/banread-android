@@ -367,6 +367,9 @@ class ReflowReaderViewModel(
         val cur = appPreferences.state.value
         lastSyncedAppearance = Triple(cur.theme, cur.typography, mode)
         surfaceController.setPaginationMode(mode)
+        viewModelScope.launch {
+            readerEngine.applyAppearance(cur.theme, cur.typography, mode)
+        }
     }
 
     fun setVolumeKeyPageTurn(enabled: Boolean) {
