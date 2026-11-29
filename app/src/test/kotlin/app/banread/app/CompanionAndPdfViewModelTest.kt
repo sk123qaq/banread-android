@@ -54,7 +54,7 @@ class CompanionAndPdfViewModelTest {
         )
 
         assertEquals(
-            listOf(CompanionScopeChoice.SELECTION, CompanionScopeChoice.CHAPTER, CompanionScopeChoice.FULL_BOOK),
+            listOf(CompanionScopeChoice.SELECTION, CompanionScopeChoice.CHAPTER),
             CompanionScopeChoice.entries,
         )
 
@@ -67,9 +67,9 @@ class CompanionAndPdfViewModelTest {
         assertFalse("explain" in toolIds)
         assertFalse("ask" in toolIds)
 
-        vm.selectScope(CompanionScopeChoice.FULL_BOOK)
-        assertEquals(CompanionScopeChoice.FULL_BOOK, vm.uiState.value.scopeChoice)
-        assertEquals(ToolScope.FullBook, companion.runToolRequests.last().scope)
+        vm.selectScope(CompanionScopeChoice.CHAPTER)
+        assertEquals(CompanionScopeChoice.CHAPTER, vm.uiState.value.scopeChoice)
+        assertEquals(ToolScope.Chapter(ChapterOrdinal(3)), companion.runToolRequests.last().scope)
 
         val tokensBefore = companion.llmTokenCalls
         vm.selectTool(ToolId("compare_context"))

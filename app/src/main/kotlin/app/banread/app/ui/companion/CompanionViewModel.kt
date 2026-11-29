@@ -39,7 +39,6 @@ enum class CompanionDetent {
 enum class CompanionScopeChoice(val labelZh: String) {
     SELECTION("选段"),
     CHAPTER("本章"),
-    FULL_BOOK("全书"),
 }
 
 data class CompanionToolItem(
@@ -72,6 +71,8 @@ data class CompanionUiState(
     val selectedText: String = "",
     val tools: List<CompanionToolItem> = emptyList(),
     val activeToolId: ToolId = ToolId("chapter_map"),
+    val readyToolIds: Set<ToolId> = emptySet(),
+    val runningToolIds: Set<ToolId> = emptySet(),
     val isRunningTool: Boolean = false,
     val isPausedTool: Boolean = false,
     val runningTaskCount: Int = 0,
@@ -495,8 +496,7 @@ class CompanionViewModel(
         viewModelScope.launch {
             val preferredOrdinal = when (state.scopeChoice) {
                 CompanionScopeChoice.SELECTION -> state.selectionAnchor?.ordinal ?: state.currentChapterOrdinal
-                CompanionScopeChoice.CHAPTER, CompanionScopeChoice.FULL_BOOK ->
-                    state.currentChapterOrdinal
+                CompanionScopeChoice.CHAPTER -> state.currentChapterOrdinal
             }
 
             val anchor = runCatching {
@@ -541,12 +541,30 @@ class CompanionViewModel(
     }
 
     private fun publish() {
-        val key = displayedKey(_uiState.value)
-        val slot = key?.let { tasks.slot(it) }
         val base = _uiState.value
+        val key = displayedKey(base)
+        val slot = key?.let { tasks.slot(it) }
         val activeRunningCount = tasks.pendingCount()
+        val wId = base.workId
+        val readyIds = LinkedHashSet<ToolId>()
+        val runningIds = LinkedHashSet<ToolId>()
+        if (wId != null) {
+            val scope = resolveToolScope(base)
+            base.tools.forEach { tool ->
+                val tKey = CompanionTaskKey.of(wId, scope, canonicalToolId(base, tool.toolId))
+                when (tasks.slot(tKey)) {
+                    is CompanionToolSlot.Ready -> readyIds += tool.toolId
+                    is CompanionToolSlot.Running -> runningIds += tool.toolId
+                    else -> Unit
+                }
+            }
+        }
+        val baseWithStatuses = base.copy(
+            readyToolIds = readyIds,
+            runningToolIds = runningIds,
+        )
         val next = when (slot) {
-            null -> base.copy(
+            null -> baseWithStatuses.copy(
                 isRunningTool = false,
                 isPausedTool = false,
                 runningTaskCount = activeRunningCount,
@@ -555,7 +573,7 @@ class CompanionViewModel(
                 streamingMarkdown = "",
                 toolFailure = null,
             )
-            is CompanionToolSlot.Running -> base.copy(
+            is CompanionToolSlot.Running -> baseWithStatuses.copy(
                 isRunningTool = true,
                 isPausedTool = false,
                 runningTaskCount = activeRunningCount,
@@ -564,7 +582,7 @@ class CompanionViewModel(
                 streamingMarkdown = slot.markdown,
                 toolFailure = null,
             )
-            is CompanionToolSlot.Paused -> base.copy(
+            is CompanionToolSlot.Paused -> baseWithStatuses.copy(
                 isRunningTool = false,
                 isPausedTool = true,
                 runningTaskCount = activeRunningCount,
@@ -573,7 +591,7 @@ class CompanionViewModel(
                 streamingMarkdown = slot.markdown,
                 toolFailure = null,
             )
-            is CompanionToolSlot.Ready -> base.copy(
+            is CompanionToolSlot.Ready -> baseWithStatuses.copy(
                 isRunningTool = false,
                 isPausedTool = false,
                 runningTaskCount = activeRunningCount,
@@ -582,7 +600,7 @@ class CompanionViewModel(
                 streamingMarkdown = "",
                 toolFailure = null,
             )
-            is CompanionToolSlot.Failed -> base.copy(
+            is CompanionToolSlot.Failed -> baseWithStatuses.copy(
                 isRunningTool = false,
                 isPausedTool = false,
                 runningTaskCount = activeRunningCount,
@@ -688,7 +706,6 @@ class CompanionViewModel(
             }
         }
         CompanionScopeChoice.CHAPTER -> ToolScope.Chapter(state.currentChapterOrdinal)
-        CompanionScopeChoice.FULL_BOOK -> ToolScope.FullBook
     }
 
     private fun formatFailureMessage(failure: AppFailure): String = when (failure) {
