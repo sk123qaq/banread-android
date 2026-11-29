@@ -39,6 +39,7 @@ internal object FootnoteResolver {
 
     private data class DefEntry(
         val chapterOrdinal: Int,
+        val blockIndex: Int,
         val compiledHref: String,
         val blockId: String,
         val markerDisplay: String,
@@ -73,6 +74,7 @@ internal object FootnoteResolver {
                     )
                     val entry = DefEntry(
                         chapterOrdinal = ch.ordinal,
+                        blockIndex = blk.blockIndex,
                         compiledHref = ch.compiledHref,
                         blockId = blk.id,
                         markerDisplay = blk.fnMarkerDisplay.ifEmpty { blk.fnMarkerKey },
@@ -83,14 +85,20 @@ internal object FootnoteResolver {
                         htmlIds = htmlIds,
                         isTranslatorOrBib = isBoilerplate,
                     )
-                    defsByChapterAndKey.getOrPut(ch.ordinal to blk.fnMarkerKey) { mutableListOf() }.add(entry)
-                    allDefsByKey.getOrPut(blk.fnMarkerKey) { mutableListOf() }.add(entry)
-                    if (ch.role == ChapterRole.NOTES) {
-                        notesChapterDefsByKey.getOrPut(blk.fnMarkerKey) { mutableListOf() }.add(entry)
+                    for (altKey in MarkdownBlockParser.markerAltKeys(blk.fnMarkerKey)) {
+                        defsByChapterAndKey.getOrPut(ch.ordinal to altKey) { mutableListOf() }.add(entry)
+                        allDefsByKey.getOrPut(altKey) { mutableListOf() }.add(entry)
+                        if (ch.role == ChapterRole.NOTES) {
+                            notesChapterDefsByKey.getOrPut(altKey) { mutableListOf() }.add(entry)
+                        }
+                        for (fname in fileNames) {
+                            if (fname.isNotEmpty()) {
+                                defsByFileAndKey.getOrPut(fname to altKey) { mutableListOf() }.add(entry)
+                            }
+                        }
                     }
                     for (fname in fileNames) {
                         if (fname.isNotEmpty()) {
-                            defsByFileAndKey.getOrPut(fname to blk.fnMarkerKey) { mutableListOf() }.add(entry)
                             for (hid in htmlIds) {
                                 defsByFileAndFragment[fname to hid] = entry
                             }
@@ -100,6 +108,7 @@ internal object FootnoteResolver {
                     // Even non-footnote blocks with an HTML id (e.g. <p id="fn1">) can be footnote targets
                     val entry = DefEntry(
                         chapterOrdinal = ch.ordinal,
+                        blockIndex = blk.blockIndex,
                         compiledHref = ch.compiledHref,
                         blockId = blk.id,
                         markerDisplay = "",
@@ -131,6 +140,7 @@ internal object FootnoteResolver {
 
             fun resolveRefList(
                 blkId: String,
+                blkIndex: Int,
                 refs: List<InlineFnRef>,
                 listItemIndex: Int,
             ) {
@@ -141,6 +151,7 @@ internal object FootnoteResolver {
 
                     val resolved = findTarget(
                         sourceOrdinal = ch.ordinal,
+                        sourceBlockIndex = blkIndex,
                         sourceTitle = ch.title,
                         sourceFileNames = chFileNames,
                         ref = ref,
@@ -190,11 +201,11 @@ internal object FootnoteResolver {
                 if (blk.listItemRefs.isNotEmpty()) {
                     blk.listItemRefs.forEachIndexed { itemIdx, itemRefs ->
                         if (itemRefs.isNotEmpty()) {
-                            resolveRefList(blk.id, itemRefs, listItemIndex = itemIdx)
+                            resolveRefList(blk.id, blk.blockIndex, itemRefs, listItemIndex = itemIdx)
                         }
                     }
                 } else if (blk.fnRefs.isNotEmpty()) {
-                    resolveRefList(blk.id, blk.fnRefs, listItemIndex = -1)
+                    resolveRefList(blk.id, blk.blockIndex, blk.fnRefs, listItemIndex = -1)
                 }
             }
         }
@@ -207,6 +218,7 @@ internal object FootnoteResolver {
 
     private fun findTarget(
         sourceOrdinal: Int,
+        sourceBlockIndex: Int,
         sourceTitle: String,
         sourceFileNames: List<String>,
         ref: InlineFnRef,
@@ -227,23 +239,40 @@ internal object FootnoteResolver {
                 defsByFileAndFragment[fname to fragment]?.let { return it }
             }
         }
-        defsByChapterAndKey[sourceOrdinal to ref.markerKey]?.firstOrNull()?.let { return it }
-
-        if (targetFile.isNotEmpty()) {
-            val candidates = defsByFileAndKey[targetFile to ref.markerKey]
-            if (!candidates.isNullOrEmpty()) {
-                return pickBestCandidate(candidates, sourceTitle)
+        val altKeys = MarkdownBlockParser.markerAltKeys(ref.markerKey)
+        for (altKey in altKeys) {
+            val localPool = defsByChapterAndKey[sourceOrdinal to altKey]
+            if (!localPool.isNullOrEmpty()) {
+                val after = localPool.filter { it.blockIndex > sourceBlockIndex }
+                return if (after.isNotEmpty()) {
+                    after.minBy { it.blockIndex - sourceBlockIndex }
+                } else {
+                    localPool.minBy { kotlin.math.abs(it.blockIndex - sourceBlockIndex) }
+                }
             }
         }
 
-        val notesCandidates = notesChapterDefsByKey[ref.markerKey]
-        if (!notesCandidates.isNullOrEmpty()) {
-            return pickBestCandidate(notesCandidates, sourceTitle)
+        if (targetFile.isNotEmpty()) {
+            for (altKey in altKeys) {
+                val candidates = defsByFileAndKey[targetFile to altKey]
+                if (!candidates.isNullOrEmpty()) {
+                    return pickBestCandidate(candidates, sourceTitle)
+                }
+            }
         }
 
-        val anyCandidates = allDefsByKey[ref.markerKey]
-        if (!anyCandidates.isNullOrEmpty()) {
-            return pickBestCandidate(anyCandidates, sourceTitle)
+        for (altKey in altKeys) {
+            val notesCandidates = notesChapterDefsByKey[altKey]
+            if (!notesCandidates.isNullOrEmpty()) {
+                return pickBestCandidate(notesCandidates, sourceTitle)
+            }
+        }
+
+        for (altKey in altKeys) {
+            val anyCandidates = allDefsByKey[altKey]
+            if (!anyCandidates.isNullOrEmpty()) {
+                return pickBestCandidate(anyCandidates, sourceTitle)
+            }
         }
 
         return null

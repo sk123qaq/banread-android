@@ -30,6 +30,11 @@ internal object ReaderCssGenerator {
         val lineStrong = if (palette.isEink) "#000000" else rgba(palette.foregroundHex, 0.26)
         val accent = palette.accentHex
         val accentSoft = rgba(accent, if (palette.isDark) 0.13 else 0.09)
+        val externalNoteColor = when {
+            palette.isEink -> palette.foregroundHex
+            palette.isDark -> "#FBBF24"
+            else -> "#B45309"
+        }
         val codeBg = if (palette.isDark) {
             rgba("#FFFFFF", 0.06)
         } else {
@@ -264,17 +269,43 @@ internal object ReaderCssGenerator {
             }
             a[epub|type~="noteref"] {
                 color: $accent !important;
-                padding: 0 0.1em;
+                font-family: $sansFamily;
+                padding: 0 0.14em;
+                margin: 0 0.04em;
                 font-size: 0.72em;
                 font-weight: 600;
                 line-height: 0;
                 text-decoration: none !important;
                 vertical-align: super;
             }
+            a[epub|type~="noteref"].is-external,
+            .fn-ref.is-external {
+                color: $externalNoteColor !important;
+            }
             .fn-marker {
-                margin-right: 0.4em;
+                margin-right: 0.45em;
                 color: $accent;
+                font-family: $monoFamily;
                 font-weight: 600;
+            }
+            aside.reader-block-footnote {
+                display: block !important;
+                margin: 0 0 0.72em;
+                padding: 0.55em 0 0.55em 12px;
+                border-left: 1.5px solid $lineStrong;
+                color: $ink2;
+                font-family: $sansFamily;
+                font-size: 0.84em;
+                line-height: 1.65;
+            }
+            :not(.reader-block-footnote) + aside.reader-block-footnote {
+                margin-top: 1.5em;
+                padding-top: 0.9em;
+                border-top: 1px solid $lineStrong;
+            }
+            aside.reader-block-footnote + aside.reader-block-footnote {
+                border-top: 1px solid $line;
+                padding-top: 0.65em;
             }
             body[data-chapter-role="notes"] aside[epub|type~="footnote"],
             body[data-chapter-role="notes"] aside[epub|type~="endnote"],
@@ -382,10 +413,10 @@ internal object ReaderCssGenerator {
 
         sb.appendLine(
             """
-            body:not([data-chapter-role="notes"]) aside[epub|type~="endnote"],
-            body:not([data-chapter-role="notes"]) aside[epub|type~="footnote"],
-            body:not([data-chapter-role="notes"]) aside[epub|type~="note"],
-            body:not([data-chapter-role="notes"]) aside[epub|type~="rearnote"] {
+            body:not([data-chapter-role="notes"]) aside[epub|type~="endnote"]:not(.reader-block-footnote),
+            body:not([data-chapter-role="notes"]) aside[epub|type~="footnote"]:not(.reader-block-footnote),
+            body:not([data-chapter-role="notes"]) aside[epub|type~="note"]:not(.reader-block-footnote),
+            body:not([data-chapter-role="notes"]) aside[epub|type~="rearnote"]:not(.reader-block-footnote) {
                 display: none !important;
             }
             """.trimIndent(),

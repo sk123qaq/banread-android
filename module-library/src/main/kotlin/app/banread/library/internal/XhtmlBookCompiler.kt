@@ -2,6 +2,7 @@ package app.banread.library.internal
 
 import app.banread.model.ChapterOrdinal
 import java.io.File
+import java.util.UUID
 
 internal object XhtmlBookCompiler {
 
@@ -15,48 +16,76 @@ internal object XhtmlBookCompiler {
     )
 
     fun compile(compiledRoot: File, input: CompileInput) {
-        if (compiledRoot.exists()) {
-            compiledRoot.deleteRecursively()
-        }
-        val metaInfDir = File(compiledRoot, "META-INF").apply { mkdirs() }
-        val oebpsDir = File(compiledRoot, "OEBPS").apply { mkdirs() }
+        val parent = compiledRoot.parentFile ?: error("compiledRoot must have a parent: $compiledRoot")
+        parent.mkdirs()
+        val stagingDir = File(parent, "${compiledRoot.name}.staging_${UUID.randomUUID()}")
+        val backupDir = File(parent, "${compiledRoot.name}.backup_${UUID.randomUUID()}")
+        var swapped = false
+        try {
+            val metaInfDir = File(stagingDir, "META-INF").apply { mkdirs() }
+            val oebpsDir = File(stagingDir, "OEBPS").apply { mkdirs() }
 
-        File(metaInfDir, "container.xml").writeText(buildContainerXml(), Charsets.UTF_8)
+            File(metaInfDir, "container.xml").writeText(buildContainerXml(), Charsets.UTF_8)
 
-        val copiedImages = mutableListOf<String>()
-        for ((relPath, bytes) in input.images) {
-            val cleanRel = normalizeImageRel(relPath)
-            val dest = File(oebpsDir, cleanRel)
-            val destCanonical = dest.canonicalFile.toPath()
-            val rootCanonical = oebpsDir.canonicalFile.toPath()
-            if (!destCanonical.startsWith(rootCanonical)) continue
-            dest.parentFile?.mkdirs()
-            dest.writeBytes(bytes)
-            copiedImages += cleanRel
-        }
+            val copiedImages = mutableListOf<String>()
+            for ((relPath, bytes) in input.images) {
+                val cleanRel = normalizeImageRel(relPath)
+                val dest = File(oebpsDir, cleanRel)
+                val destCanonical = dest.canonicalFile.toPath()
+                val rootCanonical = oebpsDir.canonicalFile.toPath()
+                if (!destCanonical.startsWith(rootCanonical)) continue
+                dest.parentFile?.mkdirs()
+                dest.writeBytes(bytes)
+                copiedImages += cleanRel
+            }
 
-        for (ch in input.chapters) {
-            val chOrd = ChapterOrdinal(ch.ordinal)
-            val href = "ch_${chOrd.twoDigit()}.xhtml"
-            val xhtml = buildChapterXhtml(
-                chapter = ch,
-                bookTitle = input.title,
-                inlineTargets = input.inlineTargets,
+            for (ch in input.chapters) {
+                val chOrd = ChapterOrdinal(ch.ordinal)
+                val href = "ch_${chOrd.twoDigit()}.xhtml"
+                val xhtml = buildChapterXhtml(
+                    chapter = ch,
+                    bookTitle = input.title,
+                    inlineTargets = input.inlineTargets,
+                )
+                File(oebpsDir, href).writeText(xhtml, Charsets.UTF_8)
+            }
+
+            File(oebpsDir, "nav.xhtml").writeText(buildNavXhtml(input.title, input.chapters), Charsets.UTF_8)
+            File(oebpsDir, "content.opf").writeText(
+                buildContentOpf(
+                    workId = input.workId,
+                    title = input.title,
+                    author = input.author,
+                    chapters = input.chapters,
+                    imageRelPaths = copiedImages,
+                ),
+                Charsets.UTF_8,
             )
-            File(oebpsDir, href).writeText(xhtml, Charsets.UTF_8)
-        }
 
-        File(oebpsDir, "nav.xhtml").writeText(buildNavXhtml(input.title, input.chapters), Charsets.UTF_8)
-        File(oebpsDir, "content.opf").writeText(
-            buildContentOpf(
-                workId = input.workId,
-                title = input.title,
-                author = input.author,
-                chapters = input.chapters,
-                imageRelPaths = copiedImages,
-            ),
-            Charsets.UTF_8,
-        )
+            if (compiledRoot.exists()) {
+                if (!compiledRoot.renameTo(backupDir)) {
+                    backupDir.deleteRecursively()
+                    compiledRoot.copyRecursively(backupDir, overwrite = true)
+                    compiledRoot.deleteRecursively()
+                }
+            }
+            if (!stagingDir.renameTo(compiledRoot)) {
+                stagingDir.copyRecursively(compiledRoot, overwrite = true)
+                stagingDir.deleteRecursively()
+            }
+            swapped = true
+            backupDir.deleteRecursively()
+        } catch (t: Throwable) {
+            if (!swapped && !compiledRoot.exists() && backupDir.exists()) {
+                if (!backupDir.renameTo(compiledRoot)) {
+                    backupDir.copyRecursively(compiledRoot, overwrite = true)
+                    backupDir.deleteRecursively()
+                }
+            }
+            throw t
+        } finally {
+            if (stagingDir.exists()) stagingDir.deleteRecursively()
+        }
     }
 
     internal fun normalizeImageRel(raw: String): String {
@@ -292,8 +321,10 @@ internal object XhtmlBookCompiler {
             val resolved = inlineTargets[RefLookupKey(chapterOrdinal, blockId, ref.markerKey, occ, listItemIndex)]
             val href = resolved?.compiledHref ?: "#fn-${xmlEscape(ref.markerKey)}"
             val markerEsc = xmlEscape(ref.markerDisplay)
+            val isExternal = resolved == null || resolved.targetChapterOrdinal != chapterOrdinal
+            val cssClass = if (isExternal) "fn-ref is-external" else "fn-ref"
             sb.append(
-                """<a epub:type="noteref" role="doc-noteref" href="${xmlEscape(href)}" data-fn-marker="$markerEsc">[$markerEsc]</a>""",
+                """<a epub:type="noteref" role="doc-noteref" href="${xmlEscape(href)}" data-fn-marker="$markerEsc" class="$cssClass">$markerEsc</a>""",
             )
             cursor = offset
         }

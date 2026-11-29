@@ -1204,6 +1204,116 @@ class ReaderEngineContractTest {
         return dest
     }
 
+    @Test
+    fun `stale parserVersion bcbook and epub auto-recompile on reader open while preserving reading progress and annotations`() = runTest {
+        val dbName = "banread_library_v1.db"
+        context.deleteDatabase(dbName)
+        val profileRegistry = ProfileRegistry.loadFromClasspath()
+        var persistentVault = LibraryVaultFactory.create(
+            context = context,
+            filesRoot = filesRoot,
+            profileRegistry = profileRegistry,
+            allowInMemory = false,
+        )
+        var reopenedVault: LibraryVault? = null
+        var engine1: ReaderEngine? = null
+        var engine2: ReaderEngine? = null
+        try {
+            val bcZip = buildMultiChapterBcBook(tempFolder.newFile("B0301.bcbook"), chapterCount = 4)
+            val epubFile = buildMinimalEpub(tempFolder.newFile("B0302.epub"))
+            val bcWork = persistentVault.ingestStudyPack(bcZip.absolutePath).getOrThrow()
+            val epubWork = persistentVault.importLocalBook(epubFile.absolutePath).getOrThrow()
+
+            val renderer1 = FakeRendererAdapter()
+            engine1 = ReaderEngineFactory.create(
+                context = context,
+                filesRoot = filesRoot,
+                libraryVault = persistentVault,
+                rendererPort = renderer1,
+                deviceId = DeviceId("pixel-test-01"),
+                allowInMemory = true,
+                fontManager = fontManager,
+            )
+            engine1.open(bcWork.workId, ReadingSurfaceMode.REFLOWABLE)
+            val bcAnchor = persistentVault.resolveAnchor(bcWork.workId, ChapterOrdinal(3), BlockId("B01"))
+            engine1.goTo(bcAnchor)
+            engine1.saveAnnotation(bcWork.workId, bcAnchor, "YELLOW", "保留批注-bcbook")
+
+            engine1.open(epubWork.workId, ReadingSurfaceMode.REFLOWABLE)
+            val epubAnchor = persistentVault.resolveAnchor(epubWork.workId, ChapterOrdinal(1), BlockId("B01"))
+            engine1.saveAnnotation(epubWork.workId, epubAnchor, "BLUE", "保留批注-epub")
+
+            (engine1 as Closeable).close()
+            engine1 = null
+            (persistentVault as Closeable).close()
+
+            File(filesRoot, "compiled/${bcWork.workId.raw}/OEBPS/ch_02.xhtml")
+                .writeText("<html><body><p>旧版编译产物</p></body></html>")
+            File(filesRoot, "compiled/${epubWork.workId.raw}/OEBPS/ch_01.xhtml")
+                .writeText("<html><body><p>旧版EPUB编译产物</p></body></html>")
+
+            val dbFile = context.getDatabasePath(dbName)
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READWRITE,
+            ).use { sqldb ->
+                sqldb.execSQL("UPDATE works SET parserVersion = 1")
+            }
+
+            reopenedVault = LibraryVaultFactory.create(
+                context = context,
+                filesRoot = filesRoot,
+                profileRegistry = profileRegistry,
+                allowInMemory = false,
+            )
+            val renderer2 = FakeRendererAdapter()
+            engine2 = ReaderEngineFactory.create(
+                context = context,
+                filesRoot = filesRoot,
+                libraryVault = reopenedVault,
+                rendererPort = renderer2,
+                deviceId = DeviceId("pixel-test-01"),
+                allowInMemory = true,
+                fontManager = fontManager,
+            )
+
+            val bcHandle = engine2.open(bcWork.workId, ReadingSurfaceMode.REFLOWABLE)
+            assertEquals(ChapterOrdinal(3), bcHandle.initialAnchor.ordinal)
+            assertEquals(listOf("保留批注-bcbook"), engine2.listNoteLogEntries(bcWork.workId).map { it.comment })
+            assertEquals(listOf("保留批注-bcbook"), renderer2.lastRenderedDecorations.map { it.comment })
+
+            val epubHandle = engine2.open(epubWork.workId, ReadingSurfaceMode.REFLOWABLE)
+            assertEquals(ChapterOrdinal(1), epubHandle.initialAnchor.ordinal)
+            assertEquals(listOf("保留批注-epub"), engine2.listNoteLogEntries(epubWork.workId).map { it.comment })
+            assertEquals(listOf("保留批注-epub"), renderer2.lastRenderedDecorations.map { it.comment })
+
+            val recompiledBc = File(filesRoot, "compiled/${bcWork.workId.raw}/OEBPS/ch_02.xhtml").readText()
+            val recompiledEpub = File(filesRoot, "compiled/${epubWork.workId.raw}/OEBPS/ch_01.xhtml").readText()
+            assertTrue(recompiledBc.contains("<header class=\"book-chapter-head\""))
+            assertFalse(recompiledBc.contains("旧版编译产物"))
+            assertTrue(recompiledEpub.contains("<header class=\"book-chapter-head\""))
+            assertFalse(recompiledEpub.contains("旧版EPUB编译产物"))
+
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+            ).use { sqldb ->
+                sqldb.rawQuery("SELECT parserVersion FROM works", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        assertTrue("Expected upgraded parserVersion >= 3", cursor.getInt(0) >= 3)
+                    }
+                }
+            }
+        } finally {
+            (engine1 as? Closeable)?.close()
+            (engine2 as? Closeable)?.close()
+            (reopenedVault as? Closeable)?.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

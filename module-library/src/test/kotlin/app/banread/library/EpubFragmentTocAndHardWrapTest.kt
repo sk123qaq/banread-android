@@ -321,6 +321,103 @@ class EpubFragmentTocAndHardWrapTest {
     }
 
     @Test
+    fun `stale parserVersion bcbook auto-recompiles with new footnote and header XHTML while missing source degrades safely`() = runTest {
+        val dbName = "banread_library_v1.db"
+        context.deleteDatabase(dbName)
+
+        val vInit = createVault(allowInMemory = false)
+        val ch1Md = buildString {
+            appendLine("# 第一章 制度")
+            appendLine()
+            appendLine("正文提及财政困境[^[2]^]()。")
+            appendLine()
+            appendLine("<table><thead><tr><th>年</th><th>事</th></tr></thead><tbody><tr><td>1587</td><td>丁亥</td></tr></tbody></table>")
+            appendLine()
+            appendLine("## 注释")
+            appendLine()
+            appendLine("[[2]]()参见《明史》。")
+        }
+        val bcbookZip = buildMinimalBcBookZip(
+            dest = tempFolder.newFile("B0019_legacy.bcbook"),
+            workId = "B0019",
+            title = "万历十五年",
+            chapterMd = ch1Md,
+        )
+        val imported = vInit.ingestStudyPack(bcbookZip.absolutePath).getOrThrow()
+        vInit.overrideProfile(imported.workId, app.banread.model.ReadProfileId("philosophy"), null)
+        val companionCacheFile = File(filesRoot, "study_packs/B0019/companion_cache/ch_01/user_notes.json").apply {
+            parentFile?.mkdirs()
+            writeText("""{"userNote":"keep-me"}""")
+        }
+        (vInit as Closeable).close()
+        vault = null
+
+        val compiledCh1 = File(filesRoot, "compiled/B0019/OEBPS/ch_01.xhtml")
+        compiledCh1.writeText("<html><body><p>旧版残余[^[2]^]()</p></body></html>")
+
+        val downgradeDb = Room.databaseBuilder(context, LibraryDatabase::class.java, dbName)
+            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            downgradeDb.openHelper.writableDatabase.execSQL("UPDATE works SET parserVersion = 1 WHERE workId = 'B0019'")
+        } finally {
+            downgradeDb.close()
+        }
+
+        val vUpgraded = createVault(allowInMemory = false)
+        try {
+            val summary = vUpgraded.getWorkSummary(WorkId("B0019"))
+            assertNotNull(summary)
+            assertEquals("philosophy", summary!!.readProfileId.raw)
+
+            val newHtml = compiledCh1.readText()
+            assertTrue("Expected book-chapter-head in recompiled bcbook: $newHtml", newHtml.contains("<header class=\"book-chapter-head\""))
+            assertTrue("Expected epub:type=\"noteref\" in recompiled bcbook: $newHtml", newHtml.contains("epub:type=\"noteref\""))
+            assertTrue("Expected .table-wrap in recompiled bcbook: $newHtml", newHtml.contains("<div class=\"table-wrap reader-block\">"))
+            assertFalse("Must not contain raw [^[2]^]() after recompile: $newHtml", newHtml.contains("[^[2]^]()"))
+            assertTrue("Existing companion cache must be preserved", companionCacheFile.isFile)
+
+            val checkDb = Room.databaseBuilder(context, LibraryDatabase::class.java, dbName)
+                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+                .allowMainThreadQueries()
+                .build()
+            val upgradedVersion = try {
+                checkDb.openHelper.readableDatabase.query("SELECT parserVersion FROM works WHERE workId = 'B0019'").use { c ->
+                    c.moveToFirst()
+                    c.getInt(0)
+                }
+            } finally {
+                checkDb.close()
+            }
+            assertEquals(app.banread.library.internal.RoomLibraryVault.CURRENT_REFLOW_PARSER_VERSION, upgradedVersion)
+
+            // Verify graceful fallback when original .bcbook package is missing on disk
+            File(filesRoot, "books/B0019.bcbook").delete()
+            val checkDb2 = Room.databaseBuilder(context, LibraryDatabase::class.java, dbName)
+                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                checkDb2.openHelper.writableDatabase.execSQL("UPDATE works SET parserVersion = 1 WHERE workId = 'B0019'")
+            } finally {
+                checkDb2.close()
+            }
+            (vUpgraded as Closeable).close()
+            vault = null
+
+            val vMissingSource = createVault(allowInMemory = false)
+            val outlineFallback = vMissingSource.getWorkOutline(WorkId("B0019"))
+            assertEquals("万历十五年", outlineFallback.title)
+            assertTrue("Old compiled XHTML must remain intact when source missing", compiledCh1.isFile)
+        } finally {
+            (vault as? Closeable)?.close()
+            vault = null
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
     fun `LibraryDatabase MIGRATION_2_3 upgrades v2 schema cleanly with parserVersion defaulted to 1`() {
         val dbName = "test_mig_v2_v3.db"
         context.deleteDatabase(dbName)
@@ -706,6 +803,47 @@ class EpubFragmentTocAndHardWrapTest {
                 zos.closeEntry()
             }
         }
+    }
+
+    private fun buildMinimalBcBookZip(
+        dest: File,
+        workId: String,
+        title: String,
+        chapterMd: String,
+    ): File {
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true }
+        val manifest = app.banread.model.BcBookManifest(
+            schemaVersion = 1,
+            uid = WorkId(workId),
+            title = title,
+            author = "黄仁宇",
+            subjects = listOf("历史"),
+            readType = app.banread.model.ReadProfileId("history"),
+            subKind = "",
+            bookSourceSha256 = app.banread.model.BookSourceHash(sha256Hex(chapterMd.toByteArray())),
+            clothColor = profileRegistry.clothColor(workId),
+            logicalChapters = listOf(
+                app.banread.model.LogicalChapterEntry(
+                    ordinal = ChapterOrdinal(1),
+                    n = "01",
+                    title = "第一章 制度",
+                    chapterRole = ChapterRole.BODY,
+                    merged = false,
+                    sourceFiles = listOf("01_第一章.md"),
+                    chapterContentSha256 = app.banread.model.ChapterContentHash(sha256Hex(chapterMd.toByteArray())),
+                    chars = chapterMd.count { !it.isWhitespace() },
+                ),
+            ),
+        )
+        ZipOutputStream(FileOutputStream(dest)).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json"))
+            zos.write(json.encodeToString(app.banread.model.BcBookManifest.serializer(), manifest).toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("md/01_第一章.md"))
+            zos.write(chapterMd.toByteArray())
+            zos.closeEntry()
+        }
+        return dest
     }
 
     private fun sha256Hex(bytes: ByteArray): String =

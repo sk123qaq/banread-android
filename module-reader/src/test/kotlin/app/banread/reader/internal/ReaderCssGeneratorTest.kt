@@ -69,4 +69,17 @@ class ReaderCssGeneratorTest {
         assertTrue(css.contains("line-height: 2.4 !important"))
         assertTrue(css.contains("margin: 0 0 0.0px"))
     }
+
+    @Test
+    fun `body chapter reader-block-footnote remains visible while native popup aside stays hidden and external noteref uses amber`() {
+        val lightCss = ReaderCssGenerator.generate(typography, ReaderTheme.PAPER_LIGHT)
+        assertTrue(lightCss.contains("""body:not([data-chapter-role="notes"]) aside[epub|type~="footnote"]:not(.reader-block-footnote)"""))
+        assertTrue(lightCss.contains("aside.reader-block-footnote"))
+        assertTrue(lightCss.contains("display: block !important;"))
+        assertTrue(lightCss.contains("a[epub|type~=\"noteref\"].is-external"))
+        assertTrue(lightCss.contains("#B45309"))
+
+        val darkCss = ReaderCssGenerator.generate(typography, ReaderTheme.SLATE_NIGHT)
+        assertTrue(darkCss.contains("#FBBF24"))
+    }
 }
