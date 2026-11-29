@@ -785,7 +785,7 @@ class CompanionEngineContractTest {
             .build()
         FrameworkSQLiteOpenHelperFactory().create(migConfig).writableDatabase.close()
         val migratedDb = Room.databaseBuilder(context, CompanionDatabase::class.java, dbName)
-            .addMigrations(CompanionDatabase.MIGRATION_1_2)
+            .addMigrations(CompanionDatabase.MIGRATION_1_2, CompanionDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
@@ -795,12 +795,52 @@ class CompanionEngineContractTest {
             val migratedTurns = migratedDb.companionDao().getQaTurns("B0001", "t1")
             assertEquals(1, migratedTurns.size)
             assertEquals("提问", migratedTurns.single().content)
+
+            // v3 adds the answered passage; the column exists and round-trips after the migration.
+            val scopeKey = "selection:03:B02:abc123def456"
+            migratedDb.companionDao().upsertResult(
+                app.banread.companion.internal.CompanionResultEntity(
+                    workId = "B0001",
+                    scopeKey = scopeKey,
+                    selectedText = "红蜡封缄",
+                    toolId = "explain",
+                    promptVersion = 1,
+                    chapterContentSha256 = "abc",
+                    artifactJson = "{\"type\":\"markdown_read_card\",\"blueprint\":\"markdown_read_card\",\"caption\":\"划词解释\",\"reading_note\":\"\",\"summary\":\"\",\"audit_log\":[],\"markdown\":\"hi\"}",
+                    tokenCost = 1,
+                    byteSize = 1,
+                    isPinned = false,
+                    createdAtMs = 300,
+                    lastAccessedAtMs = 300,
+                ),
+            )
+            val storedSelection = migratedDb.companionDao().getExactResult("B0001", scopeKey, "explain", 1)
+            assertEquals("红蜡封缄", storedSelection?.selectedText)
         } finally {
             migratedDb.close()
             context.deleteDatabase(dbName)
         }
     }
 
+
+    @Test
+    fun `pinned blocks remember the passage their result answered`() = runTest {
+        val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0048.bcbook"), uid = "B0048")
+        val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
+        val engine = createEngine()
+        val ch3 = ChapterOrdinal(3)
+        val anchor = libraryVault.resolveAnchor(imported.workId, ch3, BlockId("B02"))
+
+        fakeLlm.enqueueResponse("这段话点出密信使用红蜡封缄 `[原文]`。")
+        val events = engine.runTool(
+            CompanionRequest(imported.workId, ToolId("explain"), ToolScope.Selection(anchor, "红蜡封缄")),
+        ).toList()
+        assertTrue(events.last() is CompanionEvent.Done)
+
+        val pin = engine.listPinnedBlocks(imported.workId, ch3).single { it.blockId == BlockId("B02") }
+        val explain = pin.tools.single { it.toolId == ToolId("explain") }
+        assertEquals("红蜡封缄", explain.selectedText)
+    }
 
     private class ScriptedLlmFakeAdapter : LlmProviderPort {
         override val capabilities = ProviderCapabilities(supportsJsonSchema = true, supportsVision = true, contextWindow = 128_000)

@@ -174,6 +174,7 @@ fun ReflowReaderScreen(
                 onPrevPage = { currentViewModel.onPrevPage() },
                 onNextPage = { currentViewModel.onNextPage() },
                 onTapCenterZone = { currentViewModel.onTapCenterZone() },
+                overlayTouchedSince = { foliateWebAdapter.overlayTouchedSince(it) },
             )
         }
         AndroidView(
@@ -806,6 +807,7 @@ internal class ReaderTapZoneTouchListener(
     private val onPrevPage: () -> Unit,
     private val onNextPage: () -> Unit,
     private val onTapCenterZone: () -> Unit,
+    private val overlayTouchedSince: (Long) -> Boolean = { false },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val tapTimeoutMs: Long = 300L,
 ) : View.OnTouchListener {
@@ -834,6 +836,8 @@ internal class ReaderTapZoneTouchListener(
                         onTapCenterZone()
                         return false
                     }
+                    // 落在阅读器自绘浮层（钉住 chip 等）上的点击交给 WebView，不再当作翻页热区。
+                    if (overlayTouchedSince(downTimeMs)) return false
                     val nx = event.x / view.width.toFloat()
                     val ny = event.y / view.height.toFloat()
                     when {

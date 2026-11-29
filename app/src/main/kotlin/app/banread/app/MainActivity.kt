@@ -487,6 +487,14 @@ private fun BanReadAppRoot(
                         charEnd = 0,
                         snippet = "",
                     )
+                    // Reuse the passage the pinned result answered; a blank one (legacy row or
+                    // the ask chip) keeps the block label so the sheet still has a scope.
+                    val pinSelectedText = resolvePinSelectedText(
+                        pins = companionState.pinnedBlocks,
+                        blockId = blockId,
+                        toolId = toolId,
+                        fallback = "[${blockId.value}]",
+                    )
                     val existingVm = companionVm
                     if (existingVm != null) {
                         existingVm.openSheet(
@@ -494,7 +502,7 @@ private fun BanReadAppRoot(
                             currentOrdinal = ordinal,
                             detent = CompanionDetent.HALF,
                             selectionAnchor = pinAnchor,
-                            selectedText = "[${blockId.value}]",
+                            selectedText = pinSelectedText,
                             initialToolId = toolId,
                             selectedBlockIds = listOf(blockId),
                             onJumpedToReader = { readerVm.markJumpedFromCompanion() },
@@ -505,7 +513,7 @@ private fun BanReadAppRoot(
                             workId = route.workId,
                             ordinal = ordinal,
                             selectionAnchor = pinAnchor,
-                            selectedText = "[${blockId.value}]",
+                            selectedText = pinSelectedText,
                             toolId = toolId,
                             selectedBlockIds = listOf(blockId),
                             onJumpedToReader = { readerVm.markJumpedFromCompanion() },
@@ -594,6 +602,18 @@ private fun BanReadAppRoot(
     }
 }
 
+internal fun resolvePinSelectedText(
+    pins: List<app.banread.model.CompanionBlockPin>,
+    blockId: app.banread.model.BlockId,
+    toolId: app.banread.model.ToolId?,
+    fallback: String,
+): String = pins.firstOrNull { it.blockId == blockId }
+    ?.tools
+    ?.firstOrNull { it.toolId == toolId }
+    ?.selectedText
+    ?.takeIf { it.isNotBlank() }
+    ?: fallback
+
 private fun encodeCompanionPinsJson(pins: List<app.banread.model.CompanionBlockPin>): String {
     if (pins.isEmpty()) return "[]"
     val labelMap = mapOf(
@@ -605,10 +625,10 @@ private fun encodeCompanionPinsJson(pins: List<app.banread.model.CompanionBlockP
     val arr = org.json.JSONArray()
     for (pin in pins) {
         val chips = org.json.JSONArray()
-        for (tool in pin.toolIds) {
+        for (tool in pin.tools) {
             val chip = org.json.JSONObject()
-            chip.put("toolId", tool.raw)
-            chip.put("label", labelMap[tool.raw] ?: tool.raw)
+            chip.put("toolId", tool.toolId.raw)
+            chip.put("label", labelMap[tool.toolId.raw] ?: tool.toolId.raw)
             chips.put(chip)
         }
         if (pin.qaCount > 0) {

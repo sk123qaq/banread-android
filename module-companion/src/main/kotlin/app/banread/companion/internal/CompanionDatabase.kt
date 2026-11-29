@@ -26,6 +26,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 internal data class CompanionResultEntity(
     val workId: String,
     val scopeKey: String,
+    val selectedText: String? = null,
     val toolId: String,
     val promptVersion: Int,
     val chapterContentSha256: String,
@@ -162,7 +163,7 @@ internal interface CompanionDao {
         ChapterDigestEntity::class,
         QaThreadEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 internal abstract class CompanionDatabase : RoomDatabase() {
@@ -233,6 +234,14 @@ internal abstract class CompanionDatabase : RoomDatabase() {
             }
         }
 
+        // Keeps the passage each companion result answered so a pinned chip can replay it
+        // instead of paying for a second generation.
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `companion_results` ADD COLUMN `selectedText` TEXT")
+            }
+        }
+
         @Volatile
         private var persistentInstance: CompanionDatabase? = null
 
@@ -248,7 +257,7 @@ internal abstract class CompanionDatabase : RoomDatabase() {
                     CompanionDatabase::class.java,
                     "banread_companion_v1.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { persistentInstance = it }

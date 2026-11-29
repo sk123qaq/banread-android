@@ -142,4 +142,75 @@ class ReflowTapZoneAndPoolTest {
 
         adapter.destroyPooledWebView()
     }
+
+    @Test
+    fun `tap that starts on a reader overlay chip does not turn the page`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val filesRoot = tempFolder.newFolder("overlay_tap_files")
+        val adapter = FoliateWebAdapter(activity, filesRoot)
+        val tapSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+
+        var nowMs = 1_000L
+        var prevCount = 0
+        var nextCount = 0
+        var centerCount = 0
+        // 模拟 JS 在 touchstart 上报“这次触摸落在钉住 chip 上”：记录那一次的手势起点时刻。
+        var overlayGestureStartMs = -1L
+
+        val webView = adapter.acquireWebView(activity)
+        container.addView(webView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        webView.left = 0
+        webView.top = 0
+        webView.right = 1080
+        webView.bottom = 2000
+        webView.setOnTouchListener(
+            ReaderTapZoneTouchListener(
+                tapSlopPx = tapSlop,
+                hasOverlayActive = { false },
+                onPrevPage = { prevCount++ },
+                onNextPage = { nextCount++ },
+                onTapCenterZone = { centerCount++ },
+                overlayTouchedSince = { since -> since == overlayGestureStartMs },
+                clockMs = { nowMs },
+            ),
+        )
+        Shadows.shadowOf(webView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+
+        fun tap(x: Float, y: Float) {
+            val down = MotionEvent.obtain(nowMs, nowMs, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            webView.dispatchTouchEvent(down)
+            down.recycle()
+            nowMs += 60L
+            val up = MotionEvent.obtain(nowMs - 60L, nowMs, MotionEvent.ACTION_UP, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            webView.dispatchTouchEvent(up)
+            up.recycle()
+        }
+
+        // 左边缘普通点击：照旧翻上一页
+        tap(150f, 1200f)
+        assertEquals(1, prevCount)
+
+        // 同一位置，但 JS 报过“落在钉住 chip 上”：不能再翻页
+        overlayGestureStartMs = nowMs
+        tap(150f, 1200f)
+        assertEquals("overlay tap must not page-turn", 1, prevCount)
+        assertEquals(0, centerCount)
+        assertEquals(0, nextCount)
+
+        // 后续普通点击恢复翻页
+        overlayGestureStartMs = -1L
+        tap(150f, 1200f)
+        assertEquals(2, prevCount)
+
+        adapter.destroyPooledWebView()
+    }
 }

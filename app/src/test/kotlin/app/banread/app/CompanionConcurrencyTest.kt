@@ -172,6 +172,38 @@ class CompanionConcurrencyTest {
     }
 
     @Test
+    fun `reopening a pinned tool replays the answered passage instead of generating again`() = runTest {
+        val s = subject()
+        val anchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 2, "去")
+        s.vm.openSheet(
+            workId = workId,
+            currentOrdinal = ChapterOrdinal(1),
+            selectionAnchor = anchor,
+            selectedText = "去",
+            initialToolId = ToolId("explain"),
+        )
+        assertEquals(1, s.engine.runToolRequests.size)
+        s.engine.release(ToolId("explain"))
+        advanceUntilIdle()
+        assertEquals("工具 explain", s.vm.uiState.value.activeArtifact?.caption)
+
+        // A pinned chip carries the passage from its stored result, so reopening hits the
+        // cached task instead of paying for a second generation.
+        val pinAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(1), BlockId("B01"), 0, 0, "")
+        s.vm.openSheet(
+            workId = workId,
+            currentOrdinal = ChapterOrdinal(1),
+            selectionAnchor = pinAnchor,
+            selectedText = "去",
+            initialToolId = ToolId("explain"),
+            selectedBlockIds = listOf(BlockId("B01")),
+        )
+
+        assertEquals(1, s.engine.runToolRequests.size)
+        assertEquals("工具 explain", s.vm.uiState.value.activeArtifact?.caption)
+    }
+
+    @Test
     fun `failure keeps the task retryable with a forced refresh`() = runTest {
         val s = subject()
         s.engine.failTools += "critique"
@@ -465,6 +497,33 @@ class CompanionConcurrencyTest {
         assertTrue(s.vm.uiState.value.tools.any { it.toolId == ToolId("ask") })
     }
 
+    @Test
+    fun `pin tap resolves the stored passage text, falling back only when absent or blank`() {
+        val blockId = BlockId("B01")
+        val toolId = ToolId("explain")
+        val pins = listOf(
+            app.banread.model.CompanionBlockPin(
+                blockId = blockId,
+                tools = listOf(
+                    app.banread.model.CompanionPinTool(ToolId("translate"), selectedText = "旧答案文本"),
+                    app.banread.model.CompanionPinTool(toolId, selectedText = "被回答的原文"),
+                ),
+            ),
+        )
+
+        assertEquals("被回答的原文", resolvePinSelectedText(pins, blockId, toolId, fallback = "[B01]"))
+        // Missing tool pin and blank stored text both fall back to the block label.
+        assertEquals("[B01]", resolvePinSelectedText(pins, blockId, ToolId("critique"), fallback = "[B01]"))
+        // Legacy row: stored text blank falls back to the block label.
+        val blankTextPins = listOf(
+            app.banread.model.CompanionBlockPin(
+                blockId = blockId,
+                tools = listOf(app.banread.model.CompanionPinTool(toolId, selectedText = "")),
+            ),
+        )
+        assertEquals("[B01]", resolvePinSelectedText(blankTextPins, blockId, toolId, fallback = "[B01]"))
+        assertEquals("[B01]", resolvePinSelectedText(emptyList(), blockId, toolId, fallback = "[B01]"))
+    }
 }
 
 internal class GatedCompanionEngine(

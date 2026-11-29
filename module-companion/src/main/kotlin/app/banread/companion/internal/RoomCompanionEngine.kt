@@ -208,6 +208,7 @@ internal class RoomCompanionEngine(
             CompanionResultEntity(
                 workId = request.workId.raw,
                 scopeKey = scopeKey,
+                selectedText = (request.scope as? ToolScope.Selection)?.selectedText,
                 toolId = effectiveToolId,
                 promptVersion = PromptCatalog.PROMPT_VERSION,
                 chapterContentSha256 = ctx.chapterContentSha256,
@@ -570,15 +571,20 @@ internal class RoomCompanionEngine(
         ordinal: ChapterOrdinal,
     ): List<app.banread.model.CompanionBlockPin> = withContext(Dispatchers.IO) {
         val prefix = "selection:${ordinal.twoDigit()}:"
-        val toolsByBlock = linkedMapOf<String, LinkedHashSet<ToolId>>()
+        val toolsByBlock = linkedMapOf<String, LinkedHashMap<ToolId, String>>()
         val qaCountByBlock = linkedMapOf<String, Int>()
         val blockPattern = Regex("^B\\d+$")
 
-        for (row in dao.getResultsForWork(workId.raw)) {
+        // Newest first: a chip replays the passage its latest result answered.
+        for (row in dao.getResultsForWork(workId.raw).sortedByDescending { it.createdAtMs }) {
             if (!row.scopeKey.startsWith(prefix)) continue
             val blockRaw = row.scopeKey.removePrefix(prefix).substringBefore(':')
             if (!blockPattern.matches(blockRaw)) continue
-            toolsByBlock.getOrPut(blockRaw) { linkedSetOf() }.add(ToolId(row.toolId))
+            val tool = ToolId(row.toolId)
+            val perTool = toolsByBlock.getOrPut(blockRaw) { linkedMapOf() }
+            if (!perTool.containsKey(tool)) {
+                perTool[tool] = row.selectedText.orEmpty()
+            }
         }
         for (turn in dao.getAllQaTurnsForWork(workId.raw)) {
             if (turn.role != "user" || !turn.scopeKey.startsWith(prefix)) continue
@@ -591,7 +597,9 @@ internal class RoomCompanionEngine(
         allBlocks.map { blk ->
             app.banread.model.CompanionBlockPin(
                 blockId = BlockId(blk),
-                toolIds = toolsByBlock[blk]?.toList().orEmpty(),
+                tools = toolsByBlock[blk].orEmpty().map { (tool, text) ->
+                    app.banread.model.CompanionPinTool(toolId = tool, selectedText = text)
+                },
                 qaCount = qaCountByBlock[blk] ?: 0,
             )
         }
