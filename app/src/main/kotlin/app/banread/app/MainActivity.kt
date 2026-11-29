@@ -489,13 +489,12 @@ private fun BanReadAppRoot(
                     )
                     // Reuse the passage the pinned result answered; a blank one (legacy row or
                     // the ask chip) keeps the block label so the sheet still has a scope.
-                    val pinText = companionState.pinnedBlocks
-                        .firstOrNull { it.blockId == blockId }
-                        ?.tools
-                        ?.firstOrNull { it.toolId == toolId }
-                        ?.selectedText
-                        .orEmpty()
-                    val pinSelectedText = pinText.ifBlank { "[${blockId.value}]" }
+                    val pinSelectedText = resolvePinSelectedText(
+                        pins = companionState.pinnedBlocks,
+                        blockId = blockId,
+                        toolId = toolId,
+                        fallback = "[${blockId.value}]",
+                    )
                     val existingVm = companionVm
                     if (existingVm != null) {
                         existingVm.openSheet(
@@ -602,6 +601,18 @@ private fun BanReadAppRoot(
         }
     }
 }
+
+internal fun resolvePinSelectedText(
+    pins: List<app.banread.model.CompanionBlockPin>,
+    blockId: app.banread.model.BlockId,
+    toolId: app.banread.model.ToolId?,
+    fallback: String,
+): String = pins.firstOrNull { it.blockId == blockId }
+    ?.tools
+    ?.firstOrNull { it.toolId == toolId }
+    ?.selectedText
+    ?.takeIf { it.isNotBlank() }
+    ?: fallback
 
 private fun encodeCompanionPinsJson(pins: List<app.banread.model.CompanionBlockPin>): String {
     if (pins.isEmpty()) return "[]"

@@ -596,3 +596,32 @@ internal class GatedCompanionEngine(
     ): SharedCompanionPayload = SharedCompanionPayload()
 
 }
+
+    @Test
+    fun `pin tap resolves the stored passage text, falling back only when absent or blank`() {
+        val blockId = BlockId("B01")
+        val toolId = ToolId("explain")
+        val pins = listOf(
+            app.banread.model.CompanionBlockPin(
+                blockId = blockId,
+                tools = listOf(
+                    app.banread.model.CompanionPinTool(ToolId("translate"), selectedText = "旧答案文本"),
+                    app.banread.model.CompanionPinTool(toolId, selectedText = "被回答的原文"),
+                ),
+            ),
+        )
+
+        assertEquals("被回答的原文", resolvePinSelectedText(pins, blockId, toolId, fallback = "[B01]"))
+        // Missing tool pin and blank stored text both fall back to the block label.
+        assertEquals("[B01]", resolvePinSelectedText(pins, blockId, ToolId("critique"), fallback = "[B01]"))
+        // Legacy row: stored text blank falls back to the block label.
+        val blankTextPins = listOf(
+            app.banread.model.CompanionBlockPin(
+                blockId = blockId,
+                tools = listOf(app.banread.model.CompanionPinTool(toolId, selectedText = "")),
+            ),
+        )
+        assertEquals("[B01]", resolvePinSelectedText(blankTextPins, blockId, toolId, fallback = "[B01]"))
+        assertEquals("[B01]", resolvePinSelectedText(emptyList(), blockId, toolId, fallback = "[B01]"))
+    }
+
