@@ -40,10 +40,14 @@ import app.banread.sync.SharePreview
 import app.banread.sync.ShareScopeSelection
 import app.banread.sync.SyncStatusSnapshot
 import app.banread.sync.WebDavConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.util.UUID
 
@@ -99,6 +103,16 @@ enum class SharePresentationMode {
     LINK,
 }
 
+enum class BookShareMode {
+    NOTE_ONLY,
+    FULL_BOOK,
+}
+
+data class BookShareSelection(
+    val selected: Boolean = true,
+    val mode: BookShareMode = BookShareMode.NOTE_ONLY,
+)
+
 data class DesktopSyncPanelState(
     val pairUriInput: String = "",
     val isPairing: Boolean = false,
@@ -131,6 +145,8 @@ data class ShareSendDialogState(
     val channel: ShareChannel = ShareChannel.R2_RELAY,
     val presentationMode: SharePresentationMode = SharePresentationMode.QR,
     val selectedWorkId: WorkId? = null,
+    val bookSelections: Map<WorkId, BookShareSelection> = emptyMap(),
+    val bookManifests: Map<WorkId, ShareManifest> = emptyMap(),
     val includeMaps: Boolean = true,
     val includeNotes: Boolean = true,
     val includeQa: Boolean = true,
@@ -145,7 +161,7 @@ data class ShareSendDialogState(
     val generatedR2Url: String? = null,
     val activeLanSession: LanShareSession? = null,
     val exportedPackagePath: String? = null,
-    val pendingSystemSharePath: String? = null,
+    val pendingSystemSharePaths: List<String> = emptyList(),
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -973,6 +989,18 @@ class SettingsViewModel(
                 ?.takeIf { id -> works.any { it.workId == id } }
                 ?: works.firstOrNull()?.workId
             val syncSnap = runCatching { syncCoordinator?.getSyncStatus() }.getOrNull() ?: _uiState.value.syncStatus
+            val prevSelections = _uiState.value.shareSend.bookSelections
+            val mergedSelections = LinkedHashMap<WorkId, BookShareSelection>()
+            works.forEach { w ->
+                val prev = prevSelections[w.workId]
+                mergedSelections[w.workId] = prev ?: BookShareSelection(
+                    selected = w.workId == chosenWork,
+                    mode = BookShareMode.NOTE_ONLY,
+                )
+            }
+            if (mergedSelections.values.none { it.selected } && chosenWork != null) {
+                mergedSelections[chosenWork] = BookShareSelection(selected = true, mode = BookShareMode.NOTE_ONLY)
+            }
             _uiState.value = _uiState.value.copy(
                 shareWorks = works,
                 syncStatus = syncSnap,
@@ -981,16 +1009,18 @@ class SettingsViewModel(
                     channel = channel,
                     presentationMode = mode,
                     selectedWorkId = chosenWork,
+                    bookSelections = mergedSelections,
                     exportAsBcShare = false,
                     errorMessage = null,
                     exportedPackagePath = null,
-                    pendingSystemSharePath = null,
+                    pendingSystemSharePaths = emptyList(),
                     r2RelayUrlInput = _uiState.value.shareSend.r2RelayUrlInput.ifBlank {
                         syncSnap?.r2RelayConfig?.relayBaseUrl.orEmpty()
                     },
                 ),
             )
             refreshShareManifestPreview()
+            refreshAllBookManifests(works)
         }
     }
 
@@ -1000,16 +1030,131 @@ class SettingsViewModel(
             shareSend = _uiState.value.shareSend.copy(
                 isOpen = false,
                 activeLanSession = null,
-                pendingSystemSharePath = null,
+                pendingSystemSharePaths = emptyList(),
                 errorMessage = null,
             ),
         )
     }
 
     fun updateShareSendOptions(transform: (ShareSendDialogState) -> ShareSendDialogState) {
-        val next = transform(_uiState.value.shareSend)
-        _uiState.value = _uiState.value.copy(shareSend = next.copy(errorMessage = null))
+        val previous = _uiState.value.shareSend
+        val next = transform(previous).copy(errorMessage = null)
+        _uiState.value = _uiState.value.copy(shareSend = next)
         refreshShareManifestPreview()
+        val scopeChanged = previous.includeMaps != next.includeMaps ||
+            previous.includeNotes != next.includeNotes ||
+            previous.includeQa != next.includeQa ||
+            previous.includeProgress != next.includeProgress
+        if (scopeChanged) refreshAllBookManifests(_uiState.value.shareWorks)
+    }
+
+    fun toggleShareBook(workId: WorkId) {
+        val cur = _uiState.value.shareSend
+        val existing = cur.bookSelections[workId] ?: BookShareSelection(selected = false)
+        val nextMap = cur.bookSelections.toMutableMap()
+        nextMap[workId] = existing.copy(selected = !existing.selected)
+        applyBookSelections(nextMap)
+    }
+
+    fun setShareBookMode(workId: WorkId, mode: BookShareMode) {
+        val cur = _uiState.value.shareSend
+        val nextMap = cur.bookSelections.toMutableMap()
+        nextMap[workId] = BookShareSelection(selected = true, mode = mode)
+        applyBookSelections(nextMap)
+    }
+
+    fun toggleSelectAllShareBooks() {
+        val works = _uiState.value.shareWorks
+        if (works.isEmpty()) return
+        val cur = _uiState.value.shareSend.bookSelections
+        val allSelected = works.all { cur[it.workId]?.selected == true }
+        val nextMap = LinkedHashMap<WorkId, BookShareSelection>()
+        works.forEach { w ->
+            val prevMode = cur[w.workId]?.mode ?: BookShareMode.NOTE_ONLY
+            nextMap[w.workId] = BookShareSelection(selected = !allSelected, mode = prevMode)
+        }
+        applyBookSelections(nextMap)
+    }
+
+    fun setAllSelectedShareBooksMode(mode: BookShareMode) {
+        val works = _uiState.value.shareWorks
+        if (works.isEmpty()) return
+        val cur = _uiState.value.shareSend.bookSelections
+        val anySelected = works.any { cur[it.workId]?.selected == true }
+        val nextMap = LinkedHashMap<WorkId, BookShareSelection>()
+        works.forEach { w ->
+            val sel = if (!anySelected) true else (cur[w.workId]?.selected == true)
+            val nextMode = if (sel) mode else (cur[w.workId]?.mode ?: BookShareMode.NOTE_ONLY)
+            nextMap[w.workId] = BookShareSelection(selected = sel, mode = nextMode)
+        }
+        applyBookSelections(nextMap)
+    }
+
+    fun confirmShareBookSelection() {
+        val cur = _uiState.value.shareSend
+        applyBookSelections(cur.bookSelections)
+        refreshShareManifestPreview()
+    }
+
+    private fun applyBookSelections(nextMap: Map<WorkId, BookShareSelection>) {
+        val cur = _uiState.value.shareSend
+        val selectedIds = _uiState.value.shareWorks
+            .map { it.workId }
+            .filter { nextMap[it]?.selected == true }
+        val primaryId = cur.selectedWorkId?.takeIf { it in selectedIds } ?: selectedIds.firstOrNull()
+        val primaryFull = primaryId?.let { nextMap[it]?.mode == BookShareMode.FULL_BOOK } ?: false
+        val anyFull = selectedIds.any { nextMap[it]?.mode == BookShareMode.FULL_BOOK }
+        _uiState.value = _uiState.value.copy(
+            shareSend = cur.copy(
+                selectedWorkId = primaryId,
+                bookSelections = nextMap,
+                r2IncludeBook = primaryFull,
+                lanIncludeBook = primaryFull,
+                exportAsBcShare = anyFull,
+                generatedR2Url = null,
+                exportedPackagePath = null,
+                errorMessage = null,
+            ),
+        )
+    }
+
+    private var bookManifestsJob: Job? = null
+    private var bookManifestsScopeKey: String? = null
+
+    private fun refreshAllBookManifests(works: List<WorkSummary>) {
+        val share = shareCoordinator ?: return
+        val cur = _uiState.value.shareSend
+        val scopeKey = listOf(cur.includeMaps, cur.includeNotes, cur.includeQa, cur.includeProgress).toString()
+        val covered = works.isNotEmpty() && works.all { cur.bookManifests.containsKey(it.workId) }
+        if (covered && bookManifestsScopeKey == scopeKey) return
+        bookManifestsJob?.cancel()
+        bookManifestsJob = viewModelScope.launch {
+            val map = withContext(Dispatchers.IO) {
+                LinkedHashMap<WorkId, ShareManifest>().also { map ->
+                    for (w in works) {
+                        if (!isActive) break
+                        runCatching {
+                            share.estimateShareManifest(
+                                workId = w.workId,
+                                selection = ShareScopeSelection(
+                                    includeMaps = cur.includeMaps,
+                                    includeNotes = cur.includeNotes,
+                                    includeQa = cur.includeQa,
+                                    includeProgress = cur.includeProgress,
+                                    includeBookFile = true,
+                                ),
+                            )
+                        }.onSuccess { m -> map[w.workId] = m }
+                    }
+                }
+            }
+            if (map.isNotEmpty()) {
+                if (map.size == works.size) bookManifestsScopeKey = scopeKey else bookManifestsScopeKey = null
+                _uiState.value = _uiState.value.copy(
+                    shareSend = _uiState.value.shareSend.copy(bookManifests = map),
+                )
+            }
+        }
     }
 
     private fun refreshShareManifestPreview() {
@@ -1160,49 +1305,102 @@ class SettingsViewModel(
     fun exportOfflinePackageNow() {
         val share = shareCoordinator ?: return
         val cur = _uiState.value.shareSend
-        val workId = cur.selectedWorkId ?: return
+        val selectedPairs = cur.bookSelections.entries
+            .filter { it.value.selected }
+            .map { it.key to (it.value.mode == BookShareMode.FULL_BOOK) }
+            .ifEmpty {
+                val wid = cur.selectedWorkId ?: return
+                listOf(wid to cur.exportAsBcShare)
+            }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 shareSend = _uiState.value.shareSend.copy(isBusy = true, errorMessage = null),
             )
-            share.exportOfflinePackage(
-                workId = workId,
-                selection = ShareScopeSelection(
-                    includeMaps = cur.includeMaps,
-                    includeNotes = cur.includeNotes,
-                    includeQa = cur.includeQa,
-                    includeProgress = cur.includeProgress,
-                    includeBookFile = cur.exportAsBcShare,
-                ),
-                exportAsBcShare = cur.exportAsBcShare,
-            ).fold(
-                onSuccess = { res ->
-                    val ext = if (cur.exportAsBcShare) ".bcshare" else ".bcnote"
+            var lastPath: String? = null
+            var lastManifest: ShareManifest? = null
+            var lastSuccessAsBcShare = false
+            var totalBytes = 0L
+            var exportedCount = 0
+            var firstError: String? = null
+            val successfulPaths = mutableListOf<String>()
+            val failedTitles = mutableListOf<String>()
+            val titleById = _uiState.value.shareWorks.associate { it.workId to it.title }
+            for ((workId, asBcShare) in selectedPairs) {
+                share.exportOfflinePackage(
+                    workId = workId,
+                    selection = ShareScopeSelection(
+                        includeMaps = cur.includeMaps,
+                        includeNotes = cur.includeNotes,
+                        includeQa = cur.includeQa,
+                        includeProgress = cur.includeProgress,
+                        includeBookFile = asBcShare,
+                    ),
+                    exportAsBcShare = asBcShare,
+                ).fold(
+                    onSuccess = { res ->
+                        exportedCount++
+                        totalBytes += res.uploadedBytes
+                        lastPath = res.packageFilePath
+                        lastManifest = res.manifest
+                        lastSuccessAsBcShare = asBcShare
+                        res.packageFilePath?.let { successfulPaths += it }
+                    },
+                    onFailure = { err ->
+                        failedTitles += titleById[workId] ?: workId.raw
+                        if (firstError == null) firstError = err.message ?: "导出离线包失败"
+                    },
+                )
+            }
+            when {
+                exportedCount > 0 && failedTitles.isEmpty() && lastPath != null -> {
+                    val summaryLog = if (exportedCount == 1 && lastManifest != null) {
+                        val ext = if (lastSuccessAsBcShare) ".bcshare" else ".bcnote"
+                        "最近传输：已导出《${lastManifest!!.title}》$ext (${formatBytesShort(totalBytes)})"
+                    } else {
+                        "最近传输：已批量导出 $exportedCount 本书离线包 (${formatBytesShort(totalBytes)})"
+                    }
                     _uiState.value = _uiState.value.copy(
                         shareSend = _uiState.value.shareSend.copy(
                             isBusy = false,
-                            exportedPackagePath = res.packageFilePath,
-                            pendingSystemSharePath = res.packageFilePath,
-                            previewManifest = res.manifest,
+                            exportedPackagePath = lastPath,
+                            pendingSystemSharePaths = successfulPaths,
+                            previewManifest = lastManifest ?: cur.previewManifest,
+                            errorMessage = null,
                         ),
-                        lastShareLog = "最近传输：已导出《${res.manifest.title}》$ext (${formatBytesShort(res.uploadedBytes)})",
+                        lastShareLog = summaryLog,
+                        snackbarMessage = if (exportedCount > 1) "已导出 $exportedCount 本书离线包" else null,
                     )
-                },
-                onFailure = { err ->
+                }
+                exportedCount > 0 -> {
+                    // 部分失败：不再静默把"最后一本"挂到系统分享，明确列出失败书目
                     _uiState.value = _uiState.value.copy(
                         shareSend = _uiState.value.shareSend.copy(
                             isBusy = false,
-                            errorMessage = err.message ?: "导出离线包失败",
+                            exportedPackagePath = lastPath,
+                            pendingSystemSharePaths = successfulPaths,
+                            previewManifest = lastManifest ?: cur.previewManifest,
+                            errorMessage = "已导出 $exportedCount 本；${failedTitles.size} 本失败：《${failedTitles.joinToString("》《")}》· ${firstError ?: "导出失败"}",
+                        ),
+                        lastShareLog = "最近传输：批量导出 $exportedCount 成功 / ${failedTitles.size} 失败",
+                        snackbarMessage = "已导出 $exportedCount 本，${failedTitles.size} 本失败",
+                    )
+                }
+                else -> {
+                    _uiState.value = _uiState.value.copy(
+                        shareSend = _uiState.value.shareSend.copy(
+                            isBusy = false,
+                            pendingSystemSharePaths = emptyList(),
+                            errorMessage = firstError ?: "导出离线包失败",
                         ),
                     )
-                },
-            )
+                }
+            }
         }
     }
 
-    fun consumePendingSystemSharePath() {
+    fun consumePendingSystemSharePaths() {
         _uiState.value = _uiState.value.copy(
-            shareSend = _uiState.value.shareSend.copy(pendingSystemSharePath = null),
+            shareSend = _uiState.value.shareSend.copy(pendingSystemSharePaths = emptyList()),
         )
     }
 
