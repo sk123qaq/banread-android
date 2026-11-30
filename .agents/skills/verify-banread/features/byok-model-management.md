@@ -20,7 +20,8 @@ test it, edit it, or swipe it away. Keys are sealed by `banread_byok_vault`
 - Saved card: name, `思考:高`, pills `编辑` / `测速`, footnote
   `密钥已加密存储 · 右滑卡片可移除`, and `● 默认伴读` on the default.
 - `测速` is a real request; without a key it prints
-  `连接失败 (401)：鉴权失败（HTTP 401）：请检查 API Key 是否正确，或该 Key 是否已失效。`
+  `连接失败：鉴权失败（HTTP 401）：请检查 API Key 是否正确，或该 Key 是否已失效。`
+  (plain text, no `NetworkOrSyncConflict(message=…)` wrapper).
 - Delete: swipe the card right (`adb shell input swipe 200 420 980 420 400`) →
   `已移除「<name>」` snackbar with `撤销`; edit mode is the other way
   (`移除` icon, key placeholder `留空保留原密钥`).
@@ -63,7 +64,7 @@ $V ui tap "DeepSeek Reasoner"   # focus a field first: unfocused, `key back` clo
 $V key back
 sleep 1
 $V ui tap 保存
-$V ui tap 测速        # offline: 连接失败 (401)…, honest and actionable
+$V ui tap 测速        # offline: 连接失败：鉴权失败（HTTP 401）…, honest and actionable
 adb shell "run-as app.banread.app ls -l files/banread_byok_vault"
 ```
 
@@ -83,8 +84,8 @@ adb shell "run-as app.banread.app ls -l files/banread_byok_vault"
 - The key field and the model-id field expose their values as text nodes, so
   `assert "deepseek-reasoner"` works; the chat placeholder in the companion
   sheet does not, so do not copy this pattern there.
-- `测速`, gateway health and sync errors all render the raw
-  `NetworkOrSyncConflict(message=…)` wrapper — assert on the message substring,
-  and treat the class name leak as a product finding, not a harness failure.
+- `测速`, gateway health and sync errors render plain sentences (`连接失败：…`,
+  `配对失败：…`, `离线：…`) with no `NetworkOrSyncConflict(message=…)` wrapper;
+  assert on the natural phrase, and treat any class-name leak as a regression.
 - A real provider call (OpenAI/DeepSeek/OpenRouter) is `verified-unreachable`
   here: it needs a funded key. Everything else on this page is offline-drivable.

@@ -16,11 +16,13 @@ and the page flips between `未启用` and `已启用`.
 - Object store presets `Cloudflare R2`, `阿里云 OSS`, `自定义 S3`: `Endpoint`
   (R2 placeholder `https://<account-id>.r2.cloudflarestorage.com`), `Bucket`,
   `Region` (`auto`), `Access Key`, `Secret Key` with `显示`, same footer.
-- Save with an unusable value fails loudly, as persistent inline text under the
-  form: the untouched R2 placeholder gives
-  `保存失败：NetworkOrSyncConflict(message=Invalid URL: https://<account-id>.r2.cloudflarestorage.com)`.
-  The URL is validated before the bucket, so an empty `Bucket` is not reported
-  first — assert the `保存失败：` prefix, not a per-field message.
+- Save validates required fields in form order and reports each problem inline
+  under its own field (no snackbar): untouched R2 preset with empty `Bucket`
+  shows `请填写 Bucket` under `Bucket` and nothing else; after filling
+  Bucket/Access Key/Secret Key the placeholder endpoint shows
+  `地址格式无效，请使用 http(s):// 并包含主机名：网络地址无效：https://<account-id>.r2.cloudflarestorage.com`
+  under `Endpoint`. User-facing text never contains `NetworkOrSyncConflict` or
+  `message=`; a valid config saves with no field errors.
 - Save on WebDAV → `已启用 WebDAV 分片同步`; the page grows a `关闭云端同步`
   action and the settings row switches to `WebDAV`. Close →
   `已关闭云端分片同步` and `cloudBackend` returns to `NONE`.
@@ -71,8 +73,9 @@ $V shot B5-cloud-configured
 - `账号` is stored as `username`, the app password as the secret — a saved
   config with `"username": ""` is the expected shape when only the password was
   typed, not a bug.
-- Validation output is inline and persistent (not a snackbar) and carries the
-  `NetworkOrSyncConflict(message=…)` wrapper; match the inner sentence.
+- Validation output is inline and persistent (not a snackbar), attached to the
+  specific field (`请填写 Bucket`, `请填写 Access Key`, `地址格式无效…`); it is
+  plain user text with no `NetworkOrSyncConflict(message=…)` wrapper.
 - Actually uploading a shard needs credentials for 坚果云/Nextcloud/R2 →
   `verified-unreachable` (`prerequisite`: a WebDAV account or R2 bucket + keys;
   routes tried: server-side save, `$V files sync`, cloud shard worker logcat).

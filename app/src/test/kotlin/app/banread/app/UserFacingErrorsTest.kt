@@ -1,0 +1,86 @@
+package app.banread.app
+
+import app.banread.app.ui.settings.friendlyConflictText
+import app.banread.app.ui.settings.userFacingErrorText
+import app.banread.model.AppFailure
+import app.banread.model.AppFailureException
+import app.banread.model.WorkId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UserFacingErrorsTest {
+
+    @Test
+    fun `sync conflict wrapper is unwrapped so UI text has no class name or message marker`() {
+        val error = AppFailureException(
+            AppFailure.NetworkOrSyncConflict("Invalid URL: https://<account-id>.r2.cloudflarestorage.com"),
+        )
+        // AppFailureException 默认 message 就是界面曾经直接贴出来的包装文本。
+        assertTrue(error.message!!.contains("NetworkOrSyncConflict(message="))
+
+        val text = userFacingErrorText(error, "请检查配置")
+
+        assertFalse(text.contains("NetworkOrSyncConflict"))
+        assertFalse(text.contains("message="))
+        assertEquals("网络地址无效：https://<account-id>.r2.cloudflarestorage.com", text)
+    }
+
+    @Test
+    fun `conflict messages that already contain parentheses survive unwrapping intact`() {
+        val error = AppFailureException(
+            AppFailure.NetworkOrSyncConflict("Public endpoint must use https:// (example.com)"),
+        )
+
+        val text = userFacingErrorText(error, "请检查配置")
+
+        assertFalse(text.contains("NetworkOrSyncConflict"))
+        assertEquals("公网地址必须使用 https://（example.com）", text)
+    }
+
+    @Test
+    fun `provider auth failures keep the http code and message without the wrapper`() {
+        val error = AppFailureException(
+            AppFailure.ProviderAuthOrQuota(providerId = "deepseek", httpCode = 401, message = "鉴权失败（HTTP 401）"),
+        )
+
+        val text = userFacingErrorText(error, "网络不可达")
+
+        assertFalse(text.contains("NetworkOrSyncConflict"))
+        assertFalse(text.contains("message="))
+        assertEquals("鉴权失败（HTTP 401）", text)
+        assertEquals(
+            "鉴权失败（HTTP 401）：请检查 API Key",
+            userFacingErrorText(
+                AppFailureException(AppFailure.ProviderAuthOrQuota("deepseek", 401, "请检查 API Key")),
+                "网络不可达",
+            ),
+        )
+    }
+
+    @Test
+    fun `unknown throwables and blank messages fall back to natural text`() {
+        assertEquals("网络不可达", userFacingErrorText(RuntimeException("  "), "网络不可达"))
+        assertEquals(
+            "这本扫描版 PDF 需要先 OCR",
+            userFacingErrorText(AppFailureException(AppFailure.ScannedPdfNeedsOcr(WorkId("w1")), ""), "请检查配置"),
+        )
+    }
+
+    @Test
+    fun `raw wrapper text is unwrapped even when no typed failure is available`() {
+        assertEquals(
+            "Bucket 不能为空",
+            app.banread.app.ui.settings.unwrapFailureText("NetworkOrSyncConflict(message=Bucket 不能为空)"),
+        )
+    }
+
+    @Test
+    fun `endpoint messages are translated for users`() {
+        assertEquals(
+            "地址需以 http:// 或 https:// 开头并包含主机名：r2.example.com",
+            friendlyConflictText("URL must use http:// or https:// with host: r2.example.com"),
+        )
+    }
+}

@@ -188,7 +188,18 @@ data class DesktopSyncPanelState(
     val selectedCatalogWorkIds: Set<WorkId> = emptySet(),
     val selectedCloudCategory: CloudSyncCategory = CloudSyncCategory.WEBDAV,
     val selectedCloudPresetId: String = "jianguoyun",
+    /** 云端配置的字段级校验错误；键见 [CloudConfigFieldKeys]。 */
+    val cloudConfigFieldErrors: Map<String, String> = emptyMap(),
 )
+
+internal object CloudConfigFieldKeys {
+    const val WEBDAV_URL = "webdavUrl"
+    const val WEBDAV_SECRET = "webdavSecret"
+    const val S3_ENDPOINT = "s3Endpoint"
+    const val S3_BUCKET = "s3Bucket"
+    const val S3_ACCESS_KEY = "s3AccessKey"
+    const val S3_SECRET = "s3Secret"
+}
 
 data class ShareSendDialogState(
     val isOpen: Boolean = false,
@@ -334,14 +345,7 @@ class SettingsViewModel(
             val result = aiRuntime.testProviderConnection(providerId)
             val statusText = result.fold(
                 onSuccess = { status -> "${status.latencyMs}ms · ${status.message}" },
-                onFailure = { err ->
-                    val failure = (err as? AppFailureException)?.failure
-                    when (failure) {
-                        is AppFailure.ProviderAuthOrQuota ->
-                            "连接失败${failure.httpCode?.let { " ($it)" }.orEmpty()}：${failure.message}"
-                        else -> "连接失败：${err.message ?: "网络不可达"}"
-                    }
-                },
+                onFailure = { err -> "连接失败：${userFacingErrorText(err, "网络不可达")}" },
             )
             _uiState.value = _uiState.value.copy(
                 testingProviderIds = _uiState.value.testingProviderIds - providerId,
@@ -734,7 +738,7 @@ class SettingsViewModel(
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(
                         desktopSync = _uiState.value.desktopSync.copy(isPairing = false),
-                        snackbarMessage = "配对失败：${err.message ?: "无效的配对二维码"}",
+                        snackbarMessage = "配对失败：${userFacingErrorText(err, "无效的配对二维码")}",
                     )
                 },
             )
@@ -776,7 +780,7 @@ class SettingsViewModel(
                         syncStatus = snap.copy(desktop = snap.desktop.copy(isReachable = false)),
                         desktopSync = _uiState.value.desktopSync.copy(
                             isCheckingHealth = false,
-                            healthStatusText = "离线：${err.message ?: "无法连接"}",
+                            healthStatusText = "离线：${userFacingErrorText(err, "无法连接")}",
                         ),
                     )
                 },
@@ -1011,7 +1015,7 @@ class SettingsViewModel(
 
     fun updateCloudConfigFields(transform: (DesktopSyncPanelState) -> DesktopSyncPanelState) {
         _uiState.value = _uiState.value.copy(
-            desktopSync = transform(_uiState.value.desktopSync),
+            desktopSync = transform(_uiState.value.desktopSync).copy(cloudConfigFieldErrors = emptyMap()),
         )
     }
 
@@ -1027,6 +1031,7 @@ class SettingsViewModel(
                 selectedCloudCategory = category,
                 selectedCloudPresetId = firstPreset?.id ?: cur.selectedCloudPresetId,
                 selectedCloudBackend = nextBackend,
+                cloudConfigFieldErrors = emptyMap(),
                 webDavUrlInput = if (nextBackend == CloudSyncBackend.WEBDAV && cur.webDavUrlInput.isBlank()) {
                     firstPreset?.defaultEndpoint.orEmpty()
                 } else {
@@ -1049,6 +1054,7 @@ class SettingsViewModel(
                 selectedCloudCategory = preset.category,
                 selectedCloudPresetId = preset.id,
                 selectedCloudBackend = preset.backend,
+                cloudConfigFieldErrors = emptyMap(),
                 webDavUrlInput = if (preset.backend == CloudSyncBackend.WEBDAV) preset.defaultEndpoint else cur.webDavUrlInput,
                 s3EndpointInput = if (preset.backend == CloudSyncBackend.S3_R2) preset.defaultEndpoint else cur.s3EndpointInput,
                 s3RegionInput = if (preset.backend == CloudSyncBackend.S3_R2) preset.defaultRegion else cur.s3RegionInput,
@@ -1116,6 +1122,13 @@ class SettingsViewModel(
             CloudSyncCategory.WEBDAV, CloudSyncCategory.MAINSTREAM_DRIVE -> CloudSyncBackend.WEBDAV
             CloudSyncCategory.OBJECT_STORAGE -> CloudSyncBackend.S3_R2
         }
+        val fieldErrors = validateCloudConfig(cfg)
+        if (fieldErrors.isNotEmpty()) {
+            _uiState.value = _uiState.value.copy(
+                desktopSync = cfg.copy(cloudConfigFieldErrors = fieldErrors),
+            )
+            return
+        }
         viewModelScope.launch {
             runCatching {
                 when (effectiveBackend) {
@@ -1144,15 +1157,14 @@ class SettingsViewModel(
                     desktopSync = _uiState.value.desktopSync.copy(
                         selectedCloudBackend = effectiveBackend,
                         cloudConfigDialogOpen = false,
+                        cloudConfigFieldErrors = emptyMap(),
                         webDavSecretInput = "",
                         s3SecretKeyInput = "",
                     ),
                 )
                 syncAllBooksNow()
             }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    snackbarMessage = "保存失败：${err.message ?: "请检查配置"}",
-                )
+                showCloudSaveFailure(err, effectiveBackend)
             }
         }
     }
@@ -1160,6 +1172,13 @@ class SettingsViewModel(
     fun saveCloudShardConfig() {
         val coord = syncCoordinator ?: return
         val cfg = _uiState.value.desktopSync
+        val fieldErrors = validateCloudConfig(cfg)
+        if (fieldErrors.isNotEmpty()) {
+            _uiState.value = _uiState.value.copy(
+                desktopSync = cfg.copy(cloudConfigFieldErrors = fieldErrors),
+            )
+            return
+        }
         viewModelScope.launch {
             runCatching {
                 when (cfg.selectedCloudBackend) {
@@ -1187,17 +1206,72 @@ class SettingsViewModel(
                 _uiState.value = _uiState.value.copy(
                     desktopSync = _uiState.value.desktopSync.copy(
                         cloudConfigDialogOpen = false,
+                        cloudConfigFieldErrors = emptyMap(),
                         webDavSecretInput = "",
                         s3SecretKeyInput = "",
                     ),
                     snackbarMessage = "云端分片配置已加密保存",
                 )
             }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    snackbarMessage = "保存失败：${err.message ?: "请检查配置"}",
-                )
+                showCloudSaveFailure(err, cfg.selectedCloudBackend)
             }
         }
+    }
+
+    /** 必填项按表单顺序校验；地址格式由 coordinator 在必填齐全后校验。 */
+    private fun validateCloudConfig(cfg: DesktopSyncPanelState): Map<String, String> {
+        val errors = linkedMapOf<String, String>()
+        val hasStoredSecret = _uiState.value.syncStatus?.hasCloudSecret == true
+        when (cfg.selectedCloudCategory) {
+            CloudSyncCategory.OBJECT_STORAGE -> {
+                if (cfg.s3EndpointInput.isBlank()) {
+                    errors[CloudConfigFieldKeys.S3_ENDPOINT] = "请填写 Endpoint"
+                }
+                if (cfg.s3BucketInput.isBlank()) {
+                    errors[CloudConfigFieldKeys.S3_BUCKET] = "请填写 Bucket"
+                }
+                if (cfg.s3AccessKeyInput.isBlank()) {
+                    errors[CloudConfigFieldKeys.S3_ACCESS_KEY] = "请填写 Access Key"
+                }
+                if (!hasStoredSecret && cfg.s3SecretKeyInput.isBlank()) {
+                    errors[CloudConfigFieldKeys.S3_SECRET] = "请填写 Secret Key"
+                }
+            }
+            CloudSyncCategory.WEBDAV, CloudSyncCategory.MAINSTREAM_DRIVE -> {
+                if (cfg.webDavUrlInput.isBlank()) {
+                    errors[CloudConfigFieldKeys.WEBDAV_URL] = "请填写 WebDAV 地址"
+                }
+                if (!hasStoredSecret && cfg.webDavSecretInput.isBlank()) {
+                    errors[CloudConfigFieldKeys.WEBDAV_SECRET] = "请填写密码或令牌"
+                }
+            }
+        }
+        return errors
+    }
+
+    private fun showCloudSaveFailure(err: Throwable, backend: CloudSyncBackend) {
+        val endpointField = when (backend) {
+            CloudSyncBackend.WEBDAV -> CloudConfigFieldKeys.WEBDAV_URL
+            CloudSyncBackend.S3_R2 -> CloudConfigFieldKeys.S3_ENDPOINT
+            CloudSyncBackend.NONE -> null
+        }
+        val fieldErrors = if (endpointField != null && isEndpointFailure(err)) {
+            mapOf(
+                endpointField to "地址格式无效，请使用 http(s):// 并包含主机名：${
+                    userFacingErrorText(err, "请检查地址")
+                }",
+            )
+        } else {
+            emptyMap()
+        }
+        _uiState.value = _uiState.value.copy(
+            desktopSync = _uiState.value.desktopSync.copy(cloudConfigFieldErrors = fieldErrors),
+            snackbarMessage = if (fieldErrors.isEmpty()) {
+                "保存失败：${userFacingErrorText(err, "请检查配置")}"
+            } else {
+                null
+            },
+        )
     }
 
     fun syncAllBooksNow() {

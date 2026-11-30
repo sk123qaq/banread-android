@@ -377,9 +377,9 @@ class DefaultSyncCoordinator internal constructor(
     }
 
     suspend fun configureS3R2(config: S3R2Config, rawSecretAccessKey: String?) {
-        val normalized = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.endpointUrl)
         require(config.bucket.isNotBlank()) { "Bucket 不能为空" }
         require(config.accessKeyId.isNotBlank()) { "Access Key ID 不能为空" }
+        val normalized = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.endpointUrl)
         val cleanCfg = config.copy(endpointUrl = normalized, bucket = config.bucket.trim())
         if (!rawSecretAccessKey.isNullOrBlank()) {
             secretVault.putSecret(SyncConfigStore.ALIAS_S3R2_SECRET, rawSecretAccessKey.trim())

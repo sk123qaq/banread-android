@@ -245,6 +245,9 @@ internal fun CloudSyncConfigPage(
                             },
                             label = { Text("WebDAV 地址") },
                             placeholder = { Text(activePreset.defaultEndpoint.ifBlank { "https://..." }, fontSize = 12.sp) },
+                            isError = panel.cloudConfigFieldErrors.containsKey(CloudConfigFieldKeys.WEBDAV_URL),
+                            supportingText = panel.cloudConfigFieldErrors[CloudConfigFieldKeys.WEBDAV_URL]
+                                ?.let { msg -> { Text(msg) } },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -275,6 +278,9 @@ internal fun CloudSyncConfigPage(
                                     Text(if (secretVisible) "隐藏" else "显示", fontSize = 11.sp)
                                 }
                             },
+                            isError = panel.cloudConfigFieldErrors.containsKey(CloudConfigFieldKeys.WEBDAV_SECRET),
+                            supportingText = panel.cloudConfigFieldErrors[CloudConfigFieldKeys.WEBDAV_SECRET]
+                                ?.let { msg -> { Text(msg) } },
                             singleLine = true,
                             visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
@@ -303,6 +309,9 @@ internal fun CloudSyncConfigPage(
                             },
                             label = { Text("Endpoint") },
                             placeholder = { Text(activePreset.defaultEndpoint.ifBlank { "https://..." }, fontSize = 12.sp) },
+                            isError = panel.cloudConfigFieldErrors.containsKey(CloudConfigFieldKeys.S3_ENDPOINT),
+                            supportingText = panel.cloudConfigFieldErrors[CloudConfigFieldKeys.S3_ENDPOINT]
+                                ?.let { msg -> { Text(msg) } },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -317,6 +326,9 @@ internal fun CloudSyncConfigPage(
                                     onUpdateFields { it.copy(selectedCloudBackend = CloudSyncBackend.S3_R2, s3BucketInput = v) }
                                 },
                                 label = { Text("Bucket") },
+                                isError = panel.cloudConfigFieldErrors.containsKey(CloudConfigFieldKeys.S3_BUCKET),
+                                supportingText = panel.cloudConfigFieldErrors[CloudConfigFieldKeys.S3_BUCKET]
+                                    ?.let { msg -> { Text(msg) } },
                                 singleLine = true,
                                 modifier = Modifier.weight(1.3f),
                             )
@@ -337,6 +349,9 @@ internal fun CloudSyncConfigPage(
                                 onUpdateFields { it.copy(selectedCloudBackend = CloudSyncBackend.S3_R2, s3AccessKeyInput = v) }
                             },
                             label = { Text("Access Key") },
+                            isError = panel.cloudConfigFieldErrors.containsKey(CloudConfigFieldKeys.S3_ACCESS_KEY),
+                            supportingText = panel.cloudConfigFieldErrors[CloudConfigFieldKeys.S3_ACCESS_KEY]
+                                ?.let { msg -> { Text(msg) } },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -347,6 +362,9 @@ internal fun CloudSyncConfigPage(
                                 onUpdateFields { it.copy(selectedCloudBackend = CloudSyncBackend.S3_R2, s3SecretKeyInput = v) }
                             },
                             label = { Text(if (hasStoredSecret) "Secret Key（留空保留）" else "Secret Key") },
+                            isError = panel.cloudConfigFieldErrors.containsKey(CloudConfigFieldKeys.S3_SECRET),
+                            supportingText = panel.cloudConfigFieldErrors[CloudConfigFieldKeys.S3_SECRET]
+                                ?.let { msg -> { Text(msg) } },
                             leadingIcon = {
                                 Icon(Icons.Filled.Lock, contentDescription = null, tint = palette.pine, modifier = Modifier.size(15.dp))
                             },
