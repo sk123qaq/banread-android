@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -568,24 +568,21 @@ internal fun DesktopCatalogPage(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                item(key = "catalog_card_wrapper") {
-                    BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
-                        visibleBooks.forEachIndexed { idx, book ->
-                            if (idx > 0) {
-                                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                            }
-                            CatalogBookRow(
-                                book = book,
-                                selected = book.uid in panel.selectedCatalogWorkIds,
-                                alreadyInLibrary = book.uid in localWorkIds,
-                                isPulling = panel.isPullingBundles,
-                                onToggleSelect = { onToggleSelectBook(book.uid) },
-                                onPullSingle = { onPullSingleBook(book.uid) },
-                            )
-                        }
-                    }
+                itemsIndexed(
+                    items = visibleBooks,
+                    key = { _, book -> book.uid.raw },
+                ) { _, book ->
+                    CatalogBookRow(
+                        book = book,
+                        selected = book.uid in panel.selectedCatalogWorkIds,
+                        alreadyInLibrary = book.uid in localWorkIds,
+                        isPulling = panel.isPullingBundles,
+                        onToggleSelect = { onToggleSelectBook(book.uid) },
+                        onPullSingle = { onPullSingleBook(book.uid) },
+                    )
                 }
             }
         }
@@ -642,93 +639,98 @@ private fun CatalogBookRow(
     onPullSingle: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (selected) palette.cinnabarSoft else Color.Transparent)
-            .clickable(onClick = onToggleSelect)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Surface(
+        color = if (selected) palette.cinnabarSoft else palette.surface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(palette.borderWidth, if (selected) palette.cinnabar else palette.line),
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(20.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (selected) palette.cinnabar else palette.surface)
-                .border(
-                    1.5.dp,
-                    if (selected) palette.cinnabar else palette.lineStrong,
-                    RoundedCornerShape(6.dp),
-                ),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .clickable(onClick = onToggleSelect)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (selected) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .size(width = 28.dp, height = 38.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(parseHexColorOrFallback(book.clothColor)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = book.title.take(1).ifBlank { "书" },
-                color = Color.White,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-            )
-        }
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (selected) palette.cinnabar else palette.surface)
+                    .border(
+                        1.5.dp,
+                        if (selected) palette.cinnabar else palette.lineStrong,
+                        RoundedCornerShape(6.dp),
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = book.title,
-                    color = palette.ink,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (book.hasCompanionCache) {
-                    Text("✦", color = palette.pine, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (selected) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                 }
             }
-            Text(
-                text = "${book.author.ifBlank { "未知作者" }} · ${book.logicalChapterCount} 章",
-                color = palette.ink3,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
 
-        if (alreadyInLibrary) {
-            SingleLinePill(
-                text = "已入库",
-                containerColor = palette.pineSoft,
-                contentColor = palette.pine,
-                borderColor = palette.pine,
-            )
-        } else {
-            Surface(
+            Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !isPulling, onClick = onPullSingle),
-                color = palette.cinnabarSoft,
-                shape = RoundedCornerShape(8.dp),
+                    .size(width = 28.dp, height = 38.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(parseHexColorOrFallback(book.clothColor)),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("↓", color = palette.cinnabar, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = book.title.take(1).ifBlank { "书" },
+                    color = Color.White,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = book.title,
+                        color = palette.ink,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (book.hasCompanionCache) {
+                        Text("✦", color = palette.pine, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(
+                    text = "${book.author.ifBlank { "未知作者" }} · ${book.logicalChapterCount} 章",
+                    color = palette.ink3,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (alreadyInLibrary) {
+                SingleLinePill(
+                    text = "已入库",
+                    containerColor = palette.pineSoft,
+                    contentColor = palette.pine,
+                    borderColor = palette.pine,
+                )
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !isPulling, onClick = onPullSingle),
+                    color = palette.cinnabarSoft,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("↓", color = palette.cinnabar, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

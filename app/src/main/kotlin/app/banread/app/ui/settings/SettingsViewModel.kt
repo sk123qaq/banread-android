@@ -125,12 +125,6 @@ enum class CloudSyncCategory(val labelZh: String) {
     OBJECT_STORAGE("对象存储"),
 }
 
-enum class CloudSyncFrequency(val labelZh: String) {
-    REALTIME("实时"),
-    WIFI_ONLY("仅Wi-Fi"),
-    MANUAL("手动"),
-}
-
 data class CloudStoragePreset(
     val id: String,
     val name: String,
@@ -194,11 +188,6 @@ data class DesktopSyncPanelState(
     val selectedCatalogWorkIds: Set<WorkId> = emptySet(),
     val selectedCloudCategory: CloudSyncCategory = CloudSyncCategory.WEBDAV,
     val selectedCloudPresetId: String = "jianguoyun",
-    val syncProgress: Boolean = true,
-    val syncNotes: Boolean = true,
-    val syncQa: Boolean = true,
-    val syncMaps: Boolean = true,
-    val syncFrequency: CloudSyncFrequency = CloudSyncFrequency.WIFI_ONLY,
 )
 
 data class ShareSendDialogState(
@@ -216,10 +205,6 @@ data class ShareSendDialogState(
     val lanIncludeBook: Boolean = false,
     val exportAsBcShare: Boolean = false,
     val previewManifest: ShareManifest? = null,
-    val r2RelayUrlInput: String = "",
-    val r2UploadTokenInput: String = "",
-    val isConfiguringR2: Boolean = false,
-    val generatedR2Url: String? = null,
     val activeLanSession: LanShareSession? = null,
     val exportedPackagePath: String? = null,
     val pendingSystemSharePaths: List<String> = emptyList(),
@@ -312,9 +297,6 @@ class SettingsViewModel(
                 desktopSync = nextDesktop,
                 shareWorks = works,
                 shareSend = _uiState.value.shareSend.copy(
-                    r2RelayUrlInput = _uiState.value.shareSend.r2RelayUrlInput.ifBlank {
-                        syncSnap?.r2RelayConfig?.relayBaseUrl.orEmpty()
-                    },
                     selectedWorkId = _uiState.value.shareSend.selectedWorkId
                         ?.takeIf { sel -> works.any { it.workId == sel } }
                         ?: works.firstOrNull()?.workId,
@@ -941,11 +923,18 @@ class SettingsViewModel(
     fun refreshDesktopOutboxPreview() {
         val coord = syncCoordinator ?: return
         viewModelScope.launch {
-            coord.fetchDesktopOutbox().onSuccess { tickets ->
-                _uiState.value = _uiState.value.copy(
-                    desktopSync = _uiState.value.desktopSync.copy(outboxTickets = tickets),
-                )
-            }
+            coord.fetchDesktopOutbox().fold(
+                onSuccess = { tickets ->
+                    _uiState.value = _uiState.value.copy(
+                        desktopSync = _uiState.value.desktopSync.copy(outboxTickets = tickets),
+                    )
+                },
+                onFailure = { err ->
+                    _uiState.value = _uiState.value.copy(
+                        snackbarMessage = "刷新待拉取队列失败：${err.message ?: "网络不可达"}",
+                    )
+                },
+            )
         }
     }
 
@@ -1065,6 +1054,46 @@ class SettingsViewModel(
                 s3RegionInput = if (preset.backend == CloudSyncBackend.S3_R2) preset.defaultRegion else cur.s3RegionInput,
             ),
         )
+    }
+
+    fun openCloudSyncPage() {
+        val snap = _uiState.value.syncStatus
+        val cur = _uiState.value.desktopSync
+        val targetCategory = when (snap?.cloudBackend) {
+            CloudSyncBackend.S3_R2 -> CloudSyncCategory.OBJECT_STORAGE
+            CloudSyncBackend.WEBDAV ->
+                if (cur.selectedCloudCategory == CloudSyncCategory.OBJECT_STORAGE) {
+                    CloudSyncCategory.WEBDAV
+                } else {
+                    cur.selectedCloudCategory
+                }
+            else -> cur.selectedCloudCategory
+        }
+        val targetPresetId = if (targetCategory == cur.selectedCloudCategory) {
+            cur.selectedCloudPresetId
+        } else {
+            when (targetCategory) {
+                CloudSyncCategory.OBJECT_STORAGE ->
+                    inferCloudStoragePresetId(snap?.s3R2Config?.endpointUrl.orEmpty())
+                        ?: CloudStoragePresetCatalog.byCategory(targetCategory).first().id
+                else -> CloudStoragePresetCatalog.byCategory(targetCategory).first().id
+            }
+        }
+        _uiState.value = _uiState.value.copy(
+            desktopSync = cur.copy(
+                selectedCloudCategory = targetCategory,
+                selectedCloudPresetId = targetPresetId,
+            ),
+        )
+    }
+
+    private fun inferCloudStoragePresetId(endpoint: String): String? {
+        val host = endpoint.substringAfter("://").substringBefore('/').lowercase()
+        return when {
+            host.endsWith(".r2.cloudflarestorage.com") -> "r2"
+            host.contains("aliyuncs.com") -> "aliyun_oss"
+            else -> null
+        }
     }
 
     fun disableCloudSyncNow() {
@@ -1235,9 +1264,6 @@ class SettingsViewModel(
                     errorMessage = null,
                     exportedPackagePath = null,
                     pendingSystemSharePaths = emptyList(),
-                    r2RelayUrlInput = _uiState.value.shareSend.r2RelayUrlInput.ifBlank {
-                        syncSnap?.r2RelayConfig?.relayBaseUrl.orEmpty()
-                    },
                 ),
             )
             refreshShareManifestPreview()
@@ -1332,7 +1358,6 @@ class SettingsViewModel(
                 r2IncludeBook = primaryFull,
                 lanIncludeBook = primaryFull,
                 exportAsBcShare = anyFull,
-                generatedR2Url = null,
                 exportedPackagePath = null,
                 errorMessage = null,
             ),
@@ -1404,75 +1429,6 @@ class SettingsViewModel(
                     shareSend = _uiState.value.shareSend.copy(previewManifest = manifest),
                 )
             }
-        }
-    }
-
-    fun saveR2RelayConfig() {
-        val share = shareCoordinator ?: return
-        val cur = _uiState.value.shareSend
-        viewModelScope.launch {
-            runCatching {
-                share.configureR2Relay(
-                    relayBaseUrl = cur.r2RelayUrlInput,
-                    uploadToken = cur.r2UploadTokenInput.takeIf { it.isNotBlank() },
-                )
-            }.onSuccess {
-                refresh()
-                _uiState.value = _uiState.value.copy(
-                    shareSend = _uiState.value.shareSend.copy(
-                        isConfiguringR2 = false,
-                        r2UploadTokenInput = "",
-                        errorMessage = null,
-                    ),
-                    snackbarMessage = "已启用 R2 24h E2EE 加密中转",
-                )
-            }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    shareSend = _uiState.value.shareSend.copy(
-                        errorMessage = err.message ?: "R2 中转地址无效",
-                    ),
-                )
-            }
-        }
-    }
-
-    fun sendViaR2RelayNow() {
-        val share = shareCoordinator ?: return
-        val cur = _uiState.value.shareSend
-        val workId = cur.selectedWorkId ?: return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                shareSend = _uiState.value.shareSend.copy(isBusy = true, errorMessage = null),
-            )
-            share.sendViaR2Relay(
-                workId = workId,
-                selection = ShareScopeSelection(
-                    includeMaps = cur.includeMaps,
-                    includeNotes = cur.includeNotes,
-                    includeQa = cur.includeQa,
-                    includeProgress = cur.includeProgress,
-                    includeBookFile = cur.r2IncludeBook,
-                ),
-            ).fold(
-                onSuccess = { res ->
-                    _uiState.value = _uiState.value.copy(
-                        shareSend = _uiState.value.shareSend.copy(
-                            isBusy = false,
-                            generatedR2Url = res.shareUrl,
-                            previewManifest = res.manifest,
-                        ),
-                        lastShareLog = "最近传输：R2 24h E2EE · 《${res.manifest.title}》(${formatBytesShort(res.uploadedBytes)})",
-                    )
-                },
-                onFailure = { err ->
-                    _uiState.value = _uiState.value.copy(
-                        shareSend = _uiState.value.shareSend.copy(
-                            isBusy = false,
-                            errorMessage = err.message ?: "R2 上传失败",
-                        ),
-                    )
-                },
-            )
         }
     }
 

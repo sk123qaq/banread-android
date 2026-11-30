@@ -307,6 +307,10 @@ fun ByokEditorDialog(
                             Spacer(Modifier.height(4.dp))
                             Text(err, color = palette.danger, fontSize = 11.sp)
                         }
+                        editor.fetchStatusMessage?.let { msg ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(msg, color = palette.pine, fontSize = 11.sp)
+                        }
 
                         val candidateModels: List<DiscoveredModel> = remember(editor.discoveredModels, editor.modelFilterQuery, currentPreset) {
                             if (editor.discoveredModels.isNotEmpty()) {
@@ -336,6 +340,15 @@ fun ByokEditorDialog(
                                         contentColor = if (picked) palette.cinnabar else palette.ink2,
                                         borderColor = if (picked) palette.cinnabar else palette.line,
                                         onClick = { onSelectDiscoveredModel(model) },
+                                    )
+                                }
+                                val hiddenCount = editor.filteredDiscoveredModels.size - candidateModels.size
+                                if (hiddenCount > 0) {
+                                    SingleLinePill(
+                                        text = "+$hiddenCount 个：在上方 ID 框输入关键字筛选",
+                                        containerColor = palette.surfaceSubtle,
+                                        contentColor = palette.ink3,
+                                        borderColor = palette.line,
                                     )
                                 }
                             }

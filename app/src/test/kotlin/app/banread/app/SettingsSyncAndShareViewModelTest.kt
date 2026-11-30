@@ -30,6 +30,7 @@ import app.banread.model.WorkId
 import app.banread.sync.CloudSyncBackend
 import app.banread.sync.InMemoryDesktopGatewayAdapter
 import app.banread.sync.InMemoryStateSyncAdapter
+import app.banread.sync.S3R2Config
 import app.banread.sync.ShareChannel
 import app.banread.sync.SyncCoordinatorFactory
 import app.banread.sync.WebDavConfig
@@ -185,6 +186,20 @@ class SettingsSyncAndShareViewModelTest {
         vm.confirmIncomingShareImport()
         assertFalse(vm.uiState.value.shareReceive.isOpen)
         assertTrue(vm.uiState.value.lastShareLog.contains("跳过原书"))
+
+        syncCoord.configureS3R2(
+            S3R2Config(
+                endpointUrl = "https://abc123.r2.cloudflarestorage.com",
+                bucket = "banread",
+                region = "auto",
+                accessKeyId = "{{SECRET_s3ak}}",
+            ),
+            rawSecretAccessKey = "{{SECRET_s3sk}}",
+        )
+        vm.refresh()
+        vm.openCloudSyncPage()
+        assertEquals(CloudSyncCategory.OBJECT_STORAGE, vm.uiState.value.desktopSync.selectedCloudCategory)
+        assertEquals("r2", vm.uiState.value.desktopSync.selectedCloudPresetId)
     }
 
     @Test

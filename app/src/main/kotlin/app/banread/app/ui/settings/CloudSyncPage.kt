@@ -363,65 +363,6 @@ internal fun CloudSyncConfigPage(
                 }
             }
 
-            BanReadSurfaceCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("同步内容", color = palette.ink2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        CloudSyncFrequency.entries.forEach { freq ->
-                            val active = panel.syncFrequency == freq
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (active) palette.ink else palette.surfaceSubtle)
-                                    .clickable { onUpdateFields { it.copy(syncFrequency = freq) } }
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = freq.labelZh,
-                                    color = if (active) palette.paper else palette.ink3,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val scopes = listOf(
-                        Triple("进度", panel.syncProgress) { s: DesktopSyncPanelState -> s.copy(syncProgress = !s.syncProgress) },
-                        Triple("批注", panel.syncNotes) { s: DesktopSyncPanelState -> s.copy(syncNotes = !s.syncNotes) },
-                        Triple("问答", panel.syncQa) { s: DesktopSyncPanelState -> s.copy(syncQa = !s.syncQa) },
-                        Triple("导图", panel.syncMaps) { s: DesktopSyncPanelState -> s.copy(syncMaps = !s.syncMaps) },
-                    )
-                    scopes.forEach { (label, enabled, toggle) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (enabled) palette.cinnabarSoft else palette.surfaceSubtle)
-                                .clickable { onUpdateFields(toggle) }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (enabled) palette.cinnabar else palette.ink3,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-
             if (activeBackend != CloudSyncBackend.NONE) {
                 TextButton(
                     onClick = onDisableCloud,

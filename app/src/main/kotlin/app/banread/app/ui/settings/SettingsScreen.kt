@@ -374,7 +374,10 @@ fun SettingsScreen(
                     onToggleVolumeKey = viewModel::toggleVolumeKeyPageTurn,
                     onOpenModels = { subPage = SettingsSubPage.MODELS },
                     onOpenDesktop = ::openDesktopHome,
-                    onOpenCloudSync = { subPage = SettingsSubPage.CLOUD_SYNC },
+                    onOpenCloudSync = {
+                        viewModel.openCloudSyncPage()
+                        subPage = SettingsSubPage.CLOUD_SYNC
+                    },
                 )
             }
             SettingsSubPage.MODELS -> {
@@ -470,6 +473,7 @@ fun SettingsScreen(
                     onOpenCloudSync = {
                         viewModel.dismissShareSendDialog()
                         viewModel.dismissShareReceiveDialog()
+                        viewModel.openCloudSyncPage()
                         subPage = SettingsSubPage.CLOUD_SYNC
                     },
                     onSyncWebDavNow = viewModel::syncAllBooksNow,
