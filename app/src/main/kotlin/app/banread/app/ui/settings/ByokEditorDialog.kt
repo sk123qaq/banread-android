@@ -1,11 +1,14 @@
 package app.banread.app.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,10 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -27,8 +35,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -37,11 +50,15 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.model.DiscoveredModel
 import app.banread.model.ProviderKind
-import app.banread.model.ProviderPresetGroup
+import app.banread.model.ProviderPresetCatalog
 import app.banread.model.ThinkingLevel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -55,7 +72,7 @@ fun ByokEditorDialog(
     onToggleKeyVisibility: () -> Unit,
     onModelIdChange: (String) -> Unit,
     onFetchModels: () -> Unit,
-    onSelectDiscoveredModel: (app.banread.model.DiscoveredModel) -> Unit,
+    onSelectDiscoveredModel: (DiscoveredModel) -> Unit,
     onThinkingLevelChange: (ThinkingLevel) -> Unit,
     onDisplayNameChange: (String) -> Unit,
     onVisionChange: (Boolean) -> Unit,
@@ -64,278 +81,382 @@ fun ByokEditorDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
-    val presetsByGroup = SettingsViewModel.presetsByGroup()
+    val currentPreset = ProviderPresetCatalog.findById(editor.selectedPresetId)
+    var showPresetPicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    val badgeText = presetBadgeCode(editor.selectedPresetId, editor.kind)
+    val badgeColor = presetBadgeColor(editor.selectedPresetId, editor.kind)
+    val kindLabel = when (editor.kind) {
+        ProviderKind.OPENAI_COMPAT -> "OpenAI 兼容"
+        ProviderKind.GEMINI -> "Gemini"
+        ProviderKind.ANTHROPIC -> "Anthropic"
+        ProviderKind.OLLAMA -> "Ollama"
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = palette.surface,
-        title = {
-            Text(
-                text = if (editor.isEditMode) "编辑 BYOK 模型" else "添加 BYOK 模型",
-                color = palette.ink,
-                style = MaterialTheme.typography.titleMedium,
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("服务商预设", color = palette.ink2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                listOf(ProviderPresetGroup.AGGREGATOR, ProviderPresetGroup.OFFICIAL_OR_LOCAL).forEach { grp ->
-                    Text(grp.displayLabel, color = palette.ink3, fontSize = 11.sp)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        presetsByGroup[grp].orEmpty().forEach { preset ->
-                            val selected = editor.selectedPresetId == preset.id
-                            SingleLinePill(
-                                text = preset.displayName,
-                                containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-                                contentColor = if (selected) Color.White else palette.ink,
-                                borderColor = if (selected) palette.cinnabar else palette.lineStrong,
-                                onClick = { onApplyPreset(preset.id) },
-                            )
-                        }
-                    }
-                }
-
-                Text("API 协议", color = palette.ink2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(
-                        ProviderKind.OPENAI_COMPAT to "OpenAI 兼容",
-                        ProviderKind.GEMINI to "Gemini",
-                        ProviderKind.ANTHROPIC to "Anthropic",
-                        ProviderKind.OLLAMA to "Ollama",
-                    ).forEach { (kind, label) ->
-                        val selected = editor.kind == kind
-                        SingleLinePill(
-                            text = label,
-                            containerColor = if (selected) palette.ink else palette.surfaceSubtle,
-                            contentColor = if (selected) palette.surface else palette.ink,
-                            borderColor = if (selected) palette.ink else palette.lineStrong,
-                            onClick = { onKindChange(kind) },
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = editor.endpoint,
-                    onValueChange = onEndpointChange,
-                    label = { Text("Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = editor.modelsEndpointPreview,
-                    color = palette.ink3,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
-                )
-
-                OutlinedTextField(
-                    value = editor.apiKeyInput.raw,
-                    onValueChange = onApiKeyChange,
-                    enabled = editor.requiresApiKey || !editor.apiKeyInput.isBlank,
-                    label = {
-                        Text(
-                            when {
-                                !editor.requiresApiKey -> "API Key（本地 Ollama 免填）"
-                                editor.isEditMode && editor.hasExistingStoredKey -> "API Key（留空保留原密钥，输入新 Key 可覆盖）"
-                                else -> "API Key（Tink + Keystore 加密）"
-                            },
-                        )
-                    },
-                    placeholder = {
-                        Text(
-                            when {
-                                !editor.requiresApiKey -> "本地免 Key"
-                                editor.isEditMode && editor.hasExistingStoredKey -> "输入新 Key 可覆盖"
-                                else -> "sk-..."
-                            },
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = if (editor.apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        TextButton(onClick = onToggleKeyVisibility) {
-                            Text(if (editor.apiKeyVisible) "隐藏" else "显示", fontSize = 11.sp)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 20.dp),
+            color = palette.paper,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(palette.borderWidth, palette.line),
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.surface)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
-                        value = editor.modelId,
-                        onValueChange = onModelIdChange,
-                        label = { Text("模型 ID") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    CompactActionButton(
-                        label = if (editor.isFetchingModels) "查询中…" else "查询可用模型",
-                        enabled = !editor.isFetchingModels,
-                        onClick = onFetchModels,
-                    )
-                }
-
-                if (editor.isFetchingModels) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Text("正在拉取可用模型…", color = palette.ink3, fontSize = 11.5.sp)
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "关闭", tint = palette.ink2, modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = if (editor.isEditMode) "AI 模型" else "添加模型",
+                            color = palette.ink,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    if (editor.isEditMode) {
+                        IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Delete, contentDescription = "移除", tint = palette.danger, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
-                editor.fetchStatusMessage?.let { msg ->
-                    Text(msg, color = palette.pine, fontSize = 11.5.sp)
-                }
-                editor.fetchErrorMessage?.let { err ->
-                    Text(err, color = palette.danger, fontSize = 11.5.sp)
-                }
+                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
 
-                if (editor.discoveredModels.isNotEmpty()) {
-                    val candidates = editor.filteredDiscoveredModels
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 160.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (candidates.isEmpty()) {
-                            Text("无匹配候选，可直接使用当前输入 ID", color = palette.ink3, fontSize = 11.sp)
-                        } else {
-                            candidates.take(40).forEach { model ->
-                                val picked = editor.modelId == model.id
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectDiscoveredModel(model) },
-                                    color = if (picked) palette.cinnabarSoft else palette.paper,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, if (picked) palette.cinnabar else palette.line),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = model.id,
-                                            color = palette.ink,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (model.supportsVision) {
-                                            SingleLinePill(
-                                                text = "Vision",
-                                                containerColor = palette.pineSoft,
-                                                contentColor = palette.pine,
-                                                borderColor = palette.pine,
-                                            )
-                                        }
-                                    }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 540.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(badgeColor)
+                                    .clickable { showPresetPicker = !showPresetPicker },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                OutlinedTextField(
+                                    value = editor.displayName,
+                                    onValueChange = onDisplayNameChange,
+                                    placeholder = { Text("模型显示名称", fontSize = 13.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "${currentPreset?.displayName ?: "自定义"} · $kindLabel ${if (showPresetPicker) "▴" else "▾"}",
+                                    color = palette.cinnabar,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { showPresetPicker = !showPresetPicker },
+                                )
+                            }
+                        }
+
+                        if (showPresetPicker) {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                            Spacer(Modifier.height(10.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ProviderPresetCatalog.presets.forEach { preset ->
+                                    val selected = editor.selectedPresetId == preset.id
+                                    SingleLinePill(
+                                        text = preset.displayName,
+                                        containerColor = if (selected) palette.cinnabarSoft else palette.surfaceSubtle,
+                                        contentColor = if (selected) palette.cinnabar else palette.ink,
+                                        borderColor = if (selected) palette.cinnabar else palette.line,
+                                        onClick = {
+                                            onApplyPreset(preset.id)
+                                            showPresetPicker = false
+                                        },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf(
+                                    ProviderKind.OPENAI_COMPAT to "OpenAI",
+                                    ProviderKind.GEMINI to "Gemini",
+                                    ProviderKind.ANTHROPIC to "Anthropic",
+                                    ProviderKind.OLLAMA to "Ollama",
+                                ).forEach { (kind, label) ->
+                                    val active = editor.kind == kind
+                                    SingleLinePill(
+                                        text = label,
+                                        containerColor = if (active) palette.ink else palette.surfaceSubtle,
+                                        contentColor = if (active) palette.surface else palette.ink2,
+                                        borderColor = if (active) palette.ink else palette.line,
+                                        onClick = { onKindChange(kind) },
+                                    )
                                 }
                             }
                         }
                     }
-                }
 
-                Text("思考等级（Thinking Level）", color = palette.ink2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ThinkingLevel.entries.forEach { level ->
-                        val selected = editor.thinkingLevel == level
-                        SingleLinePill(
-                            text = level.labelZh,
-                            containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-                            contentColor = if (selected) Color.White else palette.ink,
-                            borderColor = if (selected) palette.cinnabar else palette.lineStrong,
-                            onClick = { onThinkingLevelChange(level) },
+                    BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
+                        if (!editor.requiresApiKey && editor.apiKeyInput.isBlank) {
+                            Surface(
+                                color = palette.pineSoft,
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "✓ 本地模型免密钥",
+                                    color = palette.pine,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = editor.apiKeyInput.raw,
+                                onValueChange = onApiKeyChange,
+                                placeholder = {
+                                    Text(
+                                        if (editor.isEditMode && editor.hasExistingStoredKey) "留空保留原密钥" else "sk-...",
+                                        fontSize = 12.sp,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = palette.pine, modifier = Modifier.size(15.dp))
+                                },
+                                trailingIcon = {
+                                    TextButton(onClick = onToggleKeyVisibility) {
+                                        Text(if (editor.apiKeyVisible) "隐藏" else "显示", fontSize = 11.sp)
+                                    }
+                                },
+                                singleLine = true,
+                                visualTransformation = if (editor.apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = editor.modelId,
+                                onValueChange = onModelIdChange,
+                                placeholder = { Text("模型 ID", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !editor.isFetchingModels, onClick = onFetchModels),
+                                color = palette.surfaceSubtle,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(palette.borderWidth, palette.lineStrong),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (editor.isFetchingModels) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.cinnabar)
+                                    } else {
+                                        Icon(Icons.Filled.Refresh, contentDescription = "拉取模型", tint = palette.ink, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        editor.fetchErrorMessage?.let { err ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(err, color = palette.danger, fontSize = 11.sp)
+                        }
+
+                        val candidateModels: List<DiscoveredModel> = remember(editor.discoveredModels, editor.modelFilterQuery, currentPreset) {
+                            if (editor.discoveredModels.isNotEmpty()) {
+                                editor.filteredDiscoveredModels.take(12)
+                            } else {
+                                currentPreset?.suggestedModels.orEmpty().map { hint ->
+                                    DiscoveredModel(
+                                        id = hint.modelId,
+                                        displayName = hint.displayName,
+                                        supportsVision = hint.supportsVision,
+                                    )
+                                }
+                            }
+                        }
+                        if (candidateModels.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                candidateModels.forEach { model ->
+                                    val picked = editor.modelId == model.id
+                                    val shortLabel = model.id.substringAfterLast('/')
+                                    SingleLinePill(
+                                        text = if (model.supportsVision) "$shortLabel 👁" else shortLabel,
+                                        containerColor = if (picked) palette.cinnabarSoft else palette.surfaceSubtle,
+                                        contentColor = if (picked) palette.cinnabar else palette.ink2,
+                                        borderColor = if (picked) palette.cinnabar else palette.line,
+                                        onClick = { onSelectDiscoveredModel(model) },
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = editor.endpoint,
+                            onValueChange = onEndpointChange,
+                            label = { Text("URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                }
-                Text(
-                    text = editor.thinkingMappingHint,
-                    color = palette.ink3,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
-                )
 
-                OutlinedTextField(
-                    value = editor.displayName,
-                    onValueChange = onDisplayNameChange,
-                    label = { Text("显示名称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("思考", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ThinkingLevel.entries.forEach { level ->
+                                    val selected = editor.thinkingLevel == level
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (selected) palette.cinnabar else palette.surfaceSubtle)
+                                            .clickable { onThinkingLevelChange(level) }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = level.labelZh,
+                                            color = if (selected) Color.White else palette.ink2,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("👁 识图能力", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Switch(
+                                checked = editor.supportsVision,
+                                onCheckedChange = onVisionChange,
+                            )
+                        }
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "支持视觉图片理解 (Vision)",
-                        color = palette.ink,
-                        fontSize = 12.5.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = editor.supportsVision,
-                        onCheckedChange = onVisionChange,
-                    )
-                }
-
-                editor.validationError?.let { err ->
-                    Text(err, color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-
-                if (editor.isEditMode) {
-                    Spacer(Modifier.height(2.dp))
-                    TextButton(
-                        onClick = onRemove,
-                        modifier = Modifier.align(Alignment.Start),
-                    ) {
-                        Text("移除此模型", color = palette.danger, fontSize = 12.5.sp)
+                    editor.validationError?.let { err ->
+                        Text(err, color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 }
+
+                HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.surface)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CompactActionButton(
+                        label = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactActionButton(
+                        label = if (editor.isSaving) "保存中…" else "保存",
+                        primary = true,
+                        enabled = !editor.isSaving,
+                        onClick = onSave,
+                        modifier = Modifier.weight(1.6f),
+                    )
+                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onSave,
-                enabled = !editor.isSaving,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.cinnabar,
-                    contentColor = Color.White,
-                ),
-            ) {
-                Text("加密保存")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", color = palette.ink2)
-            }
-        },
-    )
+        }
+    }
+}
+
+private fun presetBadgeCode(presetId: String, kind: ProviderKind): String = when (presetId) {
+    "opencode" -> "OC"
+    "openrouter" -> "OR"
+    "siliconflow" -> "SF"
+    "deepseek" -> "DS"
+    "openai" -> "OA"
+    "gemini" -> "GM"
+    "anthropic" -> "CL"
+    "ollama" -> "OL"
+    else -> when (kind) {
+        ProviderKind.GEMINI -> "GM"
+        ProviderKind.ANTHROPIC -> "CL"
+        ProviderKind.OLLAMA -> "OL"
+        ProviderKind.OPENAI_COMPAT -> "AI"
+    }
+}
+
+private fun presetBadgeColor(presetId: String, kind: ProviderKind): Color = when (presetId) {
+    "opencode" -> Color(0xFF2C4056)
+    "openrouter" -> Color(0xFF5B4B8A)
+    "siliconflow" -> Color(0xFF3B6E8C)
+    "deepseek" -> Color(0xFF2E5AAC)
+    "openai" -> Color(0xFF2F6A52)
+    "gemini" -> Color(0xFFA8442F)
+    "anthropic" -> Color(0xFF87500E)
+    "ollama" -> Color(0xFF4E4A42)
+    else -> when (kind) {
+        ProviderKind.GEMINI -> Color(0xFFA8442F)
+        ProviderKind.ANTHROPIC -> Color(0xFF87500E)
+        ProviderKind.OLLAMA -> Color(0xFF4E4A42)
+        ProviderKind.OPENAI_COMPAT -> Color(0xFF2C4056)
+    }
 }

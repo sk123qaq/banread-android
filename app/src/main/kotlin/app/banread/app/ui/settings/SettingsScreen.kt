@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,10 +29,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -58,7 +59,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,7 +85,11 @@ import kotlinx.coroutines.launch
 private enum class SettingsSubPage {
     MAIN,
     MODELS,
-    SYNC,
+    DESKTOP,
+    DESKTOP_CATALOG,
+    DESKTOP_PULL,
+    DESKTOP_HEALTH,
+    CLOUD_SYNC,
     TRANSFER_HUB,
     BOOK_PICKER,
 }
@@ -103,6 +107,10 @@ fun SettingsScreen(
     val uiScope = rememberCoroutineScope()
     var subPage by remember { mutableStateOf(SettingsSubPage.MAIN) }
     var transferTab by remember { mutableStateOf(TransferHubTab.SCAN) }
+    var catalogSearchOpen by remember { mutableStateOf(false) }
+    var healthStartScan by remember { mutableStateOf(false) }
+
+    val localWorkIds = remember(state.shareWorks) { state.shareWorks.map { it.workId }.toSet() }
 
     fun openTransferTab(tab: TransferHubTab) {
         transferTab = tab
@@ -121,6 +129,14 @@ fun SettingsScreen(
         subPage = SettingsSubPage.MAIN
     }
 
+    fun openDesktopHome() {
+        subPage = SettingsSubPage.DESKTOP
+        if (state.syncStatus?.desktop?.isPaired == true) {
+            viewModel.refreshDesktopOutboxPreview()
+            viewModel.loadDesktopCatalog()
+        }
+    }
+
     LaunchedEffect(state.shareReceive.isOpen) {
         if (state.shareReceive.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
             transferTab = TransferHubTab.SCAN
@@ -132,6 +148,10 @@ fun SettingsScreen(
         when (subPage) {
             SettingsSubPage.BOOK_PICKER -> subPage = SettingsSubPage.TRANSFER_HUB
             SettingsSubPage.TRANSFER_HUB -> closeTransferHub()
+            SettingsSubPage.DESKTOP_CATALOG,
+            SettingsSubPage.DESKTOP_PULL,
+            SettingsSubPage.DESKTOP_HEALTH,
+            -> subPage = SettingsSubPage.DESKTOP
             else -> subPage = SettingsSubPage.MAIN
         }
     }
@@ -227,9 +247,80 @@ fun SettingsScreen(
                         },
                     )
                 }
-                SettingsSubPage.SYNC -> {
+                SettingsSubPage.DESKTOP -> {
                     BanReadTopBar(
-                        title = "桌面与云同步",
+                        title = "桌面连接",
+                        onBack = { subPage = SettingsSubPage.MAIN },
+                        actions = {
+                            if (state.syncStatus?.desktop?.isPaired == true) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.checkDesktopHealth()
+                                        viewModel.refreshDesktopOutboxPreview()
+                                    },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "刷新",
+                                        tint = palette.ink2,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                SettingsSubPage.DESKTOP_CATALOG -> {
+                    BanReadTopBar(
+                        title = "桌面书目",
+                        onBack = { subPage = SettingsSubPage.DESKTOP },
+                        actions = {
+                            IconButton(
+                                onClick = {
+                                    catalogSearchOpen = !catalogSearchOpen
+                                    if (!catalogSearchOpen) viewModel.updateDesktopCatalogQuery("")
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "搜索",
+                                    tint = if (catalogSearchOpen) palette.cinnabar else palette.ink2,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                    )
+                }
+                SettingsSubPage.DESKTOP_PULL -> {
+                    BanReadTopBar(
+                        title = "拉取新书",
+                        onBack = { subPage = SettingsSubPage.DESKTOP },
+                        actions = {
+                            IconButton(
+                                onClick = viewModel::refreshDesktopOutboxPreview,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "刷新队列",
+                                    tint = palette.ink2,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                    )
+                }
+                SettingsSubPage.DESKTOP_HEALTH -> {
+                    BanReadTopBar(
+                        title = "连接诊断与配对",
+                        onBack = { subPage = SettingsSubPage.DESKTOP },
+                    )
+                }
+                SettingsSubPage.CLOUD_SYNC -> {
+                    BanReadTopBar(
+                        title = "云端同步",
                         onBack = { subPage = SettingsSubPage.MAIN },
                     )
                 }
@@ -282,7 +373,8 @@ fun SettingsScreen(
                     onImportFont = { fontPickerLauncher.launch(arrayOf("font/*", "application/octet-stream", "*/*")) },
                     onToggleVolumeKey = viewModel::toggleVolumeKeyPageTurn,
                     onOpenModels = { subPage = SettingsSubPage.MODELS },
-                    onOpenSync = { subPage = SettingsSubPage.SYNC },
+                    onOpenDesktop = ::openDesktopHome,
+                    onOpenCloudSync = { subPage = SettingsSubPage.CLOUD_SYNC },
                 )
             }
             SettingsSubPage.MODELS -> {
@@ -297,18 +389,74 @@ fun SettingsScreen(
                     onSwipeRemove = viewModel::deleteProvider,
                 )
             }
-            SettingsSubPage.SYNC -> {
-                SettingsSyncSubpage(
+            SettingsSubPage.DESKTOP -> {
+                DesktopConnectionHomePage(
                     state = state,
                     contentPadding = innerPadding,
                     onPairUriChange = viewModel::updatePairUriInput,
                     onPairDesktop = viewModel::pairDesktop,
-                    onPullOutbox = viewModel::pullDesktopOutbox,
-                    onOpenCatalog = viewModel::openDesktopCatalogDialog,
+                    onOpenPullPage = {
+                        viewModel.refreshDesktopOutboxPreview()
+                        subPage = SettingsSubPage.DESKTOP_PULL
+                    },
+                    onOpenCatalogPage = {
+                        viewModel.loadDesktopCatalog()
+                        subPage = SettingsSubPage.DESKTOP_CATALOG
+                    },
+                    onOpenHealthPage = { startScan ->
+                        healthStartScan = startScan
+                        subPage = SettingsSubPage.DESKTOP_HEALTH
+                    },
+                    onUnpair = viewModel::unpairDesktop,
+                )
+            }
+            SettingsSubPage.DESKTOP_CATALOG -> {
+                DesktopCatalogPage(
+                    panel = state.desktopSync,
+                    localWorkIds = localWorkIds,
+                    searchOpen = catalogSearchOpen,
+                    contentPadding = innerPadding,
+                    onQueryChange = viewModel::updateDesktopCatalogQuery,
+                    onSearchSubmit = viewModel::loadDesktopCatalog,
+                    onSelectFilterTab = viewModel::setDesktopCatalogFilterTab,
+                    onToggleSelectBook = viewModel::toggleCatalogBookSelection,
+                    onSelectAllVisible = viewModel::selectAllCatalogBooks,
+                    onDeselectAllVisible = viewModel::deselectAllCatalogBooks,
+                    onPullSingleBook = viewModel::pullSingleStudyPack,
+                    onPullSelectedBooks = viewModel::pullSelectedStudyPacks,
+                )
+            }
+            SettingsSubPage.DESKTOP_PULL -> {
+                DesktopPullOutboxPage(
+                    panel = state.desktopSync,
+                    localWorkIds = localWorkIds,
+                    contentPadding = innerPadding,
+                    onRefreshOutbox = viewModel::refreshDesktopOutboxPreview,
+                    onPullOutboxAll = viewModel::pullDesktopOutbox,
+                )
+            }
+            SettingsSubPage.DESKTOP_HEALTH -> {
+                DesktopHealthAndPairPage(
+                    state = state,
+                    initialScanMode = healthStartScan,
+                    contentPadding = innerPadding,
+                    onPairUriChange = viewModel::updatePairUriInput,
+                    onPairDesktop = viewModel::pairDesktop,
                     onCheckHealth = viewModel::checkDesktopHealth,
                     onUnpair = viewModel::unpairDesktop,
-                    onOpenCloudConfig = viewModel::openCloudConfigDialog,
-                    onSyncAllNow = viewModel::syncAllBooksNow,
+                    onNotify = { msg -> uiScope.launch { snackbarHostState.showSnackbar(msg) } },
+                )
+            }
+            SettingsSubPage.CLOUD_SYNC -> {
+                CloudSyncConfigPage(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onSelectCategory = viewModel::selectCloudCategory,
+                    onSelectPreset = viewModel::applyCloudStoragePreset,
+                    onUpdateFields = viewModel::updateCloudConfigFields,
+                    onDisableCloud = viewModel::disableCloudSyncNow,
+                    onSaveAndSync = viewModel::saveCloudConfigAndSync,
+                    onSyncNow = viewModel::syncAllBooksNow,
                 )
             }
             SettingsSubPage.TRANSFER_HUB -> {
@@ -319,8 +467,12 @@ fun SettingsScreen(
                     contentPadding = innerPadding,
                     onOpenBookPicker = { subPage = SettingsSubPage.BOOK_PICKER },
                     onUpdateSendOptions = viewModel::updateShareSendOptions,
-                    onSaveR2Config = viewModel::saveR2RelayConfig,
-                    onSendR2 = viewModel::sendViaR2RelayNow,
+                    onOpenCloudSync = {
+                        viewModel.dismissShareSendDialog()
+                        viewModel.dismissShareReceiveDialog()
+                        subPage = SettingsSubPage.CLOUD_SYNC
+                    },
+                    onSyncWebDavNow = viewModel::syncAllBooksNow,
                     onStartLan = viewModel::startLanDirectShareNow,
                     onStopLan = viewModel::stopLanDirectShare,
                     onExportOffline = viewModel::exportOfflinePackageNow,
@@ -373,29 +525,6 @@ fun SettingsScreen(
             onDismiss = viewModel::dismissByokDialog,
         )
     }
-
-    if (state.desktopSync.catalogDialogOpen) {
-        DesktopCatalogDialog(
-            panel = state.desktopSync,
-            onQueryChange = viewModel::updateDesktopCatalogQuery,
-            onToggleOnlyWithCache = viewModel::toggleDesktopCatalogOnlyWithCache,
-            onSearch = viewModel::loadDesktopCatalog,
-            onPullBook = viewModel::pullSingleStudyPack,
-            onDismiss = viewModel::dismissDesktopCatalogDialog,
-        )
-    }
-
-    if (state.desktopSync.cloudConfigDialogOpen) {
-        CloudShardConfigDialog(
-            panel = state.desktopSync,
-            hasStoredSecret = state.syncStatus?.hasCloudSecret == true,
-            onUpdateFields = viewModel::updateCloudConfigFields,
-            onSave = viewModel::saveCloudShardConfig,
-            onDismiss = viewModel::dismissCloudConfigDialog,
-        )
-    }
-
-
 }
 
 @Composable
@@ -410,7 +539,8 @@ private fun SettingsMainContent(
     onImportFont: () -> Unit,
     onToggleVolumeKey: (Boolean) -> Unit,
     onOpenModels: () -> Unit,
-    onOpenSync: () -> Unit,
+    onOpenDesktop: () -> Unit,
+    onOpenCloudSync: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
     val defaultModel = state.providers.firstOrNull { it.isDefaultCompanion } ?: state.providers.firstOrNull()
@@ -568,7 +698,7 @@ private fun SettingsMainContent(
                     title = "桌面连接",
                     value = desktopSummary,
                     statusDotColor = if (isPaired) palette.pine else palette.lineStrong,
-                    onClick = onOpenSync,
+                    onClick = onOpenDesktop,
                 )
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 SettingsNavRow(
@@ -580,7 +710,7 @@ private fun SettingsMainContent(
                     } else {
                         null
                     },
-                    onClick = onOpenSync,
+                    onClick = onOpenCloudSync,
                 )
             }
         }
@@ -767,189 +897,6 @@ private fun SettingsModelsSubpage(
                         .fillMaxWidth()
                         .padding(top = 4.dp),
                 )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SettingsSyncSubpage(
-    state: SettingsUiState,
-    contentPadding: PaddingValues,
-    onPairUriChange: (String) -> Unit,
-    onPairDesktop: () -> Unit,
-    onPullOutbox: () -> Unit,
-    onOpenCatalog: () -> Unit,
-    onCheckHealth: () -> Unit,
-    onUnpair: () -> Unit,
-    onOpenCloudConfig: () -> Unit,
-    onSyncAllNow: () -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    val sync = state.syncStatus
-    val panel = state.desktopSync
-    val isPaired = sync?.desktop?.isPaired == true
-    val cloudLabel = when (sync?.cloudBackend ?: CloudSyncBackend.NONE) {
-        CloudSyncBackend.NONE -> "未配置"
-        CloudSyncBackend.WEBDAV -> "WebDAV"
-        CloudSyncBackend.S3_R2 -> "S3 / R2"
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item(key = "desktop_group") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "桌面连接",
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                BanReadSurfaceCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = when {
-                                isPaired && sync?.desktop?.isReachable == true -> "桌面已在线"
-                                isPaired -> "已配对桌面"
-                                else -> "未配对桌面"
-                            },
-                            color = palette.ink,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (isPaired) palette.pine else palette.lineStrong),
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-
-                    if (!isPaired) {
-                        OutlinedTextField(
-                            value = panel.pairUriInput,
-                            onValueChange = onPairUriChange,
-                            label = { Text("粘贴桌面配对链接") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        CompactActionButton(
-                            label = if (panel.isPairing) "配对中…" else "配对桌面",
-                            primary = true,
-                            enabled = !panel.isPairing,
-                            onClick = onPairDesktop,
-                        )
-                    } else {
-                        Text(
-                            text = sync?.desktop?.baseUrl.orEmpty(),
-                            color = palette.ink3,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        panel.healthStatusText?.let { status ->
-                            Spacer(Modifier.height(3.dp))
-                            Text(status, color = palette.pine, fontSize = 11.5.sp)
-                        }
-                        panel.pullingStatusText?.let { pullMsg ->
-                            Spacer(Modifier.height(3.dp))
-                            Text(pullMsg, color = palette.cinnabar, fontSize = 11.5.sp)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            CompactActionButton(
-                                label = if (panel.isPullingBundles) "拉取中…" else "拉取新书",
-                                primary = true,
-                                enabled = !panel.isPullingBundles,
-                                onClick = onPullOutbox,
-                            )
-                            CompactActionButton(
-                                label = "桌面书目",
-                                onClick = onOpenCatalog,
-                            )
-                            CompactActionButton(
-                                label = if (panel.isCheckingHealth) "检测中…" else "检查连接",
-                                enabled = !panel.isCheckingHealth,
-                                onClick = onCheckHealth,
-                            )
-                            CompactActionButton(
-                                label = "解除配对",
-                                onClick = onUnpair,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "cloud_group") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "云端同步",
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                BanReadSurfaceCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = cloudLabel,
-                            color = palette.ink,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                        )
-                        if ((sync?.pendingOpCount ?: 0) > 0) {
-                            SingleLinePill(
-                                text = "待重试 ${sync?.pendingOpCount}",
-                                containerColor = palette.amberSoft,
-                                contentColor = palette.amber,
-                                borderColor = palette.amber,
-                            )
-                        }
-                    }
-                    sync?.lastSyncSummary?.let { summary ->
-                        Spacer(Modifier.height(4.dp))
-                        Text(summary, color = palette.ink3, fontSize = 11.5.sp)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CompactActionButton(
-                            label = if (panel.isSyncingAll) "同步中…" else "立即同步",
-                            primary = true,
-                            enabled = !panel.isSyncingAll,
-                            onClick = onSyncAllNow,
-                        )
-                        CompactActionButton(
-                            label = "配置",
-                            onClick = onOpenCloudConfig,
-                        )
-                    }
-                }
             }
         }
     }

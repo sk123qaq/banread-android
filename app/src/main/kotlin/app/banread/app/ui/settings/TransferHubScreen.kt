@@ -167,8 +167,8 @@ internal fun TransferHubContent(
     contentPadding: PaddingValues,
     onOpenBookPicker: () -> Unit,
     onUpdateSendOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
-    onSaveR2Config: () -> Unit,
-    onSendR2: () -> Unit,
+    onOpenCloudSync: () -> Unit,
+    onSyncWebDavNow: () -> Unit,
     onStartLan: () -> Unit,
     onStopLan: () -> Unit,
     onExportOffline: () -> Unit,
@@ -342,10 +342,11 @@ internal fun TransferHubContent(
                         QrShareTabBody(
                             sendState = sendState,
                             summary = summary,
-                            r2Configured = state.syncStatus?.r2RelayConfig != null && !sendState.isConfiguringR2,
+                            webDavUrl = state.syncStatus?.webDavConfig?.baseUrl,
+                            isSyncingCloud = state.desktopSync.isSyncingAll,
                             onUpdateOptions = onUpdateSendOptions,
-                            onSaveR2Config = onSaveR2Config,
-                            onSendR2 = onSendR2,
+                            onOpenCloudSync = onOpenCloudSync,
+                            onSyncWebDavNow = onSyncWebDavNow,
                             onStartLan = onStartLan,
                             onStopLan = onStopLan,
                             onCopy = { url -> copyShareText(context, url, onNotify) },
@@ -355,10 +356,11 @@ internal fun TransferHubContent(
                         LinkShareTabBody(
                             sendState = sendState,
                             summary = summary,
-                            r2Configured = state.syncStatus?.r2RelayConfig != null && !sendState.isConfiguringR2,
+                            webDavUrl = state.syncStatus?.webDavConfig?.baseUrl,
+                            isSyncingCloud = state.desktopSync.isSyncingAll,
                             onUpdateOptions = onUpdateSendOptions,
-                            onSaveR2Config = onSaveR2Config,
-                            onSendR2 = onSendR2,
+                            onOpenCloudSync = onOpenCloudSync,
+                            onSyncWebDavNow = onSyncWebDavNow,
                             onStartLan = onStartLan,
                             onStopLan = onStopLan,
                             onCopy = { url -> copyShareText(context, url, onNotify) },
@@ -750,7 +752,7 @@ private fun ChannelSegmentedBar(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "云端加密中转",
+                    text = "WebDAV 同步",
                     color = if (!isLan) palette.ink else palette.ink2,
                     fontSize = 12.sp,
                     fontWeight = if (!isLan) FontWeight.Bold else FontWeight.Medium,
@@ -790,38 +792,55 @@ private fun ContentScopeChips(
 }
 
 @Composable
-private fun R2InlineSetupCard(
-    sendState: ShareSendDialogState,
-    onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
-    onSave: () -> Unit,
-    onSwitchLan: () -> Unit,
+private fun WebDavTransferCard(
+    webDavUrl: String?,
+    isSyncingCloud: Boolean,
+    onOpenCloudSync: () -> Unit,
+    onSyncWebDavNow: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
+    val configured = !webDavUrl.isNullOrBlank()
     BanReadSurfaceCard {
-        Text("配置云端中转", color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = sendState.r2RelayUrlInput,
-            onValueChange = { v -> onUpdateOptions { it.copy(r2RelayUrlInput = v) } },
-            label = { Text("中转地址") },
-            placeholder = { Text("https://share.banread.app") },
-            singleLine = true,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
-            value = sendState.r2UploadTokenInput,
-            onValueChange = { v -> onUpdateOptions { it.copy(r2UploadTokenInput = v) } },
-            label = { Text("上传令牌（可选）") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompactActionButton(label = "改用局域网", onClick = onSwitchLan, modifier = Modifier.weight(1f))
-            CompactActionButton(label = "保存启用", primary = true, onClick = onSave, modifier = Modifier.weight(1f))
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (configured) "WebDAV 同步已就绪" else "尚未配置 WebDAV",
+                    color = palette.ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                )
+                Text(
+                    text = if (configured) webDavUrl.orEmpty() else "前往云端同步配置坚果云 / Nextcloud / NAS",
+                    color = palette.ink3,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            SingleLinePill(
+                text = if (configured) "切换 ›" else "配置 ›",
+                containerColor = palette.surfaceSubtle,
+                contentColor = palette.cinnabar,
+                borderColor = palette.line,
+                onClick = onOpenCloudSync,
+            )
         }
+        Spacer(Modifier.height(10.dp))
+        CompactActionButton(
+            label = when {
+                !configured -> "前往配置 WebDAV"
+                isSyncingCloud -> "同步中…"
+                else -> "同步至 WebDAV"
+            },
+            primary = true,
+            enabled = !isSyncingCloud,
+            onClick = if (configured) onSyncWebDavNow else onOpenCloudSync,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -829,10 +848,11 @@ private fun R2InlineSetupCard(
 private fun QrShareTabBody(
     sendState: ShareSendDialogState,
     summary: MultiBookSummary,
-    r2Configured: Boolean,
+    webDavUrl: String?,
+    isSyncingCloud: Boolean,
     onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
-    onSaveR2Config: () -> Unit,
-    onSendR2: () -> Unit,
+    onOpenCloudSync: () -> Unit,
+    onSyncWebDavNow: () -> Unit,
     onStartLan: () -> Unit,
     onStopLan: () -> Unit,
     onCopy: (String) -> Unit,
@@ -846,20 +866,21 @@ private fun QrShareTabBody(
         onSelectCloud = { onUpdateOptions { it.copy(channel = ShareChannel.R2_RELAY, presentationMode = SharePresentationMode.QR) } },
     )
 
-    if (!isLan && !r2Configured) {
-        R2InlineSetupCard(
-            sendState = sendState,
-            onUpdateOptions = onUpdateOptions,
-            onSave = onSaveR2Config,
-            onSwitchLan = { onUpdateOptions { it.copy(channel = ShareChannel.LAN_DIRECT) } },
+    if (!isLan) {
+        WebDavTransferCard(
+            webDavUrl = webDavUrl,
+            isSyncingCloud = isSyncingCloud,
+            onOpenCloudSync = onOpenCloudSync,
+            onSyncWebDavNow = onSyncWebDavNow,
         )
+        ContentScopeChips(sendState = sendState, onUpdateOptions = onUpdateOptions)
         return
     }
 
     MultiBookScanHint(summary = summary)
 
-    val activeUrl = if (isLan) sendState.activeLanSession?.baseUrl else sendState.generatedR2Url
-    val pairingCode = if (isLan) sendState.activeLanSession?.pairingCode else null
+    val activeUrl = sendState.activeLanSession?.baseUrl
+    val pairingCode = sendState.activeLanSession?.pairingCode
     val qrBitmap = remember(activeUrl) { activeUrl?.let { QrCodeGenerator.encodeBitmap(it, 420) } }
 
     BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
@@ -882,7 +903,7 @@ private fun QrShareTabBody(
                     overflow = TextOverflow.Ellipsis,
                 )
                 SingleLinePill(
-                    text = if (isLan) "同 Wi-Fi 直传" else "端到端加密 · 24h",
+                    text = "同 Wi-Fi 直传",
                     containerColor = palette.pineSoft,
                     contentColor = palette.pine,
                     borderColor = palette.pine,
@@ -928,23 +949,18 @@ private fun QrShareTabBody(
                         modifier = Modifier.weight(1f),
                     )
                     CompactActionButton(
-                        label = if (isLan) "停止服务" else "刷新",
-                        primary = !isLan,
-                        onClick = { if (isLan) onStopLan() else onSendR2() },
+                        label = "停止服务",
+                        onClick = onStopLan,
                         modifier = Modifier.weight(1f),
                     )
                 }
             } else {
                 Spacer(Modifier.height(6.dp))
                 CompactActionButton(
-                    label = when {
-                        sendState.isBusy -> "准备中…"
-                        isLan -> "开启局域网二维码"
-                        else -> "生成加密二维码"
-                    },
+                    label = if (sendState.isBusy) "准备中…" else "开启局域网二维码",
                     primary = true,
                     enabled = !sendState.isBusy && summary.selectedBooks.isNotEmpty(),
-                    onClick = { if (isLan) onStartLan() else onSendR2() },
+                    onClick = onStartLan,
                 )
                 Spacer(Modifier.height(6.dp))
             }
@@ -958,10 +974,11 @@ private fun QrShareTabBody(
 private fun LinkShareTabBody(
     sendState: ShareSendDialogState,
     summary: MultiBookSummary,
-    r2Configured: Boolean,
+    webDavUrl: String?,
+    isSyncingCloud: Boolean,
     onUpdateOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
-    onSaveR2Config: () -> Unit,
-    onSendR2: () -> Unit,
+    onOpenCloudSync: () -> Unit,
+    onSyncWebDavNow: () -> Unit,
     onStartLan: () -> Unit,
     onStopLan: () -> Unit,
     onCopy: (String) -> Unit,
@@ -978,19 +995,19 @@ private fun LinkShareTabBody(
 
     ContentScopeChips(sendState = sendState, onUpdateOptions = onUpdateOptions)
 
-    MultiBookScanHint(summary = summary)
-
-    if (!isLan && !r2Configured) {
-        R2InlineSetupCard(
-            sendState = sendState,
-            onUpdateOptions = onUpdateOptions,
-            onSave = onSaveR2Config,
-            onSwitchLan = { onUpdateOptions { it.copy(channel = ShareChannel.LAN_DIRECT) } },
+    if (!isLan) {
+        WebDavTransferCard(
+            webDavUrl = webDavUrl,
+            isSyncingCloud = isSyncingCloud,
+            onOpenCloudSync = onOpenCloudSync,
+            onSyncWebDavNow = onSyncWebDavNow,
         )
         return
     }
 
-    val activeUrl = if (isLan) sendState.activeLanSession?.baseUrl else sendState.generatedR2Url
+    MultiBookScanHint(summary = summary)
+
+    val activeUrl = sendState.activeLanSession?.baseUrl
     BanReadSurfaceCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -998,17 +1015,13 @@ private fun LinkShareTabBody(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (isLan) "局域网直传链接" else "加密分享链接",
+                text = "局域网直传链接",
                 color = palette.ink,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
             )
             Text(
-                text = if (isLan) {
-                    primaryBookSizeBytes(sendState)?.let(::formatShareSizeText) ?: "—"
-                } else {
-                    "24h 自动焚毁"
-                },
+                text = primaryBookSizeBytes(sendState)?.let(::formatShareSizeText) ?: "—",
                 color = palette.pine,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1049,34 +1062,21 @@ private fun LinkShareTabBody(
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (isLan) {
-                Spacer(Modifier.height(6.dp))
-                CompactActionButton(
-                    label = "停止服务",
-                    onClick = onStopLan,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            Spacer(Modifier.height(6.dp))
+            CompactActionButton(
+                label = "停止服务",
+                onClick = onStopLan,
+                modifier = Modifier.fillMaxWidth(),
+            )
         } else {
             CompactActionButton(
-                label = if (sendState.isBusy) "生成中…" else "生成分享链接",
+                label = if (sendState.isBusy) "生成中…" else "生成局域网直传链接",
                 primary = true,
                 enabled = !sendState.isBusy && summary.selectedBooks.isNotEmpty(),
-                onClick = { if (isLan) onStartLan() else onSendR2() },
+                onClick = onStartLan,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-    }
-
-    if (!isLan) {
-        Text(
-            text = "修改中转地址 ›",
-            color = palette.ink3,
-            fontSize = 11.5.sp,
-            modifier = Modifier
-                .clickable { onUpdateOptions { it.copy(isConfiguringR2 = true) } }
-                .padding(vertical = 4.dp),
-        )
     }
 }
 

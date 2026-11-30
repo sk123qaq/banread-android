@@ -113,6 +113,58 @@ data class BookShareSelection(
     val mode: BookShareMode = BookShareMode.NOTE_ONLY,
 )
 
+enum class DesktopCatalogFilterTab {
+    ALL,
+    WITH_CACHE,
+    UNPULLED,
+}
+
+enum class CloudSyncCategory(val labelZh: String) {
+    WEBDAV("WebDAV"),
+    MAINSTREAM_DRIVE("主流网盘"),
+    OBJECT_STORAGE("对象存储"),
+}
+
+enum class CloudSyncFrequency(val labelZh: String) {
+    REALTIME("实时"),
+    WIFI_ONLY("仅Wi-Fi"),
+    MANUAL("手动"),
+}
+
+data class CloudStoragePreset(
+    val id: String,
+    val name: String,
+    val category: CloudSyncCategory,
+    val backend: CloudSyncBackend,
+    val defaultEndpoint: String,
+    val tag: String,
+    val secretHint: String,
+    val defaultRegion: String = "auto",
+)
+
+object CloudStoragePresetCatalog {
+    val presets: List<CloudStoragePreset> = listOf(
+        CloudStoragePreset("jianguoyun", "坚果云", CloudSyncCategory.WEBDAV, CloudSyncBackend.WEBDAV, "https://dav.jianguoyun.com/dav/BanRead/", "推荐", "应用专用密码"),
+        CloudStoragePreset("nextcloud", "Nextcloud", CloudSyncCategory.WEBDAV, CloudSyncBackend.WEBDAV, "https://cloud.example.com/remote.php/dav/files/user/", "自建", "密码 / 应用令牌"),
+        CloudStoragePreset("nas_alist", "NAS / Alist", CloudSyncCategory.WEBDAV, CloudSyncBackend.WEBDAV, "https://nas.local:5006/banread/", "局域网", "WebDAV 密码"),
+        CloudStoragePreset("webdav_custom", "自定义 WebDAV", CloudSyncCategory.WEBDAV, CloudSyncBackend.WEBDAV, "", "通用", "密码 / Token"),
+        CloudStoragePreset("gdrive", "Google Drive", CloudSyncCategory.MAINSTREAM_DRIVE, CloudSyncBackend.WEBDAV, "https://your-alist.example/dav/google-drive/BanRead/", "WebDAV 桥接", "访问令牌 / 密码"),
+        CloudStoragePreset("onedrive", "OneDrive", CloudSyncCategory.MAINSTREAM_DRIVE, CloudSyncBackend.WEBDAV, "https://your-alist.example/dav/onedrive/BanRead/", "WebDAV 桥接", "访问令牌 / 密码"),
+        CloudStoragePreset("dropbox", "Dropbox", CloudSyncCategory.MAINSTREAM_DRIVE, CloudSyncBackend.WEBDAV, "https://your-alist.example/dav/dropbox/BanRead/", "WebDAV 桥接", "访问令牌 / 密码"),
+        CloudStoragePreset("aliyundrive", "阿里云盘", CloudSyncCategory.MAINSTREAM_DRIVE, CloudSyncBackend.WEBDAV, "https://your-alist.example/dav/aliyundrive/BanRead/", "WebDAV 桥接", "访问令牌 / 密码"),
+        CloudStoragePreset("baidupan", "百度网盘", CloudSyncCategory.MAINSTREAM_DRIVE, CloudSyncBackend.WEBDAV, "https://your-alist.example/dav/baidupan/BanRead/", "WebDAV 桥接", "访问令牌 / 密码"),
+        CloudStoragePreset("r2", "Cloudflare R2", CloudSyncCategory.OBJECT_STORAGE, CloudSyncBackend.S3_R2, "https://<account-id>.r2.cloudflarestorage.com", "R2", "Secret Access Key", "auto"),
+        CloudStoragePreset("aliyun_oss", "阿里云 OSS", CloudSyncCategory.OBJECT_STORAGE, CloudSyncBackend.S3_R2, "https://oss-cn-hangzhou.aliyuncs.com", "OSS", "AccessKey Secret", "cn-hangzhou"),
+        CloudStoragePreset("s3_custom", "自定义 S3", CloudSyncCategory.OBJECT_STORAGE, CloudSyncBackend.S3_R2, "", "S3", "Secret Access Key", "us-east-1"),
+    )
+
+    fun byCategory(category: CloudSyncCategory): List<CloudStoragePreset> =
+        presets.filter { it.category == category }
+
+    fun findById(id: String): CloudStoragePreset? =
+        presets.firstOrNull { it.id == id }
+}
+
 data class DesktopSyncPanelState(
     val pairUriInput: String = "",
     val isPairing: Boolean = false,
@@ -138,6 +190,15 @@ data class DesktopSyncPanelState(
     val s3AccessKeyInput: String = "",
     val s3SecretKeyInput: String = "",
     val isSyncingAll: Boolean = false,
+    val catalogFilterTab: DesktopCatalogFilterTab = DesktopCatalogFilterTab.ALL,
+    val selectedCatalogWorkIds: Set<WorkId> = emptySet(),
+    val selectedCloudCategory: CloudSyncCategory = CloudSyncCategory.WEBDAV,
+    val selectedCloudPresetId: String = "jianguoyun",
+    val syncProgress: Boolean = true,
+    val syncNotes: Boolean = true,
+    val syncQa: Boolean = true,
+    val syncMaps: Boolean = true,
+    val syncFrequency: CloudSyncFrequency = CloudSyncFrequency.WIFI_ONLY,
 )
 
 data class ShareSendDialogState(
@@ -835,9 +896,67 @@ class SettingsViewModel(
         }
     }
 
+    fun setDesktopCatalogFilterTab(tab: DesktopCatalogFilterTab) {
+        _uiState.value = _uiState.value.copy(
+            desktopSync = _uiState.value.desktopSync.copy(catalogFilterTab = tab),
+        )
+    }
+
+    fun toggleCatalogBookSelection(workId: WorkId) {
+        val cur = _uiState.value.desktopSync.selectedCatalogWorkIds
+        val next = if (workId in cur) cur - workId else cur + workId
+        _uiState.value = _uiState.value.copy(
+            desktopSync = _uiState.value.desktopSync.copy(selectedCatalogWorkIds = next),
+        )
+    }
+
+    fun selectAllCatalogBooks(visibleIds: List<WorkId>) {
+        if (visibleIds.isEmpty()) return
+        val next = _uiState.value.desktopSync.selectedCatalogWorkIds + visibleIds
+        _uiState.value = _uiState.value.copy(
+            desktopSync = _uiState.value.desktopSync.copy(selectedCatalogWorkIds = next),
+        )
+    }
+
+    fun deselectAllCatalogBooks(visibleIds: List<WorkId>) {
+        if (visibleIds.isEmpty()) return
+        val next = _uiState.value.desktopSync.selectedCatalogWorkIds - visibleIds.toSet()
+        _uiState.value = _uiState.value.copy(
+            desktopSync = _uiState.value.desktopSync.copy(selectedCatalogWorkIds = next),
+        )
+    }
+
+    fun pullSelectedStudyPacks(workIds: List<WorkId>) {
+        if (workIds.isEmpty()) return
+        viewModelScope.launch {
+            pullStudyPackList(workIds)
+            _uiState.value = _uiState.value.copy(
+                desktopSync = _uiState.value.desktopSync.copy(
+                    selectedCatalogWorkIds = _uiState.value.desktopSync.selectedCatalogWorkIds - workIds.toSet(),
+                ),
+            )
+        }
+    }
+
+    fun refreshDesktopOutboxPreview() {
+        val coord = syncCoordinator ?: return
+        viewModelScope.launch {
+            coord.fetchDesktopOutbox().onSuccess { tickets ->
+                _uiState.value = _uiState.value.copy(
+                    desktopSync = _uiState.value.desktopSync.copy(outboxTickets = tickets),
+                )
+            }
+        }
+    }
+
     fun pullSingleStudyPack(workId: WorkId) {
         viewModelScope.launch {
             pullStudyPackList(listOf(workId))
+            _uiState.value = _uiState.value.copy(
+                desktopSync = _uiState.value.desktopSync.copy(
+                    selectedCatalogWorkIds = _uiState.value.desktopSync.selectedCatalogWorkIds - workId,
+                ),
+            )
         }
     }
 
@@ -905,6 +1024,108 @@ class SettingsViewModel(
         _uiState.value = _uiState.value.copy(
             desktopSync = transform(_uiState.value.desktopSync),
         )
+    }
+
+    fun selectCloudCategory(category: CloudSyncCategory) {
+        val firstPreset = CloudStoragePresetCatalog.byCategory(category).firstOrNull()
+        val cur = _uiState.value.desktopSync
+        val nextBackend = when (category) {
+            CloudSyncCategory.WEBDAV, CloudSyncCategory.MAINSTREAM_DRIVE -> CloudSyncBackend.WEBDAV
+            CloudSyncCategory.OBJECT_STORAGE -> CloudSyncBackend.S3_R2
+        }
+        _uiState.value = _uiState.value.copy(
+            desktopSync = cur.copy(
+                selectedCloudCategory = category,
+                selectedCloudPresetId = firstPreset?.id ?: cur.selectedCloudPresetId,
+                selectedCloudBackend = nextBackend,
+                webDavUrlInput = if (nextBackend == CloudSyncBackend.WEBDAV && cur.webDavUrlInput.isBlank()) {
+                    firstPreset?.defaultEndpoint.orEmpty()
+                } else {
+                    cur.webDavUrlInput
+                },
+                s3EndpointInput = if (nextBackend == CloudSyncBackend.S3_R2 && cur.s3EndpointInput.isBlank()) {
+                    firstPreset?.defaultEndpoint.orEmpty()
+                } else {
+                    cur.s3EndpointInput
+                },
+            ),
+        )
+    }
+
+    fun applyCloudStoragePreset(presetId: String) {
+        val preset = CloudStoragePresetCatalog.findById(presetId) ?: return
+        val cur = _uiState.value.desktopSync
+        _uiState.value = _uiState.value.copy(
+            desktopSync = cur.copy(
+                selectedCloudCategory = preset.category,
+                selectedCloudPresetId = preset.id,
+                selectedCloudBackend = preset.backend,
+                webDavUrlInput = if (preset.backend == CloudSyncBackend.WEBDAV) preset.defaultEndpoint else cur.webDavUrlInput,
+                s3EndpointInput = if (preset.backend == CloudSyncBackend.S3_R2) preset.defaultEndpoint else cur.s3EndpointInput,
+                s3RegionInput = if (preset.backend == CloudSyncBackend.S3_R2) preset.defaultRegion else cur.s3RegionInput,
+            ),
+        )
+    }
+
+    fun disableCloudSyncNow() {
+        val coord = syncCoordinator ?: return
+        viewModelScope.launch {
+            runCatching { coord.disableCloudSync() }.onSuccess {
+                refresh()
+                _uiState.value = _uiState.value.copy(
+                    desktopSync = _uiState.value.desktopSync.copy(selectedCloudBackend = CloudSyncBackend.NONE),
+                    snackbarMessage = "已关闭云端同步",
+                )
+            }
+        }
+    }
+
+    fun saveCloudConfigAndSync() {
+        val coord = syncCoordinator ?: return
+        val cfg = _uiState.value.desktopSync
+        val effectiveBackend = when (cfg.selectedCloudCategory) {
+            CloudSyncCategory.WEBDAV, CloudSyncCategory.MAINSTREAM_DRIVE -> CloudSyncBackend.WEBDAV
+            CloudSyncCategory.OBJECT_STORAGE -> CloudSyncBackend.S3_R2
+        }
+        viewModelScope.launch {
+            runCatching {
+                when (effectiveBackend) {
+                    CloudSyncBackend.NONE -> coord.disableCloudSync()
+                    CloudSyncBackend.WEBDAV -> coord.configureWebDav(
+                        WebDavConfig(
+                            baseUrl = cfg.webDavUrlInput,
+                            username = cfg.webDavUserInput.trim(),
+                            useBearerAuth = cfg.webDavUseBearer,
+                        ),
+                        rawSecret = cfg.webDavSecretInput.takeIf { it.isNotBlank() },
+                    )
+                    CloudSyncBackend.S3_R2 -> coord.configureS3R2(
+                        S3R2Config(
+                            endpointUrl = cfg.s3EndpointInput,
+                            bucket = cfg.s3BucketInput,
+                            region = cfg.s3RegionInput.ifBlank { "auto" },
+                            accessKeyId = cfg.s3AccessKeyInput,
+                        ),
+                        rawSecretAccessKey = cfg.s3SecretKeyInput.takeIf { it.isNotBlank() },
+                    )
+                }
+            }.onSuccess {
+                refresh()
+                _uiState.value = _uiState.value.copy(
+                    desktopSync = _uiState.value.desktopSync.copy(
+                        selectedCloudBackend = effectiveBackend,
+                        cloudConfigDialogOpen = false,
+                        webDavSecretInput = "",
+                        s3SecretKeyInput = "",
+                    ),
+                )
+                syncAllBooksNow()
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = "保存失败：${err.message ?: "请检查配置"}",
+                )
+            }
+        }
     }
 
     fun saveCloudShardConfig() {

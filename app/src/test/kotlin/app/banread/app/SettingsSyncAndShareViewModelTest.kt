@@ -5,6 +5,8 @@ import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.ui.pdf.PdfReaderViewModel
 import app.banread.app.ui.reader.ReflowReaderViewModel
+import app.banread.app.ui.settings.CloudSyncCategory
+import app.banread.app.ui.settings.DesktopCatalogFilterTab
 import app.banread.app.ui.settings.SettingsViewModel
 import app.banread.model.BcBookManifest
 import app.banread.model.BlockId
@@ -297,6 +299,37 @@ class SettingsSyncAndShareViewModelTest {
         pdfVm.dismissRemoteCursorBanner()
         assertNull(pdfVm.uiState.value.remoteCursorBanner)
         assertEquals(goToCountBefore, pdfReader.goToCalls.size)
+    }
+
+
+    @Test
+    fun `catalog per-tab selectAll and deselectAll plus cloud storage presets work cleanly`() = runTest {
+        val w1 = WorkId("B1001")
+        val w2 = WorkId("B1002")
+        val vm = SettingsViewModel(
+            aiRuntime = AiRuntimeFactory.createInMemory(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+        )
+
+        vm.setDesktopCatalogFilterTab(DesktopCatalogFilterTab.WITH_CACHE)
+        assertEquals(DesktopCatalogFilterTab.WITH_CACHE, vm.uiState.value.desktopSync.catalogFilterTab)
+
+        vm.selectAllCatalogBooks(listOf(w1, w2))
+        assertEquals(setOf(w1, w2), vm.uiState.value.desktopSync.selectedCatalogWorkIds)
+
+        vm.deselectAllCatalogBooks(listOf(w1))
+        assertEquals(setOf(w2), vm.uiState.value.desktopSync.selectedCatalogWorkIds)
+
+        vm.selectCloudCategory(CloudSyncCategory.WEBDAV)
+        vm.applyCloudStoragePreset("jianguoyun")
+        assertEquals(CloudSyncBackend.WEBDAV, vm.uiState.value.desktopSync.selectedCloudBackend)
+        assertTrue(vm.uiState.value.desktopSync.webDavUrlInput.contains("dav.jianguoyun.com"))
+
+        vm.selectCloudCategory(CloudSyncCategory.OBJECT_STORAGE)
+        vm.applyCloudStoragePreset("aliyun_oss")
+        assertEquals(CloudSyncBackend.S3_R2, vm.uiState.value.desktopSync.selectedCloudBackend)
+        assertEquals("cn-hangzhou", vm.uiState.value.desktopSync.s3RegionInput)
     }
 
     private fun writeSampleBcBook(dest: File, uid: String, title: String, bookSourceSha: String) {
