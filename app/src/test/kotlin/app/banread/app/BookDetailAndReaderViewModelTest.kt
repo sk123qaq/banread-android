@@ -373,4 +373,48 @@ class BookDetailAndReaderViewModelTest {
         assertEquals(app.banread.reader.PaginationMode.VERTICAL_SCROLL, prefs.state.value.paginationMode)
         assertEquals(app.banread.reader.PaginationMode.VERTICAL_SCROLL, reader.appliedPaginationModes.last())
     }
+
+    @Test
+    fun `BookDetailViewModel does not mark the first chapter as reading without saved progress`() = runTest {
+        val workId = WorkId("w_fresh_import")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "新导入的书"))
+        }
+        val reader = FakeReaderEngine()
+
+        val vm = BookDetailViewModel(workId, vault, reader, loadTestProfileRegistry())
+
+        val outline = vm.uiState.value.outline
+        assertNotNull(outline)
+        assertTrue(outline!!.bodyChapters.isNotEmpty())
+        assertNull(vm.uiState.value.currentOrdinal)
+    }
+
+    @Test
+    fun `BookDetailViewModel marks the saved cursor chapter as reading when progress exists`() = runTest {
+        val workId = WorkId("w_saved_progress")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "读过的书"))
+        }
+        val reader = FakeReaderEngine().apply {
+            persistedProgressByWork[workId.raw] = app.banread.model.DeviceProgressShard(
+                workId = workId,
+                deviceId = app.banread.model.DeviceId("test-device"),
+                cursor = ReadingAnchor.ReflowCfi(
+                    ordinal = ChapterOrdinal(4),
+                    href = "OEBPS/ch_04.xhtml",
+                    progression = 0.1f,
+                    totalProgression = 0.3f,
+                    cfi = "epubcfi(/6/8!/4/2)",
+                    textQuote = TextQuote("", "第四章正文", ""),
+                    blockId = BlockId("B04"),
+                ),
+                updatedAtEpochMs = 3_000L,
+            )
+        }
+
+        val vm = BookDetailViewModel(workId, vault, reader, loadTestProfileRegistry())
+
+        assertEquals(ChapterOrdinal(4), vm.uiState.value.currentOrdinal)
+    }
 }

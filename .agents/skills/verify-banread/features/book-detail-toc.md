@@ -12,9 +12,8 @@ spine chapter, under notes and front-matter blocks when the book has them).
 - Primary action `继续阅读 →` jumps into the reader (resumes the saved cursor;
   `forceReopen` is false on this path).
 - Chapter list: ordinal `01`..`NN`, chapter title, rough reading time (`约 1
-  分钟`), and a `在读` marker. The marker prefers the saved cursor and falls
-  back to `chapters.firstOrNull { it.kind == "body" }`, so a fresh import already
-  shows `在读` on 第一章 (product behaviour, see Gotchas).
+  分钟`), and a `在读` marker. The marker appears only on the chapter of a
+  saved reading cursor; a freshly imported book has no marker at all.
 - Front/back matter is folded: a collapsed `前置/版权等水章 · N 节` capsule and a
   `全书注释与考据（N）` block appear between the body chapters.
 - Back affordance: content-desc `返回` in the top bar, plus system back.
@@ -45,9 +44,9 @@ $V rdb "select json_extract(cursorJson,'$.href') from reading_progress"
   cover is the clickable region, so address it by `验证之书 封面` (content-desc).
 - The badge text carries the profile engine suffix (`（6+1 视角 ▾）`); assert on
   `正文 3 章` and chapter titles rather than the whole badge string.
-- `在读` is *not* proof that the book was opened: the fallback puts it on the
-  first body chapter right after import. Prove a read with
-  `reading_progress.updatedAtMs`, not with the badge.
+- `在读` requires real saved progress: a fresh import shows no badge, and a
+  badge after `继续阅读`/scrolling marks the saved cursor chapter. Still prove a
+  read with `reading_progress.updatedAtMs`, not with the badge alone.
 - The chapter rows and the `继续阅读 →` button both enter the reader — tapping a
   row opens it at that chapter. The map keeps `继续阅读 →` as primary because it
   also proves cursor resume. A PDF-only work skips this screen entirely and goes
