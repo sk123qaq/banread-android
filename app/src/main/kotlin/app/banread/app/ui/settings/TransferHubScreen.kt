@@ -78,15 +78,26 @@ private data class MultiBookSummary(
     val selectedBooks: List<WorkSummary>,
     val noteOnlyCount: Int,
     val fullBookCount: Int,
-    val totalBytes: Long,
+    val totalBytes: Long?,
 ) {
-    val sizeText: String
+    val sizeText: String?
         get() = formatShareSizeText(totalBytes)
 }
 
-private fun formatShareSizeText(totalBytes: Long): String = when {
-    totalBytes >= 1024L * 1024L -> "%.1f MB".format(totalBytes / (1024.0 * 1024.0))
-    else -> "${maxOf(1L, totalBytes / 1024L)} KB"
+/** 按真实字节数格式化；未知（null/0）时返回 null，让界面省略而不是编数字。 */
+internal fun formatShareSizeText(totalBytes: Long?): String? {
+    if (totalBytes == null || totalBytes <= 0L) return null
+    return when {
+        totalBytes < 1024L -> "$totalBytes B"
+        totalBytes < 1024L * 1024L -> "${oneDecimal(totalBytes / 1024.0)} KB"
+        totalBytes < 1024L * 1024L * 1024L -> "${oneDecimal(totalBytes / (1024.0 * 1024.0))} MB"
+        else -> "${oneDecimal(totalBytes / (1024.0 * 1024.0 * 1024.0))} GB"
+    }
+}
+
+private fun oneDecimal(value: Double): String {
+    val text = String.format(java.util.Locale.ROOT, "%.1f", value)
+    return if (text.endsWith(".0")) text.dropLast(2) else text
 }
 
 /** 当前主书籍（selectedWorkId）按其分享模式估算的体积；云端/局域网单次只分享这一本。 */
@@ -109,7 +120,7 @@ private fun primaryBookLine(sendState: ShareSendDialogState): String? {
         ?: sendState.previewManifest?.takeIf { it.workId == workId }
         ?: return null
     val bytes = primaryBookSizeBytes(sendState) ?: return null
-    return "《${manifest.title}》 · ${formatShareSizeText(bytes)}"
+    return "《${manifest.title}》 · ${formatShareSizeText(bytes) ?: "—"}"
 }
 
 @Composable
@@ -131,7 +142,7 @@ private fun summarizeSelection(
     val selected = mutableListOf<WorkSummary>()
     var noteCount = 0
     var fullCount = 0
-    var totalBytes = 0L
+    var totalBytes: Long? = 0L
     works.forEach { w ->
         val sel = state.bookSelections[w.workId]
         val isSelected = sel?.selected ?: (w.workId == state.selectedWorkId)
@@ -139,16 +150,15 @@ private fun summarizeSelection(
             selected += w
             val manifest = state.bookManifests[w.workId]
                 ?: state.previewManifest?.takeIf { it.workId == w.workId }
-            val compBytes = manifest?.companionSizeBytes ?: 36L * 1024L
-            val bookBytes = manifest?.bookSizeBytes ?: 0L
             val isFull = sel?.mode == BookShareMode.FULL_BOOK
             if (isFull) {
                 fullCount++
-                totalBytes += compBytes + bookBytes
             } else {
                 noteCount++
-                totalBytes += compBytes
             }
+            val bytes = manifest?.let { it.companionSizeBytes + if (isFull) it.bookSizeBytes else 0L }
+            val previous = totalBytes
+            totalBytes = if (previous == null || bytes == null) null else previous + bytes
         }
     }
     return MultiBookSummary(
@@ -469,12 +479,11 @@ internal fun ShareBookPickerPage(
                     val sel = sendState.bookSelections[book.workId]
                         ?: BookShareSelection(selected = book.workId == sendState.selectedWorkId)
                     val manifest = sendState.bookManifests[book.workId]
-                    val compKb = maxOf(1L, (manifest?.companionSizeBytes ?: 36L * 1024L) / 1024L)
-                    val fullBytes = (manifest?.companionSizeBytes ?: 0L) + (manifest?.bookSizeBytes ?: 0L)
-                    val sizeLabel = if (sel.mode == BookShareMode.FULL_BOOK && fullBytes > 0L) {
-                        "%.1f MB".format(fullBytes / (1024.0 * 1024.0))
-                    } else {
-                        "$compKb KB"
+                    val sizeLabel = manifest?.let {
+                        formatShareSizeText(
+                            it.companionSizeBytes +
+                                if (sel.mode == BookShareMode.FULL_BOOK) it.bookSizeBytes else 0L,
+                        )
                     }
 
                     Surface(
@@ -540,11 +549,13 @@ internal fun ShareBookPickerPage(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Text(
-                                        text = sizeLabel,
-                                        color = palette.ink3,
-                                        fontSize = 11.sp,
-                                    )
+                                    if (sizeLabel != null) {
+                                        Text(
+                                            text = sizeLabel,
+                                            color = palette.ink3,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
                                 }
                             }
 
@@ -610,7 +621,10 @@ internal fun ShareBookPickerPage(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "已选 ${summary.selectedBooks.size} 本 · ${summary.sizeText}",
+                            text = buildString {
+                                append("已选 ${summary.selectedBooks.size} 本")
+                                summary.sizeText?.let { append(" · $it") }
+                            },
                             color = palette.ink,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
@@ -689,7 +703,10 @@ private fun BookSummarySelectorCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${summary.noteOnlyCount} 仅资料 · ${summary.fullBookCount} 整书 · ${summary.sizeText}",
+                        text = buildString {
+                            append("${summary.noteOnlyCount} 仅资料 · ${summary.fullBookCount} 整书")
+                            summary.sizeText?.let { append(" · $it") }
+                        },
                         color = palette.ink3,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -1099,7 +1116,7 @@ private fun OfflineShareTabBody(
         ) {
             Text("打包清单", color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Text(
-                text = "$ext · ${summary.sizeText}",
+                text = listOfNotNull(ext, summary.sizeText).joinToString(" · "),
                 color = palette.cinnabar,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -1148,7 +1165,15 @@ private fun OfflineShareTabBody(
     ContentScopeChips(sendState = sendState, onUpdateOptions = onUpdateOptions)
 
     CompactActionButton(
-        label = if (sendState.isBusy) "打包中…" else "导出并分享（${summary.selectedBooks.size} 本 · ${summary.sizeText}）",
+        label = if (sendState.isBusy) {
+            "打包中…"
+        } else {
+            buildString {
+                append("导出并分享（${summary.selectedBooks.size} 本")
+                summary.sizeText?.let { append(" · $it") }
+                append("）")
+            }
+        },
         primary = true,
         enabled = !sendState.isBusy && summary.selectedBooks.isNotEmpty(),
         onClick = onExportOffline,
@@ -1233,7 +1258,7 @@ private fun ScanImportConfirmCard(
 ) {
     val palette = BanReadTheme.palette
     val m = preview.manifest
-    val bookMb = "%.1f".format(m.bookSizeBytes / (1024.0 * 1024.0))
+    val bookSizeText = formatShareSizeText(m.bookSizeBytes)
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = palette.surface,
@@ -1268,9 +1293,9 @@ private fun ScanImportConfirmCard(
             }
             Text(
                 text = if (preview.matchedLocalWorkId != null) {
-                    "✓ 本地已有同书，自动跳过 $bookMb MB 原书，仅合并资料"
+                    "✓ 本地已有同书，自动跳过原书${bookSizeText?.let { "（$it）" }.orEmpty()}，仅合并资料"
                 } else {
-                    "＋ 本地无此书，将导入新书（$bookMb MB）与伴读资料"
+                    "＋ 本地无此书，将导入新书${bookSizeText?.let { "（$it）" }.orEmpty()}与伴读资料"
                 },
                 color = palette.pine,
                 fontSize = 12.sp,
