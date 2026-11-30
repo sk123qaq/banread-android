@@ -18,9 +18,10 @@ LAN QR, a share link, or a `.bcnote` offline bundle, plus the scan side.
   `全部仅资料`, `全部整书+资料`, per-row `仅资料 | 整书+资料`, footer
   `已选 N 本 · …`, `N 本仅资料 · N 本整书`; `确定` is disabled at 0 and the
   empty shelf says `书架暂无可分享书籍`.
-- `扫码`: asks for camera permission on entry (system dialog), and after denial
-  shows the gate `需要相机权限以扫描伴读二维码` + `授权相机`; bottom actions
-  `手电筒 / 相册 / 离线包 / 粘贴链接`.
+- `扫码`: shows the gate `需要相机权限以扫描伴读二维码` + `授权相机`; the
+  system camera dialog appears only after tapping `授权相机`, never on tab
+  entry. After `DON'T ALLOW` the gate stays and `授权相机` opens the dialog
+  again; bottom actions `手电筒 / 相册 / 离线包 / 粘贴链接`.
 - `粘贴链接`: overlay `粘贴链接或选择离线包` with `分享链接`, `6 位配对码（局域网可选）`,
   `选离线包`, `解析连接`.
 - Retry/outbox lists (`执行中`, `重试队列`) only exist while an operation is
@@ -65,13 +66,15 @@ $V files share_exports        # 验证之书_<hash>.bcnote
   row body (the checkbox itself is not addressable by name).
 - `确认/确定` is disabled until a row is selected — `assert "已选 1 本"` before
   tapping it, otherwise the tap does nothing and the run blames the picker.
-- The footer size line is a rough estimate (`1 KB` for a 3 KB book) and does not
-  change per format; assert the `.bcnote` file size instead.
+- Size text is the real byte count of the files in the current format,
+  formatted `B/KB/MB/GB` with one decimal (`3 KB`, `1.5 MB`); it is omitted when
+  the size is unknown instead of showing a placeholder number. Still assert the
+  `.bcnote` file size for the exported artifact.
 - `导出并分享` opens DocumentsUI's own share sheet; `key back` dismisses it, and
   the file is only written after the chooser appears.
-- Camera: the permission dialog appears as soon as the scan tab is shown, before
-  any shutter tap (product finding). Drive both branches — `DON'T ALLOW` →
-  gate, and the gate's `授权相机` → system dialog again.
+- Camera: no system dialog on entering the scan tab; permission is requested
+  only by the gate's `授权相机` tap. Drive both branches — `DON'T ALLOW` →
+  gate stays, and `授权相机` again → system dialog.
 - LAN QR, link export and scan-to-receive all need a peer
   (`verified-unreachable`): `prerequisite` a second device or desktop gateway on
   the same LAN, or a share link handed to another app. Routes tried: QR tab with
