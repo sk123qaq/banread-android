@@ -67,7 +67,7 @@ internal fun CloudSyncConfigPage(
     val palette = BanReadTheme.palette
     val sync = state.syncStatus
     val panel = state.desktopSync
-    val hasStoredSecret = sync?.hasCloudSecret == true
+    val hasStoredSecret = hasStoredSecretFor(panel.selectedCloudCategory, sync)
     val activeBackend = sync?.cloudBackend ?: CloudSyncBackend.NONE
     val activePreset = CloudStoragePresetCatalog.findById(panel.selectedCloudPresetId)
         ?: CloudStoragePresetCatalog.presets.first()

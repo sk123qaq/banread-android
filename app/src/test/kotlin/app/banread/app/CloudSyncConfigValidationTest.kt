@@ -86,11 +86,75 @@ class CloudSyncConfigValidationTest {
 
         val panel = vm.uiState.value.desktopSync
         val endpointError = panel.cloudConfigFieldErrors[CloudConfigFieldKeys.S3_ENDPOINT]
-        assertTrue(endpointError!!.contains("地址格式无效"))
+        assertEquals(
+            "地址需以 http:// 或 https:// 开头并包含主机名：https://<account-id>.r2.cloudflarestorage.com",
+            endpointError,
+        )
+        assertFalse(endpointError!!.contains("无效"))
         assertFalse(endpointError.contains("NetworkOrSyncConflict"))
         assertFalse(endpointError.contains("message="))
         assertNull(panel.cloudConfigFieldErrors[CloudConfigFieldKeys.S3_BUCKET])
         assertNull(vm.uiState.value.snackbarMessage)
+    }
+
+    @Test
+    fun `switching to object storage does not reuse the WebDAV secret`() = runTest {
+        val vm = newVm()
+        vm.selectCloudCategory(CloudSyncCategory.WEBDAV)
+        vm.updateCloudConfigFields {
+            it.copy(
+                webDavUrlInput = "https://dav.example.com/banread",
+                webDavUserInput = "alice",
+                webDavSecretInput = "{{SECRET_cfy4jw2z}}",
+            )
+        }
+        vm.saveCloudShardConfig()
+        assertEquals(CloudSyncBackend.WEBDAV, vm.uiState.value.syncStatus?.cloudBackend)
+        assertTrue(vm.uiState.value.syncStatus?.hasCloudSecret == true)
+
+        vm.selectCloudCategory(CloudSyncCategory.OBJECT_STORAGE)
+        vm.applyCloudStoragePreset("r2")
+        vm.updateCloudConfigFields {
+            it.copy(
+                s3EndpointInput = "https://abc123.r2.cloudflarestorage.com",
+                s3BucketInput = "banread",
+                s3AccessKeyInput = "AKIAEXAMPLE",
+            )
+        }
+
+        vm.saveCloudShardConfig()
+
+        val panel = vm.uiState.value.desktopSync
+        assertEquals("请填写 Secret Key", panel.cloudConfigFieldErrors[CloudConfigFieldKeys.S3_SECRET])
+        assertEquals(CloudSyncBackend.WEBDAV, vm.uiState.value.syncStatus?.cloudBackend)
+    }
+
+    @Test
+    fun `switching to WebDAV does not reuse the object storage secret`() = runTest {
+        val vm = newVm()
+        vm.selectCloudCategory(CloudSyncCategory.OBJECT_STORAGE)
+        vm.applyCloudStoragePreset("r2")
+        vm.updateCloudConfigFields {
+            it.copy(
+                s3EndpointInput = "https://abc123.r2.cloudflarestorage.com",
+                s3BucketInput = "banread",
+                s3AccessKeyInput = "AKIAEXAMPLE",
+                s3SecretKeyInput = "{{SECRET_9t4pcz7n}}",
+            )
+        }
+        vm.saveCloudShardConfig()
+        assertEquals(CloudSyncBackend.S3_R2, vm.uiState.value.syncStatus?.cloudBackend)
+
+        vm.selectCloudCategory(CloudSyncCategory.WEBDAV)
+        vm.updateCloudConfigFields {
+            it.copy(webDavUrlInput = "https://dav.example.com/banread", webDavUserInput = "alice")
+        }
+
+        vm.saveCloudShardConfig()
+
+        val panel = vm.uiState.value.desktopSync
+        assertEquals("请填写密码或令牌", panel.cloudConfigFieldErrors[CloudConfigFieldKeys.WEBDAV_SECRET])
+        assertEquals(CloudSyncBackend.S3_R2, vm.uiState.value.syncStatus?.cloudBackend)
     }
 
     @Test

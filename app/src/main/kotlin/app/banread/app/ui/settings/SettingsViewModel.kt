@@ -201,6 +201,18 @@ internal object CloudConfigFieldKeys {
     const val S3_SECRET = "s3Secret"
 }
 
+internal fun cloudBackendFor(category: CloudSyncCategory): CloudSyncBackend = when (category) {
+    CloudSyncCategory.WEBDAV, CloudSyncCategory.MAINSTREAM_DRIVE -> CloudSyncBackend.WEBDAV
+    CloudSyncCategory.OBJECT_STORAGE -> CloudSyncBackend.S3_R2
+}
+
+/**
+ * 已保存的密钥只属于当时那个 backend：切到另一类后端时不能沿用，
+ * 否则校验会漏掉必填的 secret，直到同步时才失败。
+ */
+internal fun hasStoredSecretFor(category: CloudSyncCategory, status: SyncStatusSnapshot?): Boolean =
+    status != null && status.hasCloudSecret && status.cloudBackend == cloudBackendFor(category)
+
 data class ShareSendDialogState(
     val isOpen: Boolean = false,
     val channel: ShareChannel = ShareChannel.R2_RELAY,
@@ -1118,10 +1130,7 @@ class SettingsViewModel(
     fun saveCloudConfigAndSync() {
         val coord = syncCoordinator ?: return
         val cfg = _uiState.value.desktopSync
-        val effectiveBackend = when (cfg.selectedCloudCategory) {
-            CloudSyncCategory.WEBDAV, CloudSyncCategory.MAINSTREAM_DRIVE -> CloudSyncBackend.WEBDAV
-            CloudSyncCategory.OBJECT_STORAGE -> CloudSyncBackend.S3_R2
-        }
+        val effectiveBackend = cloudBackendFor(cfg.selectedCloudCategory)
         val fieldErrors = validateCloudConfig(cfg)
         if (fieldErrors.isNotEmpty()) {
             _uiState.value = _uiState.value.copy(
@@ -1221,7 +1230,7 @@ class SettingsViewModel(
     /** 必填项按表单顺序校验；地址格式由 coordinator 在必填齐全后校验。 */
     private fun validateCloudConfig(cfg: DesktopSyncPanelState): Map<String, String> {
         val errors = linkedMapOf<String, String>()
-        val hasStoredSecret = _uiState.value.syncStatus?.hasCloudSecret == true
+        val hasStoredSecret = hasStoredSecretFor(cfg.selectedCloudCategory, _uiState.value.syncStatus)
         when (cfg.selectedCloudCategory) {
             CloudSyncCategory.OBJECT_STORAGE -> {
                 if (cfg.s3EndpointInput.isBlank()) {
@@ -1256,11 +1265,7 @@ class SettingsViewModel(
             CloudSyncBackend.NONE -> null
         }
         val fieldErrors = if (endpointField != null && isEndpointFailure(err)) {
-            mapOf(
-                endpointField to "地址格式无效，请使用 http(s):// 并包含主机名：${
-                    userFacingErrorText(err, "请检查地址")
-                }",
-            )
+            mapOf(endpointField to userFacingErrorText(err, "请检查地址"))
         } else {
             emptyMap()
         }

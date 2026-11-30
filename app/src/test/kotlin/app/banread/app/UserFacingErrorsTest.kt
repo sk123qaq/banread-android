@@ -24,7 +24,11 @@ class UserFacingErrorsTest {
 
         assertFalse(text.contains("NetworkOrSyncConflict"))
         assertFalse(text.contains("message="))
-        assertEquals("网络地址无效：https://<account-id>.r2.cloudflarestorage.com", text)
+        assertEquals(
+            "地址需以 http:// 或 https:// 开头并包含主机名：https://<account-id>.r2.cloudflarestorage.com",
+            text,
+        )
+        assertFalse(text.contains("无效"))
     }
 
     @Test

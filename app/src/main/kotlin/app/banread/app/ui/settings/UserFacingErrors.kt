@@ -36,7 +36,9 @@ internal fun friendlyConflictText(message: String): String {
     val detail = message.trim()
     return when {
         detail.startsWith("Invalid URL:") ->
-            "网络地址无效：${detail.removePrefix("Invalid URL:").trim()}"
+            "地址需以 http:// 或 https:// 开头并包含主机名：${
+                detail.removePrefix("Invalid URL:").trim()
+            }"
         detail.startsWith("URL must use http:// or https:// with host:") ->
             "地址需以 http:// 或 https:// 开头并包含主机名：${
                 detail.removePrefix("URL must use http:// or https:// with host:").trim()

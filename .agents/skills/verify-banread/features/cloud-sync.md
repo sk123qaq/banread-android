@@ -20,8 +20,8 @@ and the page flips between `未启用` and `已启用`.
   under its own field (no snackbar): untouched R2 preset with empty `Bucket`
   shows `请填写 Bucket` under `Bucket` and nothing else; after filling
   Bucket/Access Key/Secret Key the placeholder endpoint shows
-  `地址格式无效，请使用 http(s):// 并包含主机名：网络地址无效：https://<account-id>.r2.cloudflarestorage.com`
-  under `Endpoint`. User-facing text never contains `NetworkOrSyncConflict` or
+  `地址需以 http:// 或 https:// 开头并包含主机名：https://<account-id>.r2.cloudflarestorage.com`
+  under `Endpoint` (one layer of wording, no duplicated `无效`). User-facing text never contains `NetworkOrSyncConflict` or
   `message=`; a valid config saves with no field errors.
 - Save on WebDAV → `已启用 WebDAV 分片同步`; the page grows a `关闭云端同步`
   action and the settings row switches to `WebDAV`. Close →
@@ -73,8 +73,12 @@ $V shot B5-cloud-configured
 - `账号` is stored as `username`, the app password as the secret — a saved
   config with `"username": ""` is the expected shape when only the password was
   typed, not a bug.
+- A stored secret belongs to one backend: after saving WebDAV, switching to
+  `对象存储` and leaving `Secret Key` empty reports `请填写 Secret Key` (the
+  `（留空保留）` label disappears too); the reverse switch asks for the WebDAV
+  password again. Only a same-backend save may omit the secret.
 - Validation output is inline and persistent (not a snackbar), attached to the
-  specific field (`请填写 Bucket`, `请填写 Access Key`, `地址格式无效…`); it is
+  specific field (`请填写 Bucket`, `请填写 Access Key`, `地址需以 http:// 或 https:// 开头…`); it is
   plain user text with no `NetworkOrSyncConflict(message=…)` wrapper.
 - Actually uploading a shard needs credentials for 坚果云/Nextcloud/R2 →
   `verified-unreachable` (`prerequisite`: a WebDAV account or R2 bucket + keys;
