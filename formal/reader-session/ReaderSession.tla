@@ -6,27 +6,29 @@
  *
  * Source of truth:
  *   module-reader/src/main/kotlin/app/banread/reader/internal/DefaultReaderEngine.kt
- *   Sync commit: e61e4d99e66774f7e90ccb5561e5c9891d191156
+ *   Sync commit: 13b87a5
  *
- * Every action below names the lines of DefaultReaderEngine.kt it models.
- * One indivisible step in the code is one action here; a step that runs
- * outside `mutex.withLock` is its own action, so another coroutine can run
- * between it and its neighbours, exactly as in the real engine.
+ * Since ca325e3 ("serialize DefaultReaderEngine session lifecycle under
+ * mutex", #14) each public entry point of the engine runs its whole body
+ * inside `mutex.withLock`, and the switch guard and the switch load are in the
+ * same lock hold. One call is therefore one atomic action here: no other
+ * coroutine can run between `rendererPort.load` and the `_activeState` write,
+ * or between the switch guard and the switch load. That is the shape
+ * ReaderSession.cfg describes, and it must PASS.
  *
- * Constants FixOpenAtomic and FixSwitchAtomic exist only to show that the
- * invariants are satisfiable: set them to TRUE to model open() and
- * switchPdfSurface() holding the lock across their post-lock steps. Each
- * switched-on fix keeps its own return step (OpenReturnAtomic), so a settled
- * session can still be reached and the quiescence guards stay meaningful.
- * ReaderSession.cfg leaves both FALSE and describes the code as it is.
+ * CONSTANT Unlocked = TRUE turns those actions back into their pre-ca325e3
+ * shape, where the load, the collector start, and the switch load ran after
+ * the mutex was released. ReaderSessionUnlocked.cfg is the negative control:
+ * the four invariants must fail there, which is what proves they still bite.
+ * Unlocked = TRUE does not describe any commit; it describes the defect shape
+ * ca325e3 removed, and it is kept so the invariants keep a reachable failure.
  *)
 EXTENDS Integers, TLC
 
 CONSTANTS
-    Works,          \* books the user can open, e.g. {"W1", "W2"}
-    Openers,        \* concurrent callers of open()/switchPdfSurface()
-    FixOpenAtomic,  \* TRUE: open() runs its post-lock steps inside the lock
-    FixSwitchAtomic \* TRUE: switchPdfSurface() runs its load inside the lock
+    Works,      \* books the user can open, e.g. {"W1", "W2"}
+    Openers,    \* concurrent callers of open()/switchPdfSurface()/goTo()
+    Unlocked    \* TRUE: pre-ca325e3 shape, post-lock steps outside the mutex
 
 NONE == "NONE"
 Phases == {"IDLE", "LOCKED", "COLLECTING", "LOADED"}
@@ -40,8 +42,8 @@ VARIABLES
     active,       \* WorkIds - _activeState.value.workId (defaults to NONE)
     rendered,     \* WorkIds - book the renderer currently displays
     collector,    \* WorkIds - workId captured by locationCollectorJob
-    badWrite      \* BOOLEAN - latched: goTo() wrote progress while the book
-                  \* it wrote was not the book it was displaying
+    badWrite      \* BOOLEAN - latched: goTo() recorded a position for a book
+                  \* other than the one the renderer displays
 
 vars == <<phase, target, switching, switchTarget,
           active, rendered, collector, badWrite>>
@@ -66,113 +68,135 @@ Init ==
     /\ collector = NONE
     /\ badWrite = FALSE
 
-(* open(): the `mutex.withLock` block at lines 96-152 reads the saved cursor,
- * resolves the initial anchor and writes `_activeState.value = ReaderSessionState(
- * workId = workId, ...)` at line 141. Everything in that block is serialized,
- * so it is one atomic action here. *)
-OpenLock(t, w) ==
-    /\ ~FixOpenAtomic
+(* ---------------------------------------------------------------------------
+ * open(): in the code as it is, the whole body is inside `mutex.withLock`
+ * (109-176) and the call completes before the mutex is released. In one lock
+ * hold it does:
+ *   110      flushPendingProgressInternal()   (writes deferred positions)
+ *   147      rendererPort.load(assetRoot, resolvedInitial)
+ *   160-164  _activeState.value = ReaderSessionState(workId = workId, ...)
+ *   165      startCollectingLocationEvents(workId)
+ *   166      pushStylesToRendererLocked()
+ * Because all of that is serialized, it is a single action here. The code
+ * loads before it writes `_activeState` (comment at 146: "Load before mutating
+ * _activeState or replacing locationCollectorJob so cancellation/failure
+ * leaves no torn state"); atomically the order does not matter for the
+ * invariants below, which only compare the three books once the call settles.
+ * -------------------------------------------------------------------------- *)
+Open(t, w) ==
+    /\ ~Unlocked
+    /\ phase[t] = "IDLE"
+    /\ target' = [target EXCEPT ![t] = w]
+    /\ active' = w
+    /\ rendered' = w
+    /\ collector' = w
+    /\ UNCHANGED <<phase, switching, switchTarget, badWrite>>
+
+(* The pre-ca325e3 shape of open(): the mutex block wrote `_activeState` and
+ * released the lock (old lines 96-152, `_activeState` at 141); the collector
+ * start and the load then ran outside it. Enabled only when Unlocked = TRUE.
+ * Used by ReaderSessionUnlocked.cfg, never by the configs that describe the
+ * current code. *)
+OpenUnlockedLock(t, w) ==
+    /\ Unlocked
     /\ phase[t] = "IDLE"
     /\ target' = [target EXCEPT ![t] = w]
     /\ active' = w
     /\ phase' = [phase EXCEPT ![t] = "LOCKED"]
     /\ UNCHANGED <<switching, switchTarget, rendered, collector, badWrite>>
 
-(* open(): `startCollectingLocationEvents(workId)` at line 154 runs after the
- * mutex is released. It cancels locationCollectorJob and starts a new collector
- * that closes over its own workId (lines 395-401). *)
-OpenStartCollector(t) ==
-    /\ ~FixOpenAtomic
+(* Pre-fix: `startCollectingLocationEvents(workId)`, which cancels the old job
+ * and starts one that closes over its own workId (463-470), ran unlocked. *)
+OpenUnlockedCollector(t) ==
+    /\ Unlocked
     /\ phase[t] = "LOCKED"
     /\ collector' = target[t]
     /\ phase' = [phase EXCEPT ![t] = "COLLECTING"]
     /\ UNCHANGED <<target, switching, switchTarget, active, rendered, badWrite>>
 
-(* open(): `rendererPort.load(assetRoot, initialAnchor)` at line 155, also
- * after the mutex is released, loads the asset root of its own workId. *)
-OpenLoad(t) ==
-    /\ ~FixOpenAtomic
+(* Pre-fix: `rendererPort.load(assetRoot, initialAnchor)` ran unlocked. *)
+OpenUnlockedLoad(t) ==
+    /\ Unlocked
     /\ phase[t] = "COLLECTING"
     /\ rendered' = target[t]
     /\ phase' = [phase EXCEPT ![t] = "LOADED"]
     /\ UNCHANGED <<target, switching, switchTarget, active, collector, badWrite>>
 
-(* open() returns ReaderSessionHandle (lines 161-165). *)
-OpenReturn(t) ==
-    /\ ~FixOpenAtomic
+(* Pre-fix: open() returned its handle after the unlocked steps. *)
+OpenUnlockedReturn(t) ==
+    /\ Unlocked
     /\ phase[t] = "LOADED"
     /\ phase' = [phase EXCEPT ![t] = "IDLE"]
     /\ UNCHANGED <<target, switching, switchTarget,
                   active, rendered, collector, badWrite>>
 
-(* The same three steps as one atomic action: the shape of open() if
- * startCollectingLocationEvents() and rendererPort.load() moved inside the
- * mutex block. Used only by ReaderSessionFixed.cfg. *)
-OpenAtomic(t, w) ==
-    /\ FixOpenAtomic
-    /\ phase[t] = "IDLE"
-    /\ target' = [target EXCEPT ![t] = w]
-    /\ active' = w
-    /\ collector' = w
+(* ---------------------------------------------------------------------------
+ * switchPdfSurface(): the guard, the load and the `_activeState` copy all run
+ * inside one `mutex.withLock` (198-243). It reads `isActive = _activeState
+ * .value.workId == workId` at 201 and, only when that is TRUE, calls
+ * `rendererPort.load` at 214 and copies the new mode/cursor into
+ * `_activeState` at 215-218. So a switch can only render the book it was
+ * given while that book is the active one, and nothing can change `active`
+ * between the test and the load. Modeled as one action, and only for the
+ * active-book branch; the non-active branch (233-241) only writes that book's
+ * progress row and touches nothing the invariants compare.
+ * -------------------------------------------------------------------------- *)
+Switch(t, w) ==
+    /\ ~Unlocked
+    /\ active = w
     /\ rendered' = w
-    /\ phase' = [phase EXCEPT ![t] = "LOADED"]
-    /\ UNCHANGED <<switching, switchTarget, badWrite>>
+    /\ UNCHANGED <<phase, target, switching, switchTarget,
+                  active, collector, badWrite>>
 
-(* open() returns, with the fixed shape. Without this step a fixed open()
- * would stay "LOADED" forever, Quiescent would never hold again, and every
- * quiescence invariant would pass without ever being exercised. *)
-OpenReturnAtomic(t) ==
-    /\ FixOpenAtomic
-    /\ phase[t] = "LOADED"
-    /\ phase' = [phase EXCEPT ![t] = "IDLE"]
-    /\ UNCHANGED <<target, switching, switchTarget,
-                  active, rendered, collector, badWrite>>
-
-Quiescent ==
-    /\ \A t \in Openers : phase[t] = "IDLE"
-    /\ \A t \in Openers : switching[t] = "IDLE"
-
-(* switchPdfSurface(): its `mutex.withLock` block spans lines 187-217. The
- * check at line 219 reads `_activeState.value.workId == workId` without the
- * mutex, and line 220 calls `rendererPort.load(...)`. The guard and the load
- * are two actions, because nothing serializes them. *)
-SwitchCheck(t, w) ==
-    /\ ~FixSwitchAtomic
+(* Pre-ca325e3 shape: the guard at old line 219 read `_activeState` after the
+ * mutex block, and the load at old line 220 ran outside it, so another
+ * coroutine could change `active` in between. Enabled only when
+ * Unlocked = TRUE. *)
+SwitchUnlockedCheck(t, w) ==
+    /\ Unlocked
     /\ switching[t] = "IDLE"
     /\ active = w
     /\ switchTarget' = [switchTarget EXCEPT ![t] = w]
     /\ switching' = [switching EXCEPT ![t] = "CHECKED"]
     /\ UNCHANGED <<phase, target, active, rendered, collector, badWrite>>
 
-SwitchLoad(t) ==
-    /\ ~FixSwitchAtomic
+SwitchUnlockedLoad(t) ==
+    /\ Unlocked
     /\ switching[t] = "CHECKED"
     /\ rendered' = switchTarget[t]
     /\ switching' = [switching EXCEPT ![t] = "IDLE"]
     /\ UNCHANGED <<phase, target, switchTarget, active, collector, badWrite>>
 
-(* Guard and load as one atomic action: the shape of switchPdfSurface() if the
- * load moved inside the mutex block. Used only by ReaderSessionFixed.cfg. *)
-SwitchAtomic(t, w) ==
-    /\ FixSwitchAtomic
-    /\ switching[t] = "IDLE"
-    /\ active = w
-    /\ rendered' = w
-    /\ UNCHANGED <<phase, target, switching, switchTarget, active, collector, badWrite>>
+Quiescent ==
+    /\ \A t \in Openers : phase[t] = "IDLE"
+    /\ \A t \in Openers : switching[t] = "IDLE"
 
-(* goTo(): line 230 reads `_activeState.value.workId`, then line 231 calls
- * applyCursorObservation(activeWorkId, anchor), which writes that book's
- * progress row with the anchor it was given (lines 404-430). The anchor
+(* ---------------------------------------------------------------------------
+ * goTo(): the read of `_activeState.value.workId` (251), the renderer
+ * navigation (252-256) and `applyCursorObservationLocked(activeWorkId,
+ * anchor)` (257) all run inside one `mutex.withLock` (250-258). The anchor
  * describes a position in the book the user is looking at, that is, the book
- * last handed to rendererPort.load (`rendered`); when `active` and `rendered`
- * disagree the write puts one book's position into another book's row.
+ * last handed to `rendererPort.load` (`rendered`); the row it is written to is
+ * the book named `active`. When those disagree the position of one book lands
+ * in another book's row.
+ *
+ * The write is deferred now: `applyCursorObservationLocked` (478-486) returns
+ * unless `active` still names the caller's book, updates the in-memory
+ * cursor, and schedules `scheduleDebouncedProgressPersist` (488-514); the SQLite
+ * row is written later by `flushWorkProgress` (530-556). Row and anchor are
+ * fixed when the write is scheduled, keyed by the same work id, so latching
+ * `badWrite` here still covers the deferred write.
  *
  * Assumption (not enforced by the engine): open() has returned before goTo()
  * runs. Only BookDetailViewModel.kt:145->:163 sequences the two; jump taps
  * (ReflowReaderViewModel.kt:202, PdfReaderViewModel.kt:113) are not gated.
+ * goTo() now blocks on the same mutex as open(), so a jump tap that arrives
+ * mid-open waits for the load instead of racing it; the assumption is kept so
+ * the model still describes the settled-state write.
  *
  * Only goTo()'s write is modeled. Progress writes driven by the location
- * collector (DefaultReaderEngine.kt:398-399 -> 413-421) are not. *)
+ * collector (472-476 -> 478-486) are not.
+ * -------------------------------------------------------------------------- *)
 GoTo ==
     /\ Quiescent
     /\ active # NONE
@@ -180,15 +204,14 @@ GoTo ==
     /\ UNCHANGED <<phase, target, switching, switchTarget, active, rendered, collector>>
 
 Next ==
-    \/ \E t \in Openers, w \in Works : OpenLock(t, w)
-    \/ \E t \in Openers : OpenStartCollector(t)
-    \/ \E t \in Openers : OpenLoad(t)
-    \/ \E t \in Openers : OpenReturn(t)
-    \/ \E t \in Openers : OpenReturnAtomic(t)
-    \/ \E t \in Openers, w \in Works : OpenAtomic(t, w)
-    \/ \E t \in Openers, w \in Works : SwitchCheck(t, w)
-    \/ \E t \in Openers : SwitchLoad(t)
-    \/ \E t \in Openers, w \in Works : SwitchAtomic(t, w)
+    \/ \E t \in Openers, w \in Works : Open(t, w)
+    \/ \E t \in Openers, w \in Works : OpenUnlockedLock(t, w)
+    \/ \E t \in Openers : OpenUnlockedCollector(t)
+    \/ \E t \in Openers : OpenUnlockedLoad(t)
+    \/ \E t \in Openers : OpenUnlockedReturn(t)
+    \/ \E t \in Openers, w \in Works : Switch(t, w)
+    \/ \E t \in Openers, w \in Works : SwitchUnlockedCheck(t, w)
+    \/ \E t \in Openers : SwitchUnlockedLoad(t)
     \/ GoTo
 
 Spec == Init /\ [][Next]_vars
@@ -199,18 +222,23 @@ ActiveSessionMatchesRenderer ==
     Quiescent => active = rendered
 
 (* Property 2: once every in-flight open() has settled, the location collector
- * listens for the book the engine calls active. *)
+ * listens for the book the engine calls active. The collector started at 165
+ * closes over the work id written to `_activeState` at 160 in the same lock
+ * hold, and its writes re-check `active` at 480, so a stale collector drops
+ * its observation instead of recording it. *)
 ActiveSessionMatchesCollector ==
     Quiescent => active = collector
 
-(* Property 4: after switchPdfSurface() has passed the active-work guard at
- * line 219, the engine's active book does not change before the load at
- * line 220 runs. *)
+(* Property 3: after switchPdfSurface() has passed its active-work guard, the
+ * engine's active book does not change before the load runs. In the code as
+ * it is the guard (201) and the load (214) are in one lock hold, so this holds
+ * by construction; it is the regression guard for the Unlocked shape, where
+ * the two steps were at old lines 219 and 220. *)
 SwitchGuardHoldsUntilLoad ==
     \A t \in Openers : switching[t] = "CHECKED" => active = switchTarget[t]
 
-(* Property 3: goTo() writes progress for a book only while that book is the
- * one handed to the renderer — no book's position lands in another book's
+(* Property 4: goTo() records a position for a book only while that book is
+ * the one handed to the renderer — no book's position lands in another book's
  * row. *)
 GoToWriteTargetsDisplayedWork ==
     ~badWrite
