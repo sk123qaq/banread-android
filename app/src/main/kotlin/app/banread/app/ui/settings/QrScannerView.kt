@@ -98,11 +98,7 @@ internal fun QrCameraScannerStage(
         hasCameraPermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
+    // 不自动请求：进入扫码 tab 只是展示授权 gate，用户点「授权相机」才弹系统权限。
 
     LaunchedEffect(cameraRef, torchEnabled) {
         runCatching {

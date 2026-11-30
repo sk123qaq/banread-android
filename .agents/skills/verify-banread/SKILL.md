@@ -1,13 +1,15 @@
 ---
 name: verify-banread
-description: Drive the real BanRead Android app (app.banread.app) on a headless emulator to prove a user-facing feature works — launch, import a book, read, change settings, capture screenshots and on-device database/prefs evidence. Use when asked to verify, screenshot, reproduce, or manually drive BanRead's bookshelf, reader, detail page, settings, or companion sheet.
+description: Drive the real BanRead Android app (app.banread.app) on a headless emulator to prove a user-facing feature works — launch, import a book, read, change settings, manage BYOK models, configure cloud sync, pair a desktop gateway, bundle books offline, capture screenshots and on-device database/prefs evidence. Use when asked to verify, screenshot, reproduce, or manually drive BanRead's bookshelf, reader, detail page, settings stack, or companion sheet.
 ---
 
 # Verify BanRead on an emulator
 
 BanRead is a Compose Android app: bookshelf → book detail → WebView reader, plus
-a settings tab and a companion sheet. Its only intake is a system file picker, so
-verification needs a real file on the device and real taps.
+a `设置` tab that stacks eight subpages (theme/reader prefs, BYOK models, cloud
+sync, desktop gateway, the transfer hub) and a companion sheet. Its main intake
+is a system file picker, so verification needs a real file on the device and
+real taps.
 
 Everything below runs from the repo root. `$V` is the helper:
 
@@ -94,14 +96,25 @@ $V key back                    # back | home | enter | volumeup | volumedown
 $V type "some text"            # adb input text (spaces escaped)
 $V page next                   # reader page turn: taps at 85 % width, mid-height
 $V page prev
-$V tap-at 947 1318             # raw tap for nodes with no text (the prefs switch)
+$V tap-at 937 1046             # raw tap for nodes with no text; re-dump the checkable node's bounds first
 ```
 
 Why exact-first matters: the shelf's empty-state paragraph
 `支持本地导入 EPUB…` contains `导入`, and a partial match taps the paragraph
 instead of the button — the picker never opens and the run looks broken.
 
-Full user paths for the five mapped features are in `features/`. The canonical
+Three habits the settings stack forces on every driver:
+
+- `书架` and `设置` are bottom-nav labels that also appear in top bars, so
+  `back-to 书架` "matches" instantly and does nothing. Switch tabs with
+  `ui tap-last 设置` / `ui tap-last 书架`, and use `$V key back` for subpages.
+- When a text field is focused, `ui.py` still reports the footer button's
+  pre-IME bounds; tapping them types into the field instead (a stray `j` in the
+  model name). `$V key back`, dump again, then `tap-at` the footer.
+- A tap that lands while a sheet or list is still animating is swallowed. Re-tap
+  after `$V ui wait` on a row, or tap twice.
+
+Full user paths for the nine mapped features are in `features/`. The canonical
 happy path — import a fixture book, read it, prove the side effects:
 
 ```bash
@@ -111,9 +124,12 @@ $V wait 验证之书
 $V ui tap "验证之书 封面" --desc
 $V wait "书页详情与目录"
 $V ui tap "继续阅读 →"
-$V ui wait "BanRead Reader Host" --timeout 30
-$V ui wait "河面在三月的夜里解冻" --timeout 30
-$V page next; sleep 2; $V page next; sleep 2
+sleep 3                                      # the a11y tree only gets the chapter overlay
+$V rdb "select json_extract(cursorJson,'$.ordinal') from reading_progress"
+$V page next; sleep 3; $V page next; sleep 3
+$V ui tap "✦ 伴读"
+$V ui tap "✦ 开始生成"
+$V wait "No LLM provider configured"
 ```
 
 `import-local` is plain taps, not a test hook: `导入`, then either the file is
@@ -146,12 +162,16 @@ $V prefs                             # theme=SLATE_NIGHT, volume_key_turn=...
   `chapter_blocks`, `footnotes`) and `banread_reader_v1.db` (`reading_progress`:
   `workId`, `surfaceMode`, `cursorJson`, `updatedAtMs`) through
   `run-as app.banread.app sqlite3` — the app is debuggable.
-- `$V files [path]` lists the private tree (`files/banread/{books,compiled,sync,tmp,works}`).
+- `$V files [path]` lists the private tree. Inside `files/banread/`:
+  `{books,compiled,fonts,share_exports,sync,tmp,works}`; the AI runtime and the
+  key vault are siblings of it, so `$V files ../banread_ai_runtime`
+  (`providers_meta.json`) and `$V files ../banread_byok_vault`.
 - `$V prefs` prints `shared_prefs/banread_app_prefs.xml`
   (`theme`, `volume_key_turn`, `device_id`).
-- The reader is a WebView: its text does reach the a11y tree, but only after the
-  page commits — `wait` on a paragraph string instead of sleeping, and use the
-  screenshot to prove typography, not just text.
+- The reader is a WebView whose **body text never reaches the a11y tree**: a
+  dump shows the chapter overlay (`第二章 守闸人`, `✦ 伴读`) only. Prove content
+  with `$V rdb` plus a screenshot; `wait` on a sentence or on
+  `BanRead Reader Host` hangs forever.
 - Import dedupes by source sha256, so a shelf count only grows with different
   bytes; `reset` between runs that count books.
 

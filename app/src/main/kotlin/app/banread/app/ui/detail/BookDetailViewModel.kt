@@ -71,7 +71,6 @@ class BookDetailViewModel(
                     ?.currentCursor
                     ?.ordinal
                     ?: runCatching { readerEngine.snapshotProgress(workId)?.cursor?.ordinal }.getOrNull()
-                    ?: outline.bodyChapters.firstOrNull()?.ordinal
                 val profileId = outline.readProfileId ?: summary?.readProfileId ?: profileRegistry.defaultReadType
                 val profile = profileRegistry.profileById(profileId)
                 _uiState.value = _uiState.value.copy(

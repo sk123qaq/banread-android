@@ -5,6 +5,8 @@ import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.ui.pdf.PdfReaderViewModel
 import app.banread.app.ui.reader.ReflowReaderViewModel
+import app.banread.app.ui.settings.CloudSyncCategory
+import app.banread.app.ui.settings.DesktopCatalogFilterTab
 import app.banread.app.ui.settings.SettingsViewModel
 import app.banread.model.BcBookManifest
 import app.banread.model.BlockId
@@ -28,6 +30,7 @@ import app.banread.model.WorkId
 import app.banread.sync.CloudSyncBackend
 import app.banread.sync.InMemoryDesktopGatewayAdapter
 import app.banread.sync.InMemoryStateSyncAdapter
+import app.banread.sync.S3R2Config
 import app.banread.sync.ShareChannel
 import app.banread.sync.SyncCoordinatorFactory
 import app.banread.sync.WebDavConfig
@@ -183,6 +186,20 @@ class SettingsSyncAndShareViewModelTest {
         vm.confirmIncomingShareImport()
         assertFalse(vm.uiState.value.shareReceive.isOpen)
         assertTrue(vm.uiState.value.lastShareLog.contains("跳过原书"))
+
+        syncCoord.configureS3R2(
+            S3R2Config(
+                endpointUrl = "https://abc123.r2.cloudflarestorage.com",
+                bucket = "banread",
+                region = "auto",
+                accessKeyId = "{{SECRET_s3ak}}",
+            ),
+            rawSecretAccessKey = "{{SECRET_s3sk}}",
+        )
+        vm.refresh()
+        vm.openCloudSyncPage()
+        assertEquals(CloudSyncCategory.OBJECT_STORAGE, vm.uiState.value.desktopSync.selectedCloudCategory)
+        assertEquals("r2", vm.uiState.value.desktopSync.selectedCloudPresetId)
     }
 
     @Test
@@ -297,6 +314,37 @@ class SettingsSyncAndShareViewModelTest {
         pdfVm.dismissRemoteCursorBanner()
         assertNull(pdfVm.uiState.value.remoteCursorBanner)
         assertEquals(goToCountBefore, pdfReader.goToCalls.size)
+    }
+
+
+    @Test
+    fun `catalog per-tab selectAll and deselectAll plus cloud storage presets work cleanly`() = runTest {
+        val w1 = WorkId("B1001")
+        val w2 = WorkId("B1002")
+        val vm = SettingsViewModel(
+            aiRuntime = AiRuntimeFactory.createInMemory(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+        )
+
+        vm.setDesktopCatalogFilterTab(DesktopCatalogFilterTab.WITH_CACHE)
+        assertEquals(DesktopCatalogFilterTab.WITH_CACHE, vm.uiState.value.desktopSync.catalogFilterTab)
+
+        vm.selectAllCatalogBooks(listOf(w1, w2))
+        assertEquals(setOf(w1, w2), vm.uiState.value.desktopSync.selectedCatalogWorkIds)
+
+        vm.deselectAllCatalogBooks(listOf(w1))
+        assertEquals(setOf(w2), vm.uiState.value.desktopSync.selectedCatalogWorkIds)
+
+        vm.selectCloudCategory(CloudSyncCategory.WEBDAV)
+        vm.applyCloudStoragePreset("jianguoyun")
+        assertEquals(CloudSyncBackend.WEBDAV, vm.uiState.value.desktopSync.selectedCloudBackend)
+        assertTrue(vm.uiState.value.desktopSync.webDavUrlInput.contains("dav.jianguoyun.com"))
+
+        vm.selectCloudCategory(CloudSyncCategory.OBJECT_STORAGE)
+        vm.applyCloudStoragePreset("aliyun_oss")
+        assertEquals(CloudSyncBackend.S3_R2, vm.uiState.value.desktopSync.selectedCloudBackend)
+        assertEquals("cn-hangzhou", vm.uiState.value.desktopSync.s3RegionInput)
     }
 
     private fun writeSampleBcBook(dest: File, uid: String, title: String, bookSourceSha: String) {
