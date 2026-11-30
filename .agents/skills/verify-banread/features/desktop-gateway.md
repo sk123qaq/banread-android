@@ -9,7 +9,7 @@ shards, browse the desktop catalog, run a connection check, unpair.
 - Unpaired page: `扫描桌面二维码`, `粘贴 bc-pair:// 配对链接` field + `连接`,
   and the honest empty state (nothing else renders until a gateway answers).
 - Input validation on the way in: empty submit → `请先粘贴`; a link without a
-  token → `配对失败：NetworkOrSyncConflict(message=配对二维码缺少有效 token 参数)`.
+  token → `配对失败：配对二维码缺少有效 token 参数` (plain sentence).
 - Deep link intake: `adb shell am start -a android.intent.action.VIEW -d
   'bc-pair://v1?base=http://…&token=…' app.banread.app` pairs directly and opens
   the paired home (it does not bounce through settings).
@@ -20,7 +20,7 @@ shards, browse the desktop catalog, run a connection check, unpair.
 - `桌面书目`: snapshot list (`全部`, per-row `拉取`); offline it opens and then
   reports `拉取桌面书目失败`.
 - `连接诊断与配对`: `当前桌面网关` card (url, `● 待检`), `检查连接` →
-  `离线：NetworkOrSyncConflict(message=无法连接桌面网关：Failed to connect to /…:…)`,
+  `离线：无法连接桌面网关：Failed to connect to /…:…`,
   `解除配对`, plus the top `扫码配对 | 链接 / 诊断` bar and a
   `bc-pair://v1?base=http://…` field with `验证并连接`.
 - Persistence: `files/banread/sync/sync_config.json` gains `desktopBaseUrl` and
@@ -75,8 +75,9 @@ $V files sync                         # desktopBaseUrl + desktopPairedAtMs
   `[859,510][1011,636]` at 1080×2400 — re-dump if the layout changes.
 - Parse and health errors render as persistent inline text, not snackbars, so a
   dump a few seconds later still shows them.
-- Error text carries the domain wrapper `NetworkOrSyncConflict(message=…)`; match
-  on the inner sentence.
+- Error text is a plain sentence produced by the shared `userFacingErrorText`
+  helper — no exception class name and no `message=` wrapper; match on the
+  sentence itself.
 - `bc-pair://` parsing is strict (`base` + `token`); a token-less link is the
   cheapest negative case to assert.
 - A real desktop peer is `verified-unreachable`: `prerequisite` a running
