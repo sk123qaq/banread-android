@@ -215,7 +215,7 @@ class ReaderEngineContractTest {
         FrameworkSQLiteOpenHelperFactory().create(config).writableDatabase.close()
 
         val migratedDb = Room.databaseBuilder(context, ReaderDatabase::class.java, dbName)
-            .addMigrations(ReaderDatabase.MIGRATION_1_2)
+            .addMigrations(*ReaderDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {

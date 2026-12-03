@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -98,6 +99,14 @@ internal data class WorkEntity(
 @Entity(
     tableName = "chapters",
     primaryKeys = ["workId", "ordinal"],
+    foreignKeys = [
+        ForeignKey(
+            entity = WorkEntity::class,
+            parentColumns = ["workId"],
+            childColumns = ["workId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
 )
 internal data class ChapterEntity(
     val workId: String,
@@ -118,6 +127,14 @@ internal data class ChapterEntity(
     tableName = "chapter_blocks",
     primaryKeys = ["workId", "ordinal", "blockId"],
     indices = [Index(value = ["workId", "ordinal", "blockIndex"])],
+    foreignKeys = [
+        ForeignKey(
+            entity = WorkEntity::class,
+            parentColumns = ["workId"],
+            childColumns = ["workId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
 )
 internal data class ChapterBlockEntity(
     val workId: String,
@@ -136,6 +153,14 @@ internal data class ChapterBlockEntity(
     tableName = "footnotes",
     primaryKeys = ["workId", "footnoteId"],
     indices = [Index(value = ["workId", "sourceChapterOrdinal"])],
+    foreignKeys = [
+        ForeignKey(
+            entity = WorkEntity::class,
+            parentColumns = ["workId"],
+            childColumns = ["workId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
 )
 internal data class FootnoteEntity(
     val workId: String,
@@ -258,14 +283,16 @@ internal interface LibraryDao {
         ChapterBlockEntity::class,
         FootnoteEntity::class,
     ],
-    version = 3,
-    exportSchema = false,
+    version = 4,
+    exportSchema = true,
 )
 @TypeConverters(LibraryConverters::class)
 internal abstract class LibraryDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
 
     companion object {
+        const val DB_NAME = "banread_library_v1.db"
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE works ADD COLUMN coverWidth INTEGER")
@@ -279,14 +306,131 @@ internal abstract class LibraryDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chapters_new` (
+                        `workId` TEXT NOT NULL,
+                        `ordinal` INTEGER NOT NULL,
+                        `n` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `chapterRole` TEXT NOT NULL,
+                        `merged` INTEGER NOT NULL,
+                        `sourceFilesJson` TEXT NOT NULL,
+                        `chapterContentSha256` TEXT NOT NULL,
+                        `chars` INTEGER NOT NULL,
+                        `blockCount` INTEGER NOT NULL,
+                        `compiledHref` TEXT NOT NULL,
+                        `virtualSplitParentOrdinal` INTEGER,
+                        PRIMARY KEY(`workId`, `ordinal`),
+                        FOREIGN KEY(`workId`) REFERENCES `works`(`workId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `chapters_new` (
+                        `workId`, `ordinal`, `n`, `title`, `chapterRole`, `merged`, `sourceFilesJson`,
+                        `chapterContentSha256`, `chars`, `blockCount`, `compiledHref`, `virtualSplitParentOrdinal`
+                    )
+                    SELECT `workId`, `ordinal`, `n`, `title`, `chapterRole`, `merged`, `sourceFilesJson`,
+                           `chapterContentSha256`, `chars`, `blockCount`, `compiledHref`, `virtualSplitParentOrdinal`
+                    FROM `chapters`
+                    WHERE `workId` IN (SELECT `workId` FROM `works`)
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `chapters`")
+                db.execSQL("ALTER TABLE `chapters_new` RENAME TO `chapters`")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chapter_blocks_new` (
+                        `workId` TEXT NOT NULL,
+                        `ordinal` INTEGER NOT NULL,
+                        `blockId` TEXT NOT NULL,
+                        `blockIndex` INTEGER NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `headingPath` TEXT NOT NULL,
+                        `cleanText` TEXT NOT NULL,
+                        `charStart` INTEGER NOT NULL,
+                        `charEnd` INTEGER NOT NULL,
+                        `locatorJson` TEXT NOT NULL,
+                        PRIMARY KEY(`workId`, `ordinal`, `blockId`),
+                        FOREIGN KEY(`workId`) REFERENCES `works`(`workId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `chapter_blocks_new` (
+                        `workId`, `ordinal`, `blockId`, `blockIndex`, `kind`, `headingPath`,
+                        `cleanText`, `charStart`, `charEnd`, `locatorJson`
+                    )
+                    SELECT `workId`, `ordinal`, `blockId`, `blockIndex`, `kind`, `headingPath`,
+                           `cleanText`, `charStart`, `charEnd`, `locatorJson`
+                    FROM `chapter_blocks`
+                    WHERE `workId` IN (SELECT `workId` FROM `works`)
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `chapter_blocks`")
+                db.execSQL("ALTER TABLE `chapter_blocks_new` RENAME TO `chapter_blocks`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapter_blocks_workId_ordinal_blockIndex` ON `chapter_blocks` (`workId`, `ordinal`, `blockIndex`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `footnotes_new` (
+                        `workId` TEXT NOT NULL,
+                        `footnoteId` TEXT NOT NULL,
+                        `sourceChapterOrdinal` INTEGER NOT NULL,
+                        `sourceBlockId` TEXT NOT NULL,
+                        `marker` TEXT NOT NULL,
+                        `targetChapterOrdinal` INTEGER NOT NULL,
+                        `targetBlockId` TEXT NOT NULL,
+                        `noteText` TEXT NOT NULL,
+                        `isTranslatorOrBib` INTEGER NOT NULL,
+                        PRIMARY KEY(`workId`, `footnoteId`),
+                        FOREIGN KEY(`workId`) REFERENCES `works`(`workId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `footnotes_new` (
+                        `workId`, `footnoteId`, `sourceChapterOrdinal`, `sourceBlockId`, `marker`,
+                        `targetChapterOrdinal`, `targetBlockId`, `noteText`, `isTranslatorOrBib`
+                    )
+                    SELECT `workId`, `footnoteId`, `sourceChapterOrdinal`, `sourceBlockId`, `marker`,
+                           `targetChapterOrdinal`, `targetBlockId`, `noteText`, `isTranslatorOrBib`
+                    FROM `footnotes`
+                    WHERE `workId` IN (SELECT `workId` FROM `works`)
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `footnotes`")
+                db.execSQL("ALTER TABLE `footnotes_new` RENAME TO `footnotes`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_footnotes_workId_sourceChapterOrdinal` ON `footnotes` (`workId`, `sourceChapterOrdinal`)")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+
+        internal fun createPersistentBuilder(
+            context: Context,
+            dbName: String = DB_NAME,
+        ): RoomDatabase.Builder<LibraryDatabase> =
+            Room.databaseBuilder(
+                context.applicationContext ?: context,
+                LibraryDatabase::class.java,
+                dbName,
+            )
+                .addMigrations(*ALL_MIGRATIONS)
+
         fun build(context: Context, allowInMemory: Boolean): LibraryDatabase {
             val builder = if (allowInMemory) {
                 Room.inMemoryDatabaseBuilder(context, LibraryDatabase::class.java)
                     .allowMainThreadQueries()
             } else {
-                Room.databaseBuilder(context, LibraryDatabase::class.java, "banread_library_v1.db")
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration()
+                createPersistentBuilder(context)
             }
             return builder.build()
         }

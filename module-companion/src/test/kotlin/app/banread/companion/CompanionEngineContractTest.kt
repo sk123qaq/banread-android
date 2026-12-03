@@ -785,7 +785,7 @@ class CompanionEngineContractTest {
             .build()
         FrameworkSQLiteOpenHelperFactory().create(migConfig).writableDatabase.close()
         val migratedDb = Room.databaseBuilder(context, CompanionDatabase::class.java, dbName)
-            .addMigrations(CompanionDatabase.MIGRATION_1_2, CompanionDatabase.MIGRATION_2_3)
+            .addMigrations(*CompanionDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {
