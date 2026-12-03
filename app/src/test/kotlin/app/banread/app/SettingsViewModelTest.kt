@@ -227,5 +227,12 @@ class SettingsViewModelTest {
             assertNull(vm.uiState.value.editor.fetchErrorMessage)
         }
         assertEquals(3, listCalls)
+
+        vm.updateEditorEndpoint("https://api.openai.com:0")
+        vm.fetchAvailableModels()
+        assertEquals("Base URL 须以 http:// 或 https:// 开头", vm.uiState.value.editor.fetchErrorMessage)
+        vm.saveByokEditor()
+        assertEquals("Base URL 须以 http:// 或 https:// 开头", vm.uiState.value.editor.validationError)
+        assertEquals(3, listCalls)
     }
 }

@@ -110,45 +110,129 @@ class W14WebViewSecurityTest {
     }
 
     @Test
-    fun `go to anchor escapes css selector injection in block ids`() {
-        val node = File("/home/shike/.local/share/pi-node/current/bin/node")
-        assertTrue("node binary is required at $node", node.canExecute())
+    fun `go to anchor escapes css selector injection through the public bridge`() {
         val script = tempFolder.newFile("bridge_escape_check.js")
         script.writeText(
             """
             const fs = require('fs');
             const vm = require('vm');
             const source = fs.readFileSync(process.argv[2], 'utf8');
-            const startMarker = 'function escapeCssValue(raw)';
-            const start = source.indexOf(startMarker);
-            if (start < 0) { console.error('escapeCssValue missing'); process.exit(2); }
-            let depth = 0, end = -1;
-            for (let i = start; i < source.length; i++) {
-                const ch = source[i];
-                if (ch === '{') depth++;
-                else if (ch === '}' && --depth === 0) { end = i + 1; break; }
-            }
-            const fnText = source.slice(start, end);
             const payload = 'B01"], body[x="1';
-            const plain = vm.runInNewContext('(function(){' + fnText + '; return escapeCssValue;})()', {});
-            const escaped = plain(payload);
-            if (escaped === payload) { console.error('unescaped: ' + escaped); process.exit(3); }
-            if (!escaped.includes('\\')) { console.error('no backslash escape: ' + escaped); process.exit(4); }
-            const withCss = vm.runInNewContext('(function(){' + fnText + '; return escapeCssValue;})()',
-                { CSS: { escape: (s) => 'CSS_ESCAPED(' + s + ')' } });
-            if (withCss(payload) !== 'CSS_ESCAPED(' + payload + ')') { console.error('CSS.escape not used'); process.exit(5); }
-            if (!source.includes("escapeCssValue(anchor.blockId)")) { console.error('goToAnchor not escaped'); process.exit(6); }
-            console.log('ok');
+
+            function makeSandbox(useCssEscape) {
+              const seen = { selectors: [], escapeArgs: [] };
+              const doc = {
+                querySelector(sel) { seen.selectors.push(sel); return null; },
+                getElementById() { return null; },
+                querySelectorAll() { return []; },
+                addEventListener() {},
+                createElement() { return { style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }; },
+                body: { appendChild() {}, getAttribute() { return null; }, style: {} },
+                documentElement: { style: { setProperty() {} } },
+              };
+              const renderer = {
+                setStyles() {},
+                setAttribute() {},
+                addEventListener() {},
+                removeEventListener() {},
+                getContents() { return [{ index: 0, doc }]; },
+                goTo(opts) {
+                  if (opts && typeof opts.anchor === 'function') opts.anchor(doc);
+                  return Promise.resolve();
+                },
+              };
+              class FakeView {
+                constructor() {
+                  this.listeners = {};
+                  this.book = { sections: [{ id: 'OEBPS/ch_01.xhtml' }] };
+                  this.renderer = renderer;
+                  this.style = { setProperty() {} };
+                }
+                addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+                appendChild() {}
+                setAttribute() {}
+                remove() {}
+                open() { return Promise.resolve(); }
+                init() { return Promise.resolve(); }
+                close() {}
+                resolveNavigation() { return null; }
+              }
+              const sandbox = {
+                console,
+                setTimeout: (fn) => setTimeout(fn, 0),
+                clearTimeout,
+                requestAnimationFrame: (fn) => setTimeout(fn, 0),
+                Map, Set, Promise, JSON, Math, RegExp, Date, Number, String, Object, Array,
+                document: {
+                  getElementById: () => ({ appendChild() {} }),
+                  createElement: () => new FakeView(),
+                  addEventListener() {},
+                  body: doc.body,
+                  documentElement: doc.documentElement,
+                },
+                BanReadNative: new Proxy({}, { get: () => () => {} }),
+                Foliate: { EPUB: class { init() { return Promise.resolve({ sections: [{ id: 'OEBPS/ch_01.xhtml' }] }); } } },
+              };
+              sandbox.window = sandbox;
+              sandbox.innerWidth = 800;
+              sandbox.innerHeight = 600;
+              sandbox.devicePixelRatio = 1;
+              sandbox.navigator = { userAgent: 'w14-test' };
+              sandbox.globalThis = sandbox;
+              if (useCssEscape) {
+                sandbox.CSS = {
+                  escape(str) {
+                    seen.escapeArgs.push(String(str));
+                    return 'ESC(' + String(str).replace(/[^A-Za-z0-9_-]/g, '_') + ')';
+                  },
+                };
+              }
+              vm.createContext(sandbox);
+              vm.runInContext(source, sandbox, { filename: 'reader_bridge.js' });
+              return { bridge: sandbox.BanReadBridge, seen };
+            }
+
+            (async () => {
+              const withCss = makeSandbox(true);
+              await withCss.bridge.openBook('https://appassets.androidplatform.net/books/B_W14/');
+              await withCss.bridge.goToAnchor(JSON.stringify({ ordinal: 1, blockId: payload }), 0);
+              if (withCss.seen.escapeArgs.length === 0) { console.error('CSS.escape was not used'); process.exit(3); }
+              if (withCss.seen.escapeArgs[0] !== payload) { console.error('CSS.escape got: ' + withCss.seen.escapeArgs[0]); process.exit(4); }
+              const escapedSelector = withCss.seen.selectors[0] || '';
+              if (escapedSelector.indexOf('ESC(') < 0) { console.error('selector was not escaped: ' + escapedSelector); process.exit(5); }
+              if (escapedSelector.indexOf('body[x=') >= 0) { console.error('injected attribute survived: ' + escapedSelector); process.exit(6); }
+
+              const plain = makeSandbox(false);
+              await plain.bridge.openBook('https://appassets.androidplatform.net/books/B_W14/');
+              await plain.bridge.goToAnchor(JSON.stringify({ ordinal: 1, blockId: payload }), 0);
+              const rawSelector = plain.seen.selectors[0] || '';
+              if (!/\\"/.test(rawSelector)) { console.error('quote was not escaped: ' + rawSelector); process.exit(7); }
+              const expected = '[data-block-id="B01\\"\\], body\\[x=\\"1"]';
+              if (rawSelector !== expected) { console.error('unexpected escaping: ' + rawSelector); process.exit(8); }
+              if (rawSelector.indexOf('body[x="1') >= 0) { console.error('injected attribute present: ' + rawSelector); process.exit(9); }
+              console.log('ok');
+            })().catch((err) => { console.error(err && err.stack ? err.stack : err); process.exit(10); });
             """.trimIndent(),
         )
         val process = ProcessBuilder(
-            node.absolutePath,
+            "node",
             script.absolutePath,
             assetFile("reader/reader_bridge.js").absolutePath,
         ).redirectErrorStream(true).start()
         val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
         assertEquals(output, 0, process.waitFor())
         assertTrue(output, output.contains("ok"))
+    }
+
+    @Test
+    fun `app asset host with a non standard port is blocked`() {
+        val webView = attach()
+        val client = Shadows.shadowOf(webView).webViewClient
+
+        assertTrue(client.shouldOverrideUrlLoading(webView, request("https://appassets.androidplatform.net:8443/reader/reader_host.html")))
+        val response = client.shouldInterceptRequest(webView, request("https://appassets.androidplatform.net:8443/reader/reader_host.html"))
+        assertNotNull(response)
+        assertEquals(403, response!!.statusCode)
     }
 
     private fun assetFile(relative: String): File {

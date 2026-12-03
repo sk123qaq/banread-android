@@ -170,6 +170,25 @@ class W14AiSecurityTest {
     }
 
     @Test
+    fun `cleartext redirect rejection is not retried by the streaming client`() = runTest {
+        RedirectServer().use { server ->
+            val events = OpenAiCompatAdapter(
+                client = HttpStreamingSupport.defaultClient(),
+                retryDelayBaseMs = 10L,
+                maxRetries = 3,
+            ).stream(
+                server.startUrl,
+                "sk-test",
+                LlmPromptRequest(systemPrompt = "sys", userPrompt = "hello"),
+            ).toList()
+
+            assertEquals(1, events.size)
+            assertTrue(events.first() is LlmStreamEvent.Failed)
+            assertEquals(1, server.hits.get())
+        }
+    }
+
+    @Test
     fun `delete snapshot restores within ttl and expires once ttl has passed`() = runTest {
         val runtime = runtime(ttlMs = 80L)
         runtime.saveProviderConfig(config(), "sk-plaintext")
@@ -194,6 +213,7 @@ class W14AiSecurityTest {
     }
 
     private class RedirectServer : Closeable {
+        val hits = AtomicInteger()
         private val running = AtomicBoolean(true)
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val thread = Thread {
@@ -216,6 +236,7 @@ class W14AiSecurityTest {
         }
 
         private fun handle(client: Socket) {
+            hits.incrementAndGet()
             client.soTimeout = 5_000
             val input = BufferedInputStream(client.getInputStream())
             val out = BufferedOutputStream(client.getOutputStream())

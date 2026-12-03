@@ -3,6 +3,7 @@ package app.banread.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.net.Uri
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
@@ -287,7 +288,7 @@ class FoliateWebAdapter(
                 request: WebResourceRequest?,
             ): Boolean {
                 val url = request?.url ?: return true
-                return !(url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN)
+                return !isAllowedAppAssetUrl(url)
             }
 
             override fun shouldInterceptRequest(
@@ -296,15 +297,21 @@ class FoliateWebAdapter(
             ): WebResourceResponse? {
                 val url = request?.url ?: return forbiddenResponse()
                 return when {
-                    url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN ->
+                    isAllowedAppAssetUrl(url) ->
                         assetLoader.shouldInterceptRequest(url) ?: forbiddenResponse()
-                    url.scheme == "blob" || url.scheme == "data" -> null
+                    url.scheme.equals("blob", ignoreCase = true) ||
+                        url.scheme.equals("data", ignoreCase = true) -> null
                     else -> forbiddenResponse()
                 }
             }
         }
         webView.loadUrl(HOST_PAGE_URL)
     }
+
+    private fun isAllowedAppAssetUrl(url: Uri): Boolean =
+        url.scheme.equals("https", ignoreCase = true) &&
+            url.host.equals(WebViewAssetLoader.DEFAULT_DOMAIN, ignoreCase = true) &&
+            (url.port == -1 || url.port == 443)
 
     private fun forbiddenResponse(): WebResourceResponse = WebResourceResponse(
         "text/plain",

@@ -1798,19 +1798,18 @@ class SettingsViewModel(
         internal fun validateByokEndpoint(endpoint: String): String? {
             val clean = endpoint.trim()
             if (clean.isEmpty()) return "Base URL 不能为空"
-            val parsed = runCatching { URI(clean) }.getOrNull()
-            val scheme = parsed?.scheme?.lowercase()
-            val host = parsed?.host
-            if (parsed == null || (scheme != "http" && scheme != "https") || host.isNullOrBlank()) {
-                return "Base URL 须以 http:// 或 https:// 开头"
+            return try {
+                EndpointUrlPolicy.normalizeHttpBaseUrl(clean)
+                null
+            } catch (ex: AppFailureException) {
+                val message = ex.message.orEmpty()
+                if (message.contains("Public endpoint must use https://")) {
+                    val host = runCatching { URI(clean).host }.getOrNull().orEmpty()
+                    "公网地址必须使用 https://（$host）"
+                } else {
+                    "Base URL 须以 http:// 或 https:// 开头"
+                }
             }
-            if (parsed.rawAuthority?.endsWith(":") == true || parsed.port > 65535) {
-                return "Base URL 须以 http:// 或 https:// 开头"
-            }
-            if (scheme == "http" && !EndpointUrlPolicy.isPrivateOrLoopbackHost(host)) {
-                return "公网地址必须使用 https://（$host）"
-            }
-            return null
         }
 
         fun presetsByGroup(): Map<ProviderPresetGroup, List<ProviderPreset>> = mapOf(

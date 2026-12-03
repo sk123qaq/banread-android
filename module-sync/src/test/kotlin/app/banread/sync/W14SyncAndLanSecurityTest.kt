@@ -35,6 +35,7 @@ import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -43,6 +44,8 @@ import java.net.URL
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
@@ -188,14 +191,19 @@ class W14SyncAndLanSecurityTest {
     @Test
     fun `webdav shard reads are bounded at the red line`() = runTest {
         StreamingServer(totalBytes = 64L * 1024L * 1024L).use { server ->
+            val vault = InMemorySecretVaultAdapter()
+            vault.putSecret("webdav_alias", "pass")
             val adapter = WebDavShardAdapter(
                 config = WebDavConfig(baseUrl = server.baseUrl),
-                secretVault = InMemorySecretVaultAdapter(),
+                secretVault = vault,
                 secretAlias = "webdav_alias",
             )
             val error = runCatching { adapter.getShard("notes/B0001/dev1.jsonl") }.exceptionOrNull()
             assertTrue("unexpected $error", error is AppFailureException)
-            assertTrue(server.writtenBytes.get() < 8L * 1024L * 1024L)
+            assertTrue(error!!.message!!.contains("exceeds"))
+            val written = server.writtenBytes.get()
+            assertTrue("server wrote $written bytes", written > 0L)
+            assertTrue("server wrote $written bytes", written < 8L * 1024L * 1024L)
         }
     }
 
@@ -215,6 +223,8 @@ class W14SyncAndLanSecurityTest {
             )
             val error = runCatching { adapter.getShard("notes/B0001/dev1.jsonl") }.exceptionOrNull()
             assertTrue("unexpected $error", error is AppFailureException)
+            assertTrue(error!!.message!!.contains("exceeds"))
+            assertTrue("server wrote ${server.writtenBytes.get()} bytes", server.writtenBytes.get() > 0L)
             assertTrue(
                 "server wrote ${server.writtenBytes.get()} bytes",
                 server.writtenBytes.get() < 32L * 1024L * 1024L,
@@ -237,6 +247,66 @@ class W14SyncAndLanSecurityTest {
     }
 
     @Test
+    fun `offline package with an oversized share manifest is rejected early`() = runTest {
+        val share = createShare()
+        val packageFile = tempFolder.newFile("huge_${System.nanoTime()}.bcnote")
+        ZipOutputStream(FileOutputStream(packageFile)).use { zos ->
+            zos.putNextEntry(ZipEntry("share_manifest.json"))
+            zos.write(ByteArray(3 * 1024 * 1024) { 'x'.code.toByte() })
+            zos.closeEntry()
+        }
+
+        val result = share.previewIncomingShare(packageFile.absolutePath)
+        assertTrue(result.isFailure)
+        val error = result.exceptionOrNull() as AppFailureException
+        assertTrue(error.message!!.contains("exceeds"))
+    }
+
+    @Test
+    fun `r2 relay upload never follows a 302 into an internal address`() = runTest {
+        val (share, vault) = createShareWithVault()
+        val epub = buildMinimalEpub(tempFolder.newFile("r2_${System.nanoTime()}.epub"))
+        val workId = vault.importLocalBook(epub.absolutePath).getOrThrow().workId
+
+        InternalProbeServer().use { probe ->
+            RedirectRelayServer(probe.url).use { relay ->
+                share.configureR2Relay(relay.baseUrl, uploadToken = "token")
+                val result = share.sendViaR2Relay(workId, ShareScopeSelection())
+                assertTrue(result.isFailure)
+                assertTrue(
+                    result.exceptionOrNull()!!.message,
+                    result.exceptionOrNull()!!.message!!.contains("禁止跟随 HTTP 重定向"),
+                )
+                assertEquals(0, probe.hits.get())
+            }
+        }
+    }
+
+    private fun buildMinimalEpub(dest: File): File {
+        ZipOutputStream(FileOutputStream(dest)).use { zos ->
+            zos.putNextEntry(ZipEntry("mimetype"))
+            zos.write("application/epub+zip".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("META-INF/container.xml"))
+            zos.write(
+                """<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""".toByteArray(),
+            )
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("OEBPS/content.opf"))
+            zos.write(
+                """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>W14</dc:title><dc:creator>Author</dc:creator></metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>""".toByteArray(),
+            )
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("OEBPS/ch1.xhtml"))
+            zos.write(
+                """<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>1</title></head><body><p>hello</p></body></html>""".toByteArray(),
+            )
+            zos.closeEntry()
+        }
+        return dest
+    }
+
+    @Test
     fun `r2 manifest 302 to an internal address is never followed`() = runTest {
         val share = createShare()
         InternalProbeServer().use { probe ->
@@ -251,7 +321,9 @@ class W14SyncAndLanSecurityTest {
         }
     }
 
-    private fun createShare(): ShareCoordinator {
+    private fun createShare(): ShareCoordinator = createShareWithVault().first
+
+    private fun createShareWithVault(): Pair<ShareCoordinator, app.banread.model.LibraryVault> {
         val root = tempFolder.newFolder("peer_${System.nanoTime()}")
         val vault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true)
             .also { closeables += it as Closeable }
@@ -262,9 +334,10 @@ class W14SyncAndLanSecurityTest {
             vault, AiRuntimeFactory.createInMemory(configDir = File(root, "ai")), registry, null, context, root,
             allowInMemoryDb = true,
         ).also { closeables += it as Closeable }
-        return SyncCoordinatorFactory.createShareCoordinator(
+        val share = SyncCoordinatorFactory.createShareCoordinator(
             context, root, vault, reader, companion, InMemorySecretVaultAdapter(), DeviceId("w14-device"),
         ).also { closeables += it }
+        return share to vault
     }
 
     private fun rawExchange(port: Int, request: String): String {

@@ -720,7 +720,7 @@ class ShareCoordinator internal constructor(
         url: String,
         headers: Map<String, String>,
         maxBytes: Int = ShardRedLineGuard.MAX_SHARD_BYTES,
-        client: OkHttpClient = httpClient,
+        client: OkHttpClient = r2HttpClient,
     ): ByteArray {
         val req = Request.Builder()
             .url(url)
@@ -754,22 +754,24 @@ class ShareCoordinator internal constructor(
             .get()
             .build()
         val response = try {
-            httpClient.newCall(req).execute()
+            r2HttpClient.newCall(req).execute()
         } catch (ex: IOException) {
             throw AppFailureException(AppFailure.NetworkOrSyncConflict("局域网传输中断：${ex.message ?: "IO error"}"))
         }
         response.use { resp ->
-            if (resp.code in 300..399) {
-                throw AppFailureException(AppFailure.NetworkOrSyncConflict("禁止跟随 HTTP 重定向 (HTTP ${resp.code})"))
-            }
             if (!resp.isSuccessful) {
                 throw AppFailureException(AppFailure.NetworkOrSyncConflict("下载原书失败 (HTTP ${resp.code})"))
             }
             val body = resp.body ?: throw AppFailureException(AppFailure.NetworkOrSyncConflict("Empty book response"))
-            body.byteStream().use { input ->
-                FileOutputStream(dest).use { out ->
-                    ShardRedLineGuard.copyStreamBounded(input, out, MAX_OFFLINE_BOOK_BYTES, url)
+            try {
+                body.byteStream().use { input ->
+                    FileOutputStream(dest).use { out ->
+                        ShardRedLineGuard.copyStreamBounded(input, out, MAX_OFFLINE_BOOK_BYTES, url)
+                    }
                 }
+            } catch (ex: Throwable) {
+                dest.delete()
+                throw ex
             }
         }
     }

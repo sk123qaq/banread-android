@@ -229,7 +229,11 @@ internal object LocalBookInspector {
                     if (images.size >= maxImageCount) {
                         throw archiveLimitFailure("image count exceeds $maxImageCount")
                     }
-                    val imageBytes = readBoundedBytes(zip.getInputStream(entry), maxImageBytes)
+                    val remainingImageBudget = maxTotalImageBytes - totalImageBytes
+                    if (remainingImageBudget <= 0L) {
+                        throw archiveLimitFailure("total image size exceeds $maxTotalImageBytes bytes")
+                    }
+                    val imageBytes = readBoundedBytes(zip.getInputStream(entry), minOf(maxImageBytes, remainingImageBudget))
                         ?: throw archiveLimitFailure("image size exceeds $maxImageBytes bytes ($path)")
                     totalImageBytes += imageBytes.size
                     if (totalImageBytes > maxTotalImageBytes) {
@@ -1158,7 +1162,8 @@ internal object LocalBookInspector {
             val exthFlags = r0.getInt(128)
             if ((exthFlags and 0x40) != 0) {
                 val exthStartL = 16L + mobiHeaderLenL
-                if (exthStartL + 12L <= r0Len.toLong() &&
+                if (mobiHeaderLenL >= 0L &&
+                    exthStartL + 12L <= r0Len.toLong() &&
                     String(bytes, r0Start + exthStartL.toInt(), 4, Charsets.US_ASCII) == "EXTH"
                 ) {
                     val exthStart = exthStartL.toInt()

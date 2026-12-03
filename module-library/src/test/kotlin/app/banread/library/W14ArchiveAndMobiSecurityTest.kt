@@ -90,6 +90,8 @@ class W14ArchiveAndMobiSecurityTest {
         val cases = listOf(
             mobi(fullNameOffset = Int.MAX_VALUE, fullNameLen = Int.MAX_VALUE),
             mobi(mobiHeaderLen = Int.MAX_VALUE, exthFlags = 0x40),
+            mobi(mobiHeaderLen = -100, exthFlags = 0x40),
+            mobi(mobiHeaderLen = Int.MIN_VALUE, exthFlags = 0x40),
             mobi(mobiHeaderLen = 100, exthFlags = 0x40, exthCount = 1, recLen = Int.MAX_VALUE),
             mobi(mobiHeaderLen = Int.MAX_VALUE, exthFlags = 0x40, exthCount = Int.MAX_VALUE, recLen = Int.MAX_VALUE),
         )

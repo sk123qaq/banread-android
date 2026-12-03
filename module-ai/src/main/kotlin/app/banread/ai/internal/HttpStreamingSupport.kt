@@ -255,7 +255,8 @@ internal object HttpStreamingSupport {
                         response?.close()
 
                         if (!emittedAnyDelta.get() && attempt < maxRetries &&
-                            (isRetryableStatus(code) || (code == null && t is IOException))
+                            (isRetryableStatus(code) ||
+                                (code == null && t is IOException && t !is java.net.ProtocolException))
                         ) {
                             retryDelayMs = computeBackoffMs(attempt, retryAfter, retryDelayBaseMs)
                             close()
@@ -415,7 +416,7 @@ internal object HttpStreamingSupport {
                 call.cancel()
                 throw ce
             } catch (ex: IOException) {
-                if (!emittedAny && attempt < maxRetries) {
+                if (!emittedAny && attempt < maxRetries && ex !is java.net.ProtocolException) {
                     retryDelayMs = computeBackoffMs(attempt, null, retryDelayBaseMs)
                 } else {
                     failedEvent = LlmStreamEvent.Failed(
