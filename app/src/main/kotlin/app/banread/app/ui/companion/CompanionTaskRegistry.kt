@@ -114,29 +114,45 @@ internal class CompanionTaskRegistry(private val maxSlots: Int = DEFAULT_MAX_SLO
     fun isRunning(key: CompanionTaskKey): Boolean = key in running
 
     @Synchronized
-    fun appendThinking(key: CompanionTaskKey, delta: String) {
+    fun appendThinking(key: CompanionTaskKey, delta: String, job: Job? = null) {
+        if (job != null && jobs[key] !== job) return
         val runningSlot = slots[key] as? CompanionToolSlot.Running ?: return
         slots[key] = runningSlot.copy(thinking = runningSlot.thinking + delta)
     }
 
     @Synchronized
-    fun appendMarkdown(key: CompanionTaskKey, delta: String) {
+    fun appendMarkdown(key: CompanionTaskKey, delta: String, job: Job? = null) {
+        if (job != null && jobs[key] !== job) return
         val runningSlot = slots[key] as? CompanionToolSlot.Running ?: return
         slots[key] = runningSlot.copy(markdown = runningSlot.markdown + delta)
     }
 
     @Synchronized
-    fun ready(key: CompanionTaskKey, artifact: AuditedArtifact, isStale: Boolean = false) {
+    fun ready(
+        key: CompanionTaskKey,
+        artifact: AuditedArtifact,
+        isStale: Boolean = false,
+        job: Job? = null,
+    ): Boolean {
+        if (job != null && jobs[key] !== job) return false
         slots[key] = CompanionToolSlot.Ready(artifact, isStale)
+        return true
     }
 
     @Synchronized
-    fun failed(key: CompanionTaskKey, failure: AppFailure) {
+    fun failed(key: CompanionTaskKey, failure: AppFailure, job: Job? = null): Boolean {
+        if (job != null && jobs[key] !== job) return false
         slots[key] = CompanionToolSlot.Failed(failure)
+        return true
     }
 
     @Synchronized
-    fun finishOrMarkFailed(key: CompanionTaskKey, fallbackFailure: AppFailure): Boolean {
+    fun finishOrMarkFailed(
+        key: CompanionTaskKey,
+        fallbackFailure: AppFailure,
+        job: Job? = null,
+    ): Boolean {
+        if (job != null && jobs[key] !== job) return false
         running.remove(key)
         jobs.remove(key)
         if (slots[key] is CompanionToolSlot.Running) {

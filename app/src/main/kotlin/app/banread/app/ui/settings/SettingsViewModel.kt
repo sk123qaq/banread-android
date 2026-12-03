@@ -23,6 +23,7 @@ import app.banread.model.ProviderPresetCatalog
 import app.banread.model.ProviderPresetGroup
 import app.banread.model.ProviderSummary
 import app.banread.model.ReaderTheme
+import app.banread.model.ReaderEngine
 import app.banread.model.ThinkingLevel
 import app.banread.model.WorkId
 import app.banread.model.WorkSummary
@@ -270,6 +271,7 @@ class SettingsViewModel(
     private val syncCoordinator: DefaultSyncCoordinator? = null,
     private val shareCoordinator: ShareCoordinator? = null,
     private val libraryVault: LibraryVault? = null,
+    private val readerEngine: ReaderEngine? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -696,6 +698,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             fm.importFont(sourceUri).fold(
                 onSuccess = { reg ->
+                    readerEngine?.invalidateFontCache()
                     val fonts = fm.listFonts()
                     _uiState.value = _uiState.value.copy(
                         customFonts = fonts,
@@ -1830,6 +1833,7 @@ class SettingsViewModel(
             syncCoordinator: DefaultSyncCoordinator? = null,
             shareCoordinator: ShareCoordinator? = null,
             libraryVault: LibraryVault? = null,
+            readerEngine: ReaderEngine? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1840,6 +1844,7 @@ class SettingsViewModel(
                     syncCoordinator = syncCoordinator,
                     shareCoordinator = shareCoordinator,
                     libraryVault = libraryVault,
+                    readerEngine = readerEngine,
                 ) as T
         }
     }

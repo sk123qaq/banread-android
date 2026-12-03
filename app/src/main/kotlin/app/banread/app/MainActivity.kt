@@ -5,6 +5,7 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -23,7 +24,10 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
@@ -64,6 +68,67 @@ sealed interface BanReadRoute {
     data class ReflowReader(val workId: WorkId, val forceReopen: Boolean = false) : BanReadRoute
     data class PdfReader(val workId: WorkId) : BanReadRoute
 }
+
+internal fun BanReadRoute.encodeForSave(): String = when (this) {
+    BanReadRoute.Bookshelf -> "bookshelf"
+    BanReadRoute.Settings -> "settings"
+    is BanReadRoute.BookDetail -> "detail|${workId.raw}"
+    is BanReadRoute.ReflowReader -> "reflow|${workId.raw}|${if (forceReopen) 1 else 0}"
+    is BanReadRoute.PdfReader -> "pdf|${workId.raw}"
+}
+
+internal fun decodeBanReadRoute(encoded: String): BanReadRoute? {
+    if (encoded == "bookshelf") return BanReadRoute.Bookshelf
+    if (encoded == "settings") return BanReadRoute.Settings
+    val parts = encoded.split('|', limit = 2)
+    if (parts.size != 2 || parts[1].isEmpty()) return null
+    return when (parts[0]) {
+        "detail" -> BanReadRoute.BookDetail(WorkId(parts[1]))
+        "pdf" -> BanReadRoute.PdfReader(WorkId(parts[1]))
+        "reflow" -> {
+            val payload = parts[1]
+            val flagSeparator = payload.lastIndexOf('|')
+            if (flagSeparator <= 0) return null
+            BanReadRoute.ReflowReader(
+                workId = WorkId(payload.substring(0, flagSeparator)),
+                forceReopen = payload.substring(flagSeparator + 1) == "1",
+            )
+        }
+        else -> null
+    }
+}
+
+internal const val NAV_DEDUPE_WINDOW_MS = 750L
+
+internal class NavigationDedupe(private val windowMs: Long = NAV_DEDUPE_WINDOW_MS) {
+    private var lastRoute: BanReadRoute? = null
+    private var lastAtMs = 0L
+
+    fun shouldNavigate(route: BanReadRoute, nowMs: Long): Boolean {
+        val duplicate = route == lastRoute && nowMs - lastAtMs in 0 until windowMs
+        if (!duplicate) {
+            lastRoute = route
+            lastAtMs = nowMs
+        }
+        return !duplicate
+    }
+
+    // Backing out (or returning to the shelf) makes the same target legal again right away; without
+    // this a re-open inside the window would be swallowed as a double tap.
+    fun reset() {
+        lastRoute = null
+        lastAtMs = 0L
+    }
+}
+
+internal val banReadBackStackSaver = listSaver<SnapshotStateList<BanReadRoute>, String>(
+    save = { stack -> stack.map { it.encodeForSave() } },
+    restore = { encoded ->
+        val restored = encoded.mapNotNull { decodeBanReadRoute(it) }
+        val routes = restored.ifEmpty { listOf(BanReadRoute.Bookshelf) }
+        mutableStateListOf<BanReadRoute>().apply { addAll(routes) }
+    },
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -178,10 +243,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (volumeKeyPager.onKeyDown(keyCode)) {
+        if (volumeKeyPager.onKeyDown(keyCode, event?.repeatCount ?: 0)) {
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (volumeKeyPager.onKeyUp(keyCode)) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 }
 
@@ -208,7 +280,10 @@ private fun BanReadAppRoot(
         onNext: (() -> Unit)?,
     ) -> Unit,
 ) {
-    val backStack = remember { mutableStateListOf<BanReadRoute>(BanReadRoute.Bookshelf) }
+    val backStack = rememberSaveable(saver = banReadBackStackSaver) {
+        mutableStateListOf<BanReadRoute>(BanReadRoute.Bookshelf)
+    }
+    val navigationDedupe = remember { NavigationDedupe() }
     val currentRoute = backStack.last()
     val context = LocalContext.current
 
@@ -229,7 +304,7 @@ private fun BanReadAppRoot(
         }
     }
 
-    var companionActivated by remember { mutableStateOf(false) }
+    var companionActivated by rememberSaveable { mutableStateOf(false) }
     var pendingCompanionOpen by remember { mutableStateOf<PendingCompanionOpenRequest?>(null) }
     val companionVm: CompanionViewModel? = if (companionActivated) {
         viewModel(
@@ -265,9 +340,14 @@ private fun BanReadAppRoot(
     }
 
     fun navigateTo(route: BanReadRoute) {
+        if (backStack.lastOrNull() == route) return
+        if (!navigationDedupe.shouldNavigate(route, SystemClock.elapsedRealtime())) {
+            return
+        }
         if (route == BanReadRoute.Bookshelf) {
             backStack.clear()
             backStack.add(BanReadRoute.Bookshelf)
+            navigationDedupe.reset()
         } else {
             backStack.add(route)
         }
@@ -276,6 +356,7 @@ private fun BanReadAppRoot(
     fun popBack() {
         if (backStack.size > 1) {
             backStack.removeAt(backStack.lastIndex)
+            navigationDedupe.reset()
         }
     }
 
@@ -357,6 +438,7 @@ private fun BanReadAppRoot(
                         syncCoordinator = container.syncCoordinator,
                         shareCoordinator = container.shareCoordinator,
                         libraryVault = loadedDeps.first,
+                        readerEngine = container.reflowReaderEngine,
                     ),
                 )
                 LaunchedEffect(incomingExternalPayload) {

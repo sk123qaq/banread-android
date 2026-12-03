@@ -40,6 +40,8 @@ class WebViewVizHost(
     private var lastRenderedTheme: ReaderTheme? = null
     private var viewportMode: VizViewportMode = VizViewportMode.COMPACT
 
+    internal fun currentViewportMode(): VizViewportMode = synchronized(lock) { viewportMode }
+
     override fun attachWebView(hostCallback: (VizHostEvent) -> Unit) {
         this.hostCallback = hostCallback
         webViewPool.setMessageHandler(::onRawBridgeMessage)
@@ -112,6 +114,7 @@ class WebViewVizHost(
             pendingRender = null
             lastRenderedArtifact = null
             lastRenderedTheme = null
+            viewportMode = VizViewportMode.COMPACT
         }
         hostCallback = null
         webViewPool.setMessageHandler(null)

@@ -61,6 +61,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.banread.app.ui.theme.BanReadTheme
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @Composable
 internal fun QrCameraScannerStage(
@@ -85,9 +88,9 @@ internal fun QrCameraScannerStage(
     }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    var scannerDisposed by remember { mutableStateOf(false) }
-    var lastDecodedPayload by remember { mutableStateOf<String?>(null) }
-    var lastDecodedAtMs by remember { mutableStateOf(0L) }
+    val scannerDisposed = remember { AtomicBoolean(false) }
+    val lastDecodedPayload = remember { AtomicReference<String?>(null) }
+    val lastDecodedAtMs = remember { AtomicLong(0L) }
 
     val latestPaused by rememberUpdatedState(paused)
     val latestOnQrDetected by rememberUpdatedState(onQrDetected)
@@ -111,7 +114,7 @@ internal fun QrCameraScannerStage(
         onDispose {
             // 相机绑定的是 Activity 生命周期而非本组合，离开扫码界面必须显式解绑，
             // 否则相机在其他界面继续打开（耗电/占用相机）。
-            scannerDisposed = true
+            scannerDisposed.set(true)
             runCatching { cameraProviderRef?.unbindAll() }
             cameraRef = null
             cameraProviderRef = null
@@ -135,7 +138,7 @@ internal fun QrCameraScannerStage(
                     providerFuture.addListener(
                         {
                             runCatching {
-                                if (scannerDisposed) return@runCatching
+                                if (scannerDisposed.get()) return@runCatching
                                 val provider = providerFuture.get()
                                 cameraProviderRef = provider
                                 val preview = Preview.Builder().build().also {
@@ -151,9 +154,9 @@ internal fun QrCameraScannerStage(
                                                     val decoded = decodeQrFromImageProxy(imageProxy)
                                                     if (!decoded.isNullOrBlank()) {
                                                         val now = System.currentTimeMillis()
-                                                        if (decoded != lastDecodedPayload || now - lastDecodedAtMs > 2_500L) {
-                                                            lastDecodedPayload = decoded
-                                                            lastDecodedAtMs = now
+                                                        if (decoded != lastDecodedPayload.get() || now - lastDecodedAtMs.get() > 2_500L) {
+                                                            lastDecodedPayload.set(decoded)
+                                                            lastDecodedAtMs.set(now)
                                                             previewView.post {
                                                                 latestOnQrDetected(decoded)
                                                             }

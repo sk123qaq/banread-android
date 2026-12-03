@@ -45,6 +45,7 @@ class CompanionAndPdfViewModelTest {
         val companion = FakeCompanionEngine(registry)
 
         val vm = CompanionViewModel(companion, vault, reader, registry, vizHost)
+        vm.bindVizHost()
         var jumpedSignalCount = 0
         vm.openSheet(
             workId = workId,

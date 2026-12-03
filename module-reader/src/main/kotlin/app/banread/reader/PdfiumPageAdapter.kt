@@ -11,6 +11,7 @@ import app.banread.model.NormalizedRect
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReadingAnchor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+
+/**
+ * 构造 [PdfRenderer] 失败时必须关闭已打开的 [ParcelFileDescriptor]，否则每次加载都会泄漏一个文件描述符。
+ */
+internal fun <T> ParcelFileDescriptor.closingOnFailure(block: (ParcelFileDescriptor) -> T): T =
+    try {
+        block(this)
+    } catch (e: Throwable) {
+        runCatching { close() }
+        throw e
+    }
 
 /**
  * Native fixed-layout PDF [BookRendererPort] backed by Android's built-in [PdfRenderer].
@@ -51,7 +63,7 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
                 if (pdfFile.isFile) {
                     runCatching {
                         val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                        val renderer = PdfRenderer(pfd)
+                        val renderer = pfd.closingOnFailure { PdfRenderer(it) }
                         fileDescriptor = pfd
                         pdfRenderer = renderer
                     }
@@ -74,6 +86,12 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
     }
 
     override suspend fun navigate(anchor: ReadingAnchor) {
+        mutex.withLock {
+            navigateLocked(anchor)
+        }
+    }
+
+    private fun navigateLocked(anchor: ReadingAnchor) {
         val targetPage = when (anchor) {
             is ReadingAnchor.PdfPage -> anchor.pageIndex
             else -> (anchor.ordinal.value - 1).coerceAtLeast(0)
@@ -137,19 +155,23 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
     }
 
     suspend fun nextPage() {
-        val current = _viewportState.value
-        val maxPage = maxOf(0, current.pageCount - 1)
-        if (current.pageIndex < maxPage) {
-            val next = current.pageIndex + 1
-            navigate(ReadingAnchor.PdfPage(ChapterOrdinal(next + 1), next, emptyList()))
+        mutex.withLock {
+            val current = _viewportState.value
+            val maxPage = maxOf(0, current.pageCount - 1)
+            if (current.pageIndex < maxPage) {
+                val next = current.pageIndex + 1
+                navigateLocked(ReadingAnchor.PdfPage(ChapterOrdinal(next + 1), next, emptyList()))
+            }
         }
     }
 
     suspend fun prevPage() {
-        val current = _viewportState.value
-        if (current.pageIndex > 0) {
-            val prev = current.pageIndex - 1
-            navigate(ReadingAnchor.PdfPage(ChapterOrdinal(prev + 1), prev, emptyList()))
+        mutex.withLock {
+            val current = _viewportState.value
+            if (current.pageIndex > 0) {
+                val prev = current.pageIndex - 1
+                navigateLocked(ReadingAnchor.PdfPage(ChapterOrdinal(prev + 1), prev, emptyList()))
+            }
         }
     }
 
@@ -185,7 +207,9 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
     }
 
     override fun close() {
-        closeLocked()
+        runBlocking {
+            mutex.withLock { closeLocked() }
+        }
     }
 
     private fun closeLocked() {

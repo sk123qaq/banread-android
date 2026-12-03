@@ -8,6 +8,8 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import app.banread.ai.AiRuntimeFactory
 import app.banread.companion.internal.CompanionDatabase
+import app.banread.companion.internal.PromptCatalog
+import app.banread.companion.internal.RoomCompanionEngine
 import app.banread.library.LibraryVaultFactory
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
@@ -840,6 +842,126 @@ class CompanionEngineContractTest {
         val pin = engine.listPinnedBlocks(imported.workId, ch3).single { it.blockId == BlockId("B02") }
         val explain = pin.tools.single { it.toolId == ToolId("explain") }
         assertEquals("红蜡封缄", explain.selectedText)
+    }
+
+
+    @Test
+    fun `askScannedRegion routes to the configured default vision provider instead of the text companion`() = runTest {
+        val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0051.bcbook"), uid = "B0051")
+        val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
+        val ai = AiRuntimeFactory.createInMemory(
+            configDir = tempFolder.newFolder("ai_meta_vision_routing"),
+            providerAdapters = mapOf(ProviderKind.OPENAI_COMPAT to fakeLlm),
+        )
+        ai.saveProviderConfig(
+            ProviderConfig(
+                id = "scripted-text",
+                displayName = "Text Only",
+                kind = ProviderKind.OPENAI_COMPAT,
+                endpoint = "https://fake.local",
+                modelId = "text-model",
+                capabilities = ProviderCapabilities(
+                    supportsJsonSchema = true,
+                    supportsVision = false,
+                    contextWindow = 32_000,
+                ),
+                isDefaultCompanion = true,
+            ),
+            rawApiKey = "text-key",
+        )
+        ai.saveProviderConfig(
+            ProviderConfig(
+                id = "scripted-vision",
+                displayName = "Vision",
+                kind = ProviderKind.OPENAI_COMPAT,
+                endpoint = "https://fake.local",
+                modelId = "vision-model",
+                capabilities = ProviderCapabilities(
+                    supportsJsonSchema = true,
+                    supportsVision = true,
+                    contextWindow = 32_000,
+                ),
+                isDefaultVision = true,
+            ),
+            rawApiKey = "vision-key",
+        )
+        val engine = CompanionEngineFactory.create(
+            libraryVault = libraryVault,
+            aiRuntime = ai,
+            profileRegistry = profileRegistry,
+            syncCoordinator = null,
+            context = context,
+            filesRoot = filesRoot,
+            allowInMemoryDb = true,
+        ).also { created -> (created as? Closeable)?.let { closeables += it } }
+
+        fakeLlm.enqueueResponse("图中右上角为几何三角推导 `[原文]`。")
+        val events = engine.askScannedRegion(
+            workId = imported.workId,
+            pageIndex = 4,
+            pngBytes = byteArrayOf(1, 2, 3),
+            question = "解释右上角图示",
+        ).toList()
+
+        assertTrue(events.last() is CompanionEvent.Done)
+        assertEquals("scripted-vision", fakeLlm.recordedRequests.single().providerId)
+    }
+
+    @Test
+    fun `corrupt cache json is evicted and regenerated while force refresh keeps the pinned flag`() = runTest {
+        val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0052.bcbook"), uid = "B0052")
+        val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
+        val ai = createRuntimeAndConfigure()
+        val db = Room.inMemoryDatabaseBuilder(context, CompanionDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val engine = RoomCompanionEngine(
+            libraryVault = libraryVault,
+            aiRuntime = ai,
+            profileRegistry = profileRegistry,
+            syncCoordinator = null,
+            db = db,
+            ownsDatabase = true,
+        )
+        try {
+            val dao = db.companionDao()
+            val tool = ToolId("relation_graph")
+            val scopeKey = "full_book"
+            fun response(caption: String) =
+                """{"blueprint":"relation_graph","caption":"$caption","reading_note":"引导","summary":"摘要","data":{"nodes":[{"id":"P1","role":"protagonist","label":"主角","blocks":["B01"],"source":"原文"}],"edges":[]}}"""
+
+            fakeLlm.enqueueResponse(response("首次生成"))
+            val first = engine.runTool(
+                CompanionRequest(imported.workId, tool, ToolScope.FullBook),
+            ).toList()
+            assertTrue(first.last() is CompanionEvent.Done)
+            val cached = dao.getExactResult(imported.workId.raw, scopeKey, tool.raw, PromptCatalog.PROMPT_VERSION)
+            assertNotNull(cached)
+            assertFalse(cached!!.isPinned)
+
+            dao.upsertResult(cached.copy(isPinned = true))
+            fakeLlm.enqueueResponse(response("强制刷新"))
+            val refreshed = engine.runTool(
+                CompanionRequest(imported.workId, tool, ToolScope.FullBook, forceRefresh = true),
+            ).toList()
+            assertTrue(refreshed.last() is CompanionEvent.Done)
+            val pinnedAfterRefresh = dao.getExactResult(imported.workId.raw, scopeKey, tool.raw, PromptCatalog.PROMPT_VERSION)
+            assertTrue(pinnedAfterRefresh!!.isPinned)
+            assertTrue(pinnedAfterRefresh.artifactJson.contains("强制刷新"))
+
+            dao.upsertResult(pinnedAfterRefresh.copy(artifactJson = "{ this is not valid json"))
+            fakeLlm.enqueueResponse(response("自愈重建"))
+            val healed = engine.runTool(
+                CompanionRequest(imported.workId, tool, ToolScope.FullBook),
+            ).toList()
+            assertTrue(healed.last() is CompanionEvent.Done)
+            val rebuilt = dao.getExactResult(imported.workId.raw, scopeKey, tool.raw, PromptCatalog.PROMPT_VERSION)
+            assertTrue(rebuilt!!.artifactJson.contains("自愈重建"))
+            assertTrue(rebuilt.isPinned)
+            assertEquals(3, fakeLlm.recordedRequests.size)
+        } finally {
+            engine.close()
+        }
     }
 
     private class ScriptedLlmFakeAdapter : LlmProviderPort {

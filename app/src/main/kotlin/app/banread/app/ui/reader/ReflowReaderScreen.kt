@@ -56,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -154,6 +155,11 @@ fun ReflowReaderScreen(
         viewModel.clearStatusBanner()
     }
 
+    DisposableEffect(viewModel) {
+        viewModel.onSurfaceAttached()
+        onDispose { viewModel.onSurfaceDetached() }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -184,11 +190,12 @@ fun ReflowReaderScreen(
                 .navigationBarsPadding()
                 .padding(top = 30.dp, bottom = 64.dp),
             factory = { ctx ->
-                foliateWebAdapter.acquireWebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    setOnTouchListener(tapListener)
-                    readerWebViewRef.set(this)
-                }
+                val webView = foliateWebAdapter.acquireWebView(ctx)
+                webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                webView.setOnTouchListener(tapListener)
+                readerWebViewRef.set(webView)
+                currentViewModel.onWebViewAttached(System.identityHashCode(webView))
+                webView
             },
             update = { webView ->
                 webView.setOnTouchListener(tapListener)

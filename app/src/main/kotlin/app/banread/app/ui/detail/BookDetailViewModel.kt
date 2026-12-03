@@ -17,6 +17,7 @@ import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,7 @@ class BookDetailViewModel(
 
     private val deduplicatedProfiles = profileRegistry.profiles.distinctBy { it.readType }
     private var refreshJob: Job? = null
+    private var navigationJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         BookDetailUiState(
@@ -117,17 +119,17 @@ class BookDetailViewModel(
     }
 
     fun onContinueReadingClicked() {
-        val summary = _uiState.value.summary
-        val mode = if (summary != null && ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
-            ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
-        ) {
-            ReadingSurfaceMode.PDF_FIXED
-        } else {
-            ReadingSurfaceMode.REFLOWABLE
-        }
-        viewModelScope.launch {
-            readerEngine.open(workId, mode)
-            _uiState.value = _uiState.value.copy(pendingNavigationMode = mode)
+        val mode = resolveReaderMode()
+        if (navigationJob?.isActive == true) return
+        navigationJob = viewModelScope.launch {
+            try {
+                readerEngine.open(workId, mode)
+                _uiState.value = _uiState.value.copy(pendingNavigationMode = mode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(errorMessage = e.message ?: "无法打开阅读界面")
+            }
         }
     }
 
@@ -136,38 +138,49 @@ class BookDetailViewModel(
     }
 
     private fun jumpToOrdinal(ordinal: ChapterOrdinal) {
+        val mode = resolveReaderMode()
+        if (navigationJob?.isActive == true) return
+        navigationJob = viewModelScope.launch {
+            try {
+                readerEngine.open(workId, mode)
+                val anchor = runCatching {
+                    libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
+                }.getOrElse {
+                    if (mode == ReadingSurfaceMode.PDF_FIXED) {
+                        ReadingAnchor.PdfPage(ordinal = ordinal, pageIndex = (ordinal.value - 1).coerceAtLeast(0), normalizedBoxes = emptyList())
+                    } else {
+                        ReadingAnchor.ReflowCfi(
+                            ordinal = ordinal,
+                            href = "OEBPS/ch_${ordinal.twoDigit()}.xhtml",
+                            progression = 0f,
+                            totalProgression = 0f,
+                            cfi = "",
+                            textQuote = TextQuote("", "", ""),
+                            blockId = null,
+                        )
+                    }
+                }
+                readerEngine.goTo(anchor)
+                _uiState.value = _uiState.value.copy(
+                    currentOrdinal = ordinal,
+                    pendingNavigationMode = mode,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(errorMessage = e.message ?: "无法打开阅读界面")
+            }
+        }
+    }
+
+    private fun resolveReaderMode(): ReadingSurfaceMode {
         val summary = _uiState.value.summary
-        val mode = if (summary != null && ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
+        return if (summary != null && ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
             ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
         ) {
             ReadingSurfaceMode.PDF_FIXED
         } else {
             ReadingSurfaceMode.REFLOWABLE
-        }
-        viewModelScope.launch {
-            readerEngine.open(workId, mode)
-            val anchor = runCatching {
-                libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
-            }.getOrElse {
-                if (mode == ReadingSurfaceMode.PDF_FIXED) {
-                    ReadingAnchor.PdfPage(ordinal = ordinal, pageIndex = (ordinal.value - 1).coerceAtLeast(0), normalizedBoxes = emptyList())
-                } else {
-                    ReadingAnchor.ReflowCfi(
-                        ordinal = ordinal,
-                        href = "OEBPS/ch_${ordinal.twoDigit()}.xhtml",
-                        progression = 0f,
-                        totalProgression = 0f,
-                        cfi = "",
-                        textQuote = TextQuote("", "", ""),
-                        blockId = null,
-                    )
-                }
-            }
-            readerEngine.goTo(anchor)
-            _uiState.value = _uiState.value.copy(
-                currentOrdinal = ordinal,
-                pendingNavigationMode = mode,
-            )
         }
     }
 

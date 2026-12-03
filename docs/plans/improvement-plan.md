@@ -75,7 +75,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 |---|---|---|---|---|---|---|
 | `W1-1` | Wave 1 | P0 数据防丢与配置一致性修复（删原文件 / 双配置覆盖 / 备份崩溃 / 删书残留） | 无 | 2～3h | 无 | `[x] DONE (7667dab, 2026-12-03)` |
 | `W1-2` | Wave 1 | Room 数据库迁移安全加固（`exportSchema` / 去破坏性迁移 / 主键修复 / 级联删除） | 无 | 2～3h | 无 | `[x] DONE (f646769, 2026-12-03)` |
-| `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[ ] TODO` |
+| `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[x] DONE (c8abb4d, 2026-12-03)` |
 | `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[ ] TODO` |
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[ ] TODO` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
@@ -290,16 +290,16 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W1-3` Activity 旋转重建、跨端路由与并发稳定性修复
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
+#### [x] `W1-3` Activity 旋转重建、跨端路由与并发稳定性修复
+- **状态**：`[x] DONE` (c8abb4d, 2026-12-03) ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
 - **要改的文件与内容**：
-  - [ ] 修复旋转/后台重建丢路由与黑屏：
+  - [x] 修复旋转/后台重建丢路由与黑屏：
     - `app/src/main/kotlin/app/banread/app/MainActivity.kt:211-232` 将 `backStack`（实现 `Parcelable` 路由表）与 `companionActivated` 改用 `rememberSaveable`；在 `BookDetailScreen`/`ReflowReaderScreen` 点击跳转增加防双击去重（`MainActivity.kt:272`、`BookDetailViewModel.kt:128-131`）。
     - `app/src/main/kotlin/app/banread/app/ui/settings/SettingsScreen.kt:108-111` 的 `subPage`、`transferTab` 等改用 `rememberSaveable`。
     - `module-viz/src/main/kotlin/app/banread/viz/WebViewVizHost.kt:41, 109-121` 在 `release()` 时重置 `viewportMode`，且将 `CompanionViewModel.kt:116-134` 的 `vizHostController.attachWebView` 回调绑定从 `ViewModel.init` 移至 Compose `DisposableEffect`（Activity 重建后自动重绑，不丢跳段/全屏回调）。
     - `app/src/main/kotlin/app/banread/app/ui/reader/ReflowReaderViewModel.kt:163, 189` 与 `PdfReaderViewModel.kt:85`：检测 WebView 实例重建时强制 re-hydrate 当前位置，且 `readerEngine.open(...)` 包裹异常捕获，向 UI 暴露可读错误态而非闪退。
-  - [ ] 修复 PDF VLM 模型路由忽略 `defaultVisionId`：`module-companion/src/main/kotlin/app/banread/companion/internal/RoomCompanionEngine.kt:334-361` 的 `askScannedRegion` 优先选择 `isDefaultVision`（或透传 `providerId = null` 交由 `DefaultAiRuntime.kt:429-432` 自动路由视觉模型）。
-  - [ ] 修复任务竞争、PDF 句柄泄漏与锁缺失：
+  - [x] 修复 PDF VLM 模型路由忽略 `defaultVisionId`：`module-companion/src/main/kotlin/app/banread/companion/internal/RoomCompanionEngine.kt:334-361` 的 `askScannedRegion` 优先选择 `isDefaultVision`（或透传 `providerId = null` 交由 `DefaultAiRuntime.kt:429-432` 自动路由视觉模型）。
+  - [x] 修复任务竞争、PDF 句柄泄漏与锁缺失：
     - `app/src/main/kotlin/app/banread/app/ui/companion/CompanionTaskRegistry.kt:98-147` 与 `CompanionViewModel.kt:352-397`：`finishOrMarkFailed` 校验当前活跃 `Job` 身份，防止暂停后立即重启时旧协程误杀新任务。
     - `RoomCompanionEngine.kt:107, 218`：缓存 JSON 反序列化失败时删坏缓存并降级重生成；`forceRefresh` 时保留原有 `isPinned` 标记。
     - `module-reader/src/main/kotlin/app/banread/reader/PdfiumPageAdapter.kt:53-57, 76-91, 187-196`：`PdfRenderer(pfd)` 失败时关闭 `pfd`；`close()` 与 `navigate()` 全程受 `mutex` 保护。
@@ -307,9 +307,9 @@ export ANDROID_HOME=/home/shike/Android/Sdk
     - `module-reader/src/main/kotlin/app/banread/reader/internal/DefaultReaderEngine.kt:306-328, 449-458, 597-626`：`saveAnnotation` 加 `mutex` 锁并在 `activeState.workId == workId` 时才调用 `rendererPort.renderDecorations`；`migrateWorkState` 事务化并同步更新 `_activeState`；`close()` 落盘切换至 `ioDispatcher`；同步跑通 TLA+ 校验。
     - 顺手清理单点 Bug：`QrScannerView.kt:88-166` 将分析线程状态改为线程安全原子变量；`SettingsScreen.kt:171-185` 单文件 `ACTION_SEND` 补充 `clipData` 授权；`MainActivity.kt:180-185` + `VolumeKeyPager.kt` 拦截 `onKeyUp` 并防长按连翻；`SettingsViewModel.kt:694` 导入字体后调用 `invalidateFontCache()`；`FoliateWebAdapter.kt:190-209, 265-276` 修复 `releaseToPool` 异步顺序并重置 `baseContext = appContext` 防 Activity 内存泄漏；`ShareCoordinator.kt:162-202` 加锁管理 LAN 服务生命周期并在 TTL 到期时清理 `activeLanSession`。
 - **验收与测试**：
-  - [ ] 运行 `./formal/reader-session/run-tlc.sh` 全部配置通过（无违规状态）。
-  - [ ] 新增单元/Robolectric 测试验证：VLM 双模型路由、TaskRegistry 暂停重开竞争、`PdfiumPageAdapter` 并发开关、Activity 重建后 `WebViewVizHost` 回调有效性。
-  - [ ] 跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - [x] 运行 `./formal/reader-session/run-tlc.sh` 全部配置通过（无违规状态）：`ReaderSession.cfg` 75 states generated / 11 distinct，`No error has been found`；`ReaderSessionCore.cfg` 5 / 2，`No error`；`ReaderSessionUnlocked.cfg` 按设计在 `SwitchGuardHoldsUntilLoad` 报违规（exit 12，负向对照）。
+  - [x] 新增单元/Robolectric 测试验证：VLM 双模型路由、TaskRegistry 暂停重开竞争与快速完成不残留 running、旧 Job 无法改写重启后的槽位、`PdfiumPageAdapter` 并发开关与句柄关闭、Activity 重建后 `WebViewVizHost` 回调有效性、路由栈/双击去重与返回后重进、`DefaultReaderEngine` 批注锁与迁移、LAN 会话 TTL 清理、读者页首帧不重复 open 与重建 rehydrate、池化 WebView 延迟 retire 拦截与 Activity 上下文释放。
+  - [x] 跑通 `./gradlew :core-model:test testDebugUnitTest`：exit 0，289 tests / 0 failed / 0 skipped（含 `CommentHygieneGuardTest`）；`./gradlew :app:assembleDebug` exit 0。
 
 ---
 
