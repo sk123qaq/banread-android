@@ -193,41 +193,42 @@ class FoliateWebAdapter(
     }
 
     fun releaseToPool(webView: WebView) {
-        try {
-            val resetScript =
-                "window.BanReadBridge && window.BanReadBridge.resetTransientState && window.BanReadBridge.resetTransientState();"
-            val detachEpoch: Long
-            val shouldReset: Boolean
-            synchronized(stateLock) {
-                shouldReset = (rendererState as? RendererState.Attached)?.webView === webView && pooledBridgeReady
-                if ((rendererState as? RendererState.Attached)?.webView === webView) {
-                    rendererState = RendererState.Detached()
-                }
-                detachEpoch = attachmentEpoch
+        val resetScript =
+            "window.BanReadBridge && window.BanReadBridge.resetTransientState && window.BanReadBridge.resetTransientState();"
+        val detachEpoch: Long
+        val shouldReset: Boolean
+        synchronized(stateLock) {
+            shouldReset = (rendererState as? RendererState.Attached)?.webView === webView && pooledBridgeReady
+            if ((rendererState as? RendererState.Attached)?.webView === webView) {
+                rendererState = RendererState.Detached()
             }
-            // Reset and detach must happen in that order on the main thread, and only while the view is
-            // still unused: if the pool handed it out again, the new screen owns its page state.
-            val retire = Runnable {
-                val stillPooled = synchronized(stateLock) {
-                    pooledWebView === webView &&
-                        rendererState is RendererState.Detached &&
-                        attachmentEpoch == detachEpoch
-                }
-                if (stillPooled) {
+            detachEpoch = attachmentEpoch
+        }
+        // Reset and detach must happen in that order on the main thread, and only while the view is
+        // still unused: if the pool handed it out again, the new screen owns its page state and its
+        // Activity context, so neither the page nor baseContext may be touched.
+        val retire = Runnable {
+            val stillPooled = synchronized(stateLock) {
+                pooledWebView === webView &&
+                    rendererState is RendererState.Detached &&
+                    attachmentEpoch == detachEpoch
+            }
+            if (stillPooled) {
+                try {
                     webView.setOnTouchListener(null)
                     if (shouldReset) {
                         webView.evaluateJavascript(resetScript, null)
                     }
                     (webView.parent as? ViewGroup)?.removeView(webView)
+                } finally {
+                    contextWrapper.baseContext = appContext
                 }
             }
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                retire.run()
-            } else {
-                mainHandler.post(retire)
-            }
-        } finally {
-            contextWrapper.baseContext = appContext
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            retire.run()
+        } else {
+            mainHandler.post(retire)
         }
     }
 

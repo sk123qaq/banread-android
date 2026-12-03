@@ -356,7 +356,7 @@ class EpubFragmentTocAndHardWrapTest {
         compiledCh1.writeText("<html><body><p>旧版残余[^[2]^]()</p></body></html>")
 
         val downgradeDb = Room.databaseBuilder(context, LibraryDatabase::class.java, dbName)
-            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+            .addMigrations(*LibraryDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {
@@ -379,7 +379,7 @@ class EpubFragmentTocAndHardWrapTest {
             assertTrue("Existing companion cache must be preserved", companionCacheFile.isFile)
 
             val checkDb = Room.databaseBuilder(context, LibraryDatabase::class.java, dbName)
-                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+                .addMigrations(*LibraryDatabase.ALL_MIGRATIONS)
                 .allowMainThreadQueries()
                 .build()
             val upgradedVersion = try {
@@ -395,7 +395,7 @@ class EpubFragmentTocAndHardWrapTest {
             // Verify graceful fallback when original .bcbook package is missing on disk
             File(filesRoot, "books/B0019.bcbook").delete()
             val checkDb2 = Room.databaseBuilder(context, LibraryDatabase::class.java, dbName)
-                .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+                .addMigrations(*LibraryDatabase.ALL_MIGRATIONS)
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -491,7 +491,7 @@ class EpubFragmentTocAndHardWrapTest {
         FrameworkSQLiteOpenHelperFactory().create(config).writableDatabase.close()
 
         val migrated = Room.databaseBuilder(context, LibraryDatabase::class.java, dbName)
-            .addMigrations(LibraryDatabase.MIGRATION_1_2, LibraryDatabase.MIGRATION_2_3)
+            .addMigrations(*LibraryDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {

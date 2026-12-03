@@ -57,13 +57,16 @@ class FoliateWebAdapterPoolResetTest {
         releaser.join()
 
         // The pool hands the same instance to a new screen before the queue drains.
-        val reAcquired = adapter.acquireWebView(activity)
+        val nextActivity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val reAcquired = adapter.acquireWebView(nextActivity)
         assertSame(webView, reAcquired)
         val newListener = View.OnTouchListener { _, _ -> false }
         reAcquired.setOnTouchListener(newListener)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         assertSame(newListener, Shadows.shadowOf(reAcquired).onTouchListener)
+        // The stale retire must not clear the new screen's Activity context either.
+        assertSame(nextActivity, (reAcquired.context as ContextWrapper).baseContext)
         // acquireWebView pulls the instance out of the old hierarchy; nothing may retire it afterwards.
         assertNull(reAcquired.parent)
     }

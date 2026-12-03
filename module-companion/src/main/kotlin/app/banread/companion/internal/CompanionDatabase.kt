@@ -21,6 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     indices = [
         Index(value = ["workId", "toolId", "scopeKey"]),
         Index(value = ["isPinned", "lastAccessedAtMs"]),
+        Index(value = ["workId", "isPinned", "scopeKey"]),
     ],
 )
 internal data class CompanionResultEntity(
@@ -54,7 +55,10 @@ internal data class ChapterDigestEntity(
 
 @Entity(
     tableName = "qa_threads",
-    indices = [Index(value = ["workId", "threadId", "turnIndex"])],
+    indices = [
+        Index(value = ["workId", "threadId", "turnIndex"]),
+        Index(value = ["workId", "role", "scopeKey"]),
+    ],
 )
 internal data class QaThreadEntity(
     @PrimaryKey(autoGenerate = true)
@@ -65,6 +69,13 @@ internal data class QaThreadEntity(
     val turnIndex: Int,
     val role: String,
     val content: String,
+    val createdAtMs: Long,
+)
+
+internal data class PinnedBlockResultRow(
+    val scopeKey: String,
+    val toolId: String,
+    val selectedText: String?,
     val createdAtMs: Long,
 )
 
@@ -149,6 +160,34 @@ internal interface CompanionDao {
     @Query("SELECT * FROM qa_threads WHERE workId = :workId AND threadId = :threadId ORDER BY turnIndex ASC")
     suspend fun getQaTurns(workId: String, threadId: String): List<QaThreadEntity>
 
+    @Query(
+        """
+        SELECT scopeKey, toolId, selectedText, createdAtMs
+        FROM companion_results
+        WHERE workId = :workId AND scopeKey >= :scopePrefix AND scopeKey < :scopePrefixEnd
+        ORDER BY createdAtMs DESC
+        """,
+    )
+    suspend fun listSelectionResultHeadersForScopePrefix(
+        workId: String,
+        scopePrefix: String,
+        scopePrefixEnd: String,
+    ): List<PinnedBlockResultRow>
+
+    @Query(
+        """
+        SELECT scopeKey
+        FROM qa_threads
+        WHERE workId = :workId AND role = 'user' AND scopeKey >= :scopePrefix AND scopeKey < :scopePrefixEnd
+        ORDER BY threadId ASC, turnIndex ASC
+        """,
+    )
+    suspend fun listUserQaScopeKeysForPrefix(
+        workId: String,
+        scopePrefix: String,
+        scopePrefixEnd: String,
+    ): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQaTurn(turn: QaThreadEntity)
 
@@ -179,13 +218,15 @@ internal interface CompanionDao {
         ChapterDigestEntity::class,
         QaThreadEntity::class,
     ],
-    version = 3,
-    exportSchema = false,
+    version = 4,
+    exportSchema = true,
 )
 internal abstract class CompanionDatabase : RoomDatabase() {
     abstract fun companionDao(): CompanionDao
 
     companion object {
+        const val DB_NAME = "banread_companion_v1.db"
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -258,6 +299,26 @@ internal abstract class CompanionDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_companion_results_workId_isPinned_scopeKey` ON `companion_results` (`workId`, `isPinned`, `scopeKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_qa_threads_workId_role_scopeKey` ON `qa_threads` (`workId`, `role`, `scopeKey`)")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+
+        internal fun createPersistentBuilder(
+            context: Context,
+            dbName: String = DB_NAME,
+        ): RoomDatabase.Builder<CompanionDatabase> =
+            Room.databaseBuilder(
+                context.applicationContext ?: context,
+                CompanionDatabase::class.java,
+                dbName,
+            )
+                .addMigrations(*ALL_MIGRATIONS)
+
         @Volatile
         private var persistentInstance: CompanionDatabase? = null
 
@@ -268,13 +329,7 @@ internal abstract class CompanionDatabase : RoomDatabase() {
                     .build()
             }
             return persistentInstance ?: synchronized(this) {
-                persistentInstance ?: Room.databaseBuilder(
-                    context.applicationContext ?: context,
-                    CompanionDatabase::class.java,
-                    "banread_companion_v1.db",
-                )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration()
+                persistentInstance ?: createPersistentBuilder(context)
                     .build()
                     .also { persistentInstance = it }
             }

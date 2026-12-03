@@ -25,10 +25,10 @@ internal data class ReadingProgressEntity(
 
 @Entity(
     tableName = "annotations",
+    primaryKeys = ["workId", "noteId"],
     indices = [Index(value = ["workId", "updatedAtMs"])],
 )
 internal data class AnnotationEntity(
-    @PrimaryKey
     val noteId: String,
     val workId: String,
     val deviceId: String,
@@ -68,9 +68,6 @@ internal interface ReaderDao {
     @Query("SELECT * FROM annotations WHERE workId = :workId AND noteId = :noteId LIMIT 1")
     suspend fun findAnnotation(workId: String, noteId: String): AnnotationEntity?
 
-    @Query("UPDATE annotations SET workId = :toWorkId WHERE workId = :fromWorkId")
-    suspend fun reassignAnnotationsWorkId(fromWorkId: String, toWorkId: String)
-
     @Query("DELETE FROM reading_progress WHERE workId = :workId")
     suspend fun deleteProgress(workId: String)
 
@@ -99,13 +96,15 @@ internal interface ReaderDao {
         AnnotationEntity::class,
         FontEntity::class,
     ],
-    version = 2,
-    exportSchema = false,
+    version = 3,
+    exportSchema = true,
 )
 internal abstract class ReaderDatabase : RoomDatabase() {
     abstract fun readerDao(): ReaderDao
 
     companion object {
+        const val DB_NAME = "banread_reader_v1.db"
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -130,6 +129,53 @@ internal abstract class ReaderDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `annotations_new` (
+                        `noteId` TEXT NOT NULL,
+                        `workId` TEXT NOT NULL,
+                        `deviceId` TEXT NOT NULL,
+                        `anchorJson` TEXT NOT NULL,
+                        `colorToken` TEXT NOT NULL,
+                        `comment` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        `deletedAtMs` INTEGER,
+                        PRIMARY KEY(`workId`, `noteId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `annotations_new` (
+                        `noteId`, `workId`, `deviceId`, `anchorJson`, `colorToken`, `comment`,
+                        `updatedAtMs`, `deletedAtMs`
+                    )
+                    SELECT `noteId`, `workId`, `deviceId`, `anchorJson`, `colorToken`, `comment`,
+                           `updatedAtMs`, `deletedAtMs`
+                    FROM `annotations`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `annotations`")
+                db.execSQL("ALTER TABLE `annotations_new` RENAME TO `annotations`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_annotations_workId_updatedAtMs` ON `annotations` (`workId`, `updatedAtMs`)")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+
+        internal fun createPersistentBuilder(
+            context: Context,
+            dbName: String = DB_NAME,
+        ): RoomDatabase.Builder<ReaderDatabase> =
+            Room.databaseBuilder(
+                context.applicationContext ?: context,
+                ReaderDatabase::class.java,
+                dbName,
+            )
+                .addMigrations(*ALL_MIGRATIONS)
+
         @Volatile
         private var persistentInstance: ReaderDatabase? = null
 
@@ -144,13 +190,7 @@ internal abstract class ReaderDatabase : RoomDatabase() {
                     .build()
             }
             return persistentInstance ?: synchronized(this) {
-                persistentInstance ?: Room.databaseBuilder(
-                    appContext,
-                    ReaderDatabase::class.java,
-                    "banread_reader_v1.db",
-                )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration()
+                persistentInstance ?: createPersistentBuilder(appContext)
                     .build()
                     .also { persistentInstance = it }
             }

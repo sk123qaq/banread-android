@@ -600,13 +600,13 @@ internal class RoomCompanionEngine(
         ordinal: ChapterOrdinal,
     ): List<app.banread.model.CompanionBlockPin> = withContext(Dispatchers.IO) {
         val prefix = "selection:${ordinal.twoDigit()}:"
+        val prefixEnd = prefix.dropLast(1) + (prefix.last() + 1)
         val toolsByBlock = linkedMapOf<String, LinkedHashMap<ToolId, String>>()
         val qaCountByBlock = linkedMapOf<String, Int>()
         val blockPattern = Regex("^B\\d+$")
 
         // Newest first: a chip replays the passage its latest result answered.
-        for (row in dao.getResultsForWork(workId.raw).sortedByDescending { it.createdAtMs }) {
-            if (!row.scopeKey.startsWith(prefix)) continue
+        for (row in dao.listSelectionResultHeadersForScopePrefix(workId.raw, prefix, prefixEnd)) {
             val blockRaw = row.scopeKey.removePrefix(prefix).substringBefore(':')
             if (!blockPattern.matches(blockRaw)) continue
             val tool = ToolId(row.toolId)
@@ -615,9 +615,8 @@ internal class RoomCompanionEngine(
                 perTool[tool] = row.selectedText.orEmpty()
             }
         }
-        for (turn in dao.getAllQaTurnsForWork(workId.raw)) {
-            if (turn.role != "user" || !turn.scopeKey.startsWith(prefix)) continue
-            val blockRaw = turn.scopeKey.removePrefix(prefix).substringBefore(':')
+        for (scopeKey in dao.listUserQaScopeKeysForPrefix(workId.raw, prefix, prefixEnd)) {
+            val blockRaw = scopeKey.removePrefix(prefix).substringBefore(':')
             if (!blockPattern.matches(blockRaw)) continue
             qaCountByBlock[blockRaw] = (qaCountByBlock[blockRaw] ?: 0) + 1
         }
