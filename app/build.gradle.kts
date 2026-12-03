@@ -2,8 +2,24 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.kotlin.serialization)
 }
+
+val releaseKeystorePath = providers.environmentVariable("BANREAD_KEYSTORE_PATH").orNull
+    ?: providers.gradleProperty("banread.keystore.path").orNull
+val releaseKeystorePassword = providers.environmentVariable("BANREAD_KEYSTORE_PASSWORD").orNull
+    ?: providers.gradleProperty("banread.keystore.password").orNull
+val releaseKeyAlias = providers.environmentVariable("BANREAD_KEY_ALIAS").orNull
+    ?: providers.gradleProperty("banread.key.alias").orNull
+val releaseKeyPassword = providers.environmentVariable("BANREAD_KEY_PASSWORD").orNull
+    ?: providers.gradleProperty("banread.key.password").orNull
+
+val hasCustomReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    !releaseKeystorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
+val allowUnsignedRelease = providers.gradleProperty("banread.allowUnsignedRelease").orNull
+    ?.equals("true", ignoreCase = true) == true
 
 android {
     namespace = "app.banread.app"
@@ -17,20 +33,6 @@ android {
         versionName = "0.1.0"
     }
 
-    val releaseKeystorePath = System.getenv("BANREAD_KEYSTORE_PATH")
-        ?: (project.findProperty("banread.keystore.path") as? String)
-    val releaseKeystorePassword = System.getenv("BANREAD_KEYSTORE_PASSWORD")
-        ?: (project.findProperty("banread.keystore.password") as? String)
-    val releaseKeyAlias = System.getenv("BANREAD_KEY_ALIAS")
-        ?: (project.findProperty("banread.key.alias") as? String)
-    val releaseKeyPassword = System.getenv("BANREAD_KEY_PASSWORD")
-        ?: (project.findProperty("banread.key.password") as? String)
-
-    val hasCustomReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
-        !releaseKeystorePassword.isNullOrBlank() &&
-        !releaseKeyAlias.isNullOrBlank() &&
-        !releaseKeyPassword.isNullOrBlank()
-
     signingConfigs {
         if (hasCustomReleaseSigning) {
             create("release") {
@@ -43,6 +45,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -54,7 +60,7 @@ android {
             signingConfig = if (hasCustomReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
         }
     }
@@ -76,6 +82,30 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
     }
+}
+
+val verifyReleaseSigningConfig = tasks.register("verifyReleaseSigningConfig") {
+    group = "verification"
+    description = "Fails when a release build has no signing credentials and unsigned releases were not allowed."
+    val signed = hasCustomReleaseSigning
+    val unsignedAllowed = allowUnsignedRelease
+    doLast {
+        if (!signed && !unsignedAllowed) {
+            throw GradleException(
+                "Release build is missing signing credentials: set BANREAD_KEYSTORE_PATH, " +
+                    "BANREAD_KEYSTORE_PASSWORD, BANREAD_KEY_ALIAS and BANREAD_KEY_PASSWORD, or the " +
+                    "gradle properties banread.keystore.path, banread.keystore.password, " +
+                    "banread.key.alias and banread.key.password. If an unsigned release APK is " +
+                    "acceptable (CI/R8 verification), pass -Pbanread.allowUnsignedRelease=true.",
+            )
+        }
+    }
+}
+
+tasks.matching {
+    it.name in setOf("preReleaseBuild", "assembleRelease", "bundleRelease", "packageRelease")
+}.configureEach {
+    dependsOn(verifyReleaseSigningConfig)
 }
 
 dependencies {
