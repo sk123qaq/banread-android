@@ -76,7 +76,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W1-1` | Wave 1 | P0 数据防丢与配置一致性修复（删原文件 / 双配置覆盖 / 备份崩溃 / 删书残留） | 无 | 2～3h | 无 | `[x] DONE (7667dab, 2026-12-03)` |
 | `W1-2` | Wave 1 | Room 数据库迁移安全加固（`exportSchema` / 去破坏性迁移 / 主键修复 / 级联删除） | 无 | 2～3h | 无 | `[x] DONE (f646769, 2026-12-03)` |
 | `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[x] DONE (c8abb4d, 2026-12-03)` |
-| `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[x] DONE (ad65a96, 2026-12-03)` |
+| `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[x] DONE (ba68730, 2026-12-03)` |
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[ ] TODO` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
 | `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[ ] TODO` |
@@ -314,7 +314,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 ---
 
 #### [x] `W1-4` 全链路安全加固（BYOK 传输 / LAN 传书 / 解压与防 OOM / WebView 隔离）
-- **状态**：`[x] DONE (ad65a96, 2026-12-03)` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
+- **状态**：`[x] DONE (ba68730, 2026-12-03)` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
 - **要改的文件与内容**：
   - [x] **BYOK 强制 HTTPS**：新建 `core-model/src/main/kotlin/app/banread/model/EndpointUrlPolicy.kt` 作为单一事实源（`:module-sync` 的 `SyncEndpointUrlPolicy` 委托它，保留 OkHttp `HttpUrl` 重载）；`HttpStreamingSupport.defaultClient()` 关闭 SSL 重定向并挂 `CleartextGuardProxySelector` 与 network interceptor，三条请求入口做传输校验（`ProtocolException` 不做退避重试）；`DefaultAiRuntime.saveProviderConfig/listAvailableModels/testProviderConnection/streamCompletion` 统一 `normalizeHttpBaseUrl`，内存删除快照加 10 秒 TTL（守护线程定时清除 + 逻辑时钟可注入）。`SettingsViewModel.validateByokEndpoint` 接入同一策略。
   - [x] **LAN 传书服务抗爆破与抗 DoS**：`EphemeralLanHttpServer` 改为独立 accept 线程 + 有界工作线程池 + `Semaphore` 并发上限（超限 503）；PIN 校验用 `MessageDigest.isEqual`，连续错 8 次锁定并销毁会话（401→429 + `isActive=false`）；请求头超 16KB 回 431；非法 `%` query 回 400；`PairingUriParser.parseQueryParams` 包装 `URLDecoder` 异常为用户可读失败。
