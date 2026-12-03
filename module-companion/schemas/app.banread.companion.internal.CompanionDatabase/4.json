@@ -1,0 +1,278 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "a4db0eccb324a65780a8152a719ed63e",
+    "entities": [
+      {
+        "tableName": "companion_results",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workId` TEXT NOT NULL, `scopeKey` TEXT NOT NULL, `selectedText` TEXT, `toolId` TEXT NOT NULL, `promptVersion` INTEGER NOT NULL, `chapterContentSha256` TEXT NOT NULL, `artifactJson` TEXT NOT NULL, `tokenCost` INTEGER NOT NULL, `byteSize` INTEGER NOT NULL, `isPinned` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL, `lastAccessedAtMs` INTEGER NOT NULL, PRIMARY KEY(`workId`, `scopeKey`, `toolId`, `promptVersion`))",
+        "fields": [
+          {
+            "fieldPath": "workId",
+            "columnName": "workId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopeKey",
+            "columnName": "scopeKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "selectedText",
+            "columnName": "selectedText",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "toolId",
+            "columnName": "toolId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "promptVersion",
+            "columnName": "promptVersion",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterContentSha256",
+            "columnName": "chapterContentSha256",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artifactJson",
+            "columnName": "artifactJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tokenCost",
+            "columnName": "tokenCost",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "byteSize",
+            "columnName": "byteSize",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isPinned",
+            "columnName": "isPinned",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAccessedAtMs",
+            "columnName": "lastAccessedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workId",
+            "scopeKey",
+            "toolId",
+            "promptVersion"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_companion_results_workId_toolId_scopeKey",
+            "unique": false,
+            "columnNames": [
+              "workId",
+              "toolId",
+              "scopeKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_companion_results_workId_toolId_scopeKey` ON `${TABLE_NAME}` (`workId`, `toolId`, `scopeKey`)"
+          },
+          {
+            "name": "index_companion_results_isPinned_lastAccessedAtMs",
+            "unique": false,
+            "columnNames": [
+              "isPinned",
+              "lastAccessedAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_companion_results_isPinned_lastAccessedAtMs` ON `${TABLE_NAME}` (`isPinned`, `lastAccessedAtMs`)"
+          },
+          {
+            "name": "index_companion_results_workId_isPinned_scopeKey",
+            "unique": false,
+            "columnNames": [
+              "workId",
+              "isPinned",
+              "scopeKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_companion_results_workId_isPinned_scopeKey` ON `${TABLE_NAME}` (`workId`, `isPinned`, `scopeKey`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "chapter_digests",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workId` TEXT NOT NULL, `ordinal` INTEGER NOT NULL, `chapterTitle` TEXT NOT NULL, `chapterContentSha256` TEXT NOT NULL, `digestText` TEXT NOT NULL, `anchorBlockIdsJson` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`workId`, `ordinal`))",
+        "fields": [
+          {
+            "fieldPath": "workId",
+            "columnName": "workId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ordinal",
+            "columnName": "ordinal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterTitle",
+            "columnName": "chapterTitle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterContentSha256",
+            "columnName": "chapterContentSha256",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "digestText",
+            "columnName": "digestText",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "anchorBlockIdsJson",
+            "columnName": "anchorBlockIdsJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workId",
+            "ordinal"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "qa_threads",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `threadId` TEXT NOT NULL, `workId` TEXT NOT NULL, `scopeKey` TEXT NOT NULL, `turnIndex` INTEGER NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadId",
+            "columnName": "threadId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workId",
+            "columnName": "workId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopeKey",
+            "columnName": "scopeKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "turnIndex",
+            "columnName": "turnIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "content",
+            "columnName": "content",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_qa_threads_workId_threadId_turnIndex",
+            "unique": false,
+            "columnNames": [
+              "workId",
+              "threadId",
+              "turnIndex"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_qa_threads_workId_threadId_turnIndex` ON `${TABLE_NAME}` (`workId`, `threadId`, `turnIndex`)"
+          },
+          {
+            "name": "index_qa_threads_workId_role_scopeKey",
+            "unique": false,
+            "columnNames": [
+              "workId",
+              "role",
+              "scopeKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_qa_threads_workId_role_scopeKey` ON `${TABLE_NAME}` (`workId`, `role`, `scopeKey`)"
+          }
+        ],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a4db0eccb324a65780a8152a719ed63e')"
+    ]
+  }
+}

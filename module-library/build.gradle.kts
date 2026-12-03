@@ -27,6 +27,10 @@ android {
     }
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     api(project(":core-model"))
     implementation(libs.androidx.core.ktx)

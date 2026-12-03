@@ -449,13 +449,19 @@ internal class DefaultReaderEngine(
                 val oldNotes = dao.getAllAnnotations(fromWorkId.raw)
                 for (note in oldNotes) {
                     val existingTarget = dao.findAnnotation(toWorkId.raw, note.noteId)
-                    if (existingTarget == null || note.updatedAtMs > existingTarget.updatedAtMs) {
+                    val shouldApply = when {
+                        existingTarget == null -> true
+                        note.updatedAtMs > existingTarget.updatedAtMs -> true
+                        note.updatedAtMs < existingTarget.updatedAtMs -> false
+                        note.deletedAtMs != null && existingTarget.deletedAtMs == null -> true
+                        note.deletedAtMs == null && existingTarget.deletedAtMs != null -> false
+                        else -> note.deviceId > existingTarget.deviceId
+                    }
+                    if (shouldApply) {
                         dao.upsertAnnotation(note.copy(workId = toWorkId.raw))
                     }
                 }
-                if (oldNotes.isNotEmpty()) {
-                    dao.reassignAnnotationsWorkId(fromWorkId.raw, toWorkId.raw)
-                }
+                dao.deleteAnnotationsForWork(fromWorkId.raw)
             }
         }
     }
