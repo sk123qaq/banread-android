@@ -79,7 +79,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[x] DONE (ba68730, 2026-12-03)` |
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[x] DONE (051e31f, 2026-12-03)` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
-| `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[ ] TODO` |
+| `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[x] DONE (8ebbce0, 2026-12-03)` |
 | `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[ ] TODO` |
 | `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
 | `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
@@ -348,19 +348,17 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W2-1` 全局视觉对比度、全面屏 Insets、触控热区与错误/加载基建
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：2～3h
+#### [x] `W2-1` 全局视觉对比度、全面屏 Insets、触控热区与错误/加载基建
+- **状态**：`[x] DONE (8ebbce0, 2026-12-03)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：2～3h
 - **要改的文件与内容**：
-  - [ ] `BanReadTheme.kt` 与 `VizThemeTokens.kt` 新增 `onAccent`/`onPine`/`onDanger` 令牌并全量替换 `Color.White` 硬编码；修复 `mobile_viz_host.css` 暗色与墨水屏硬编码色值及 `.spatial-zoom-hint` 对比度；对齐 Compose 与 `ReaderModels.kt` 的 `AMOLED_BLACK` / `SEPIA_WARM` 色值。
-  - [ ] 全面屏补全 `.imePadding()`（表单与浮层）与 `.displayCutoutPadding()`（横屏挖孔屏安全区）；大屏/横屏内容区加 `widthIn(max = 640.dp)`；修复 `BookDetailScreen.kt:134-135` 双重 `navigationBarsPadding`。
-  - [ ] 恢复所有 `IconButton` / 药丸 / 色点 / 步进按钮触控区 ≥ 44～48dp；取消 `34–38.dp` 固定行高防大字号截断；`ReaderCssGenerator.kt:80` 适配系统 `fontScale`。
-  - [ ] 添加 `values-night/themes.xml` + AndroidX `SplashScreen`，`MainActivity.kt:306-311` 替换纯色白屏等待为居中品牌印章；非墨水屏补 `AnimatedContent(palette.tweenSpec())`。
-  - [ ] 推广 `UserFacingErrors.kt` 至全 App；矢量图标替换冲突 Unicode 字符并补齐 TalkBack 语义。
+  - [x] `BanReadTheme.kt` 新增 `onAccent`/`onPine`/`onDanger`/`onIndigo` 与 `contrastOnColor()`，`colorScheme` 统一接入；全量替换按钮/FAB/药丸/徽章的 `Color.White`（二维码静区与相机蒙层按设计保留）；`VizThemeTokens.kt` 与 `mobile_viz_host.css` 五套主题新增同样 4 个令牌及 `--teal`/`--earth`/`--camp-zone-bg`/`--zoom-hint-bg`/`--zoom-hint-fg`，修复 `.spatial-zoom-hint` 暗底暗字（1.2:1）与 `.role-*`、`.zoom-btn`、`.regime-threshold-pin` 硬编码；`diagram_renderer.js` 仅替换硬编码色为 `var(--earth)`/`var(--teal)`；对齐 `ReaderModels.kt` 的 `AMOLED_BLACK.accentHex=#DF745D`、`SEPIA_WARM.foregroundHex=#181817`。
+  - [x] `imePadding()` 补齐 `TransferHubScreen`/`CloudSyncPage`/`DesktopConnectionPages`/`ByokEditorDialog`/阅读器与 PDF 输入弹窗；`ByokEditorDialog` 改用 `OnGlobalLayoutListener` 读取 `getWindowVisibleDisplayFrame` 计算 IME 高度（Compose 对话框内 `WindowInsets.ime` 返回 0 的已知问题），键盘弹出时 `取消/保存` 完整可见；顶/底栏与全屏视图统一 `.windowInsetsPadding(WindowInsets.displayCutout.only(Horizontal))`；新增 `Modifier.banReadCenteredContent(maxWidth = 640.dp)`；移除 `BookDetailScreen` 重复 `navigationBarsPadding()`。
+  - [x] 所有 `IconButton`/色点/步进按钮恢复 44～48dp 热区（高亮色点 44dp 外层 + 32dp 视觉圆 + 中文 `contentDescription`）；`BanReadTopBar`/`BanReadBottomNav`/`CompactActionButton`/`SingleLinePill`/`SearchBarField`/`TypoSliderRow`/追问输入框改用 `defaultMinSize` 防大字号截断；`ReaderCssGenerator` 新增 `systemFontScale`（钳制 0.8～2.0，最终字号 12～56px）、`DefaultReaderEngine.applySystemFontScale()` 重推样式、`FoliateWebAdapter` 固定 `textZoom = 100`、`ReflowReaderScreen` 随 `LocalConfiguration.fontScale` 实时同步。
+  - [x] 新增 `values-night/themes.xml`、`Theme.BanRead.Starting` + `ic_splash_seal.xml` 与 AndroidX SplashScreen（`installSplashScreen()` 先于 `super.onCreate`）；三处纯色等待页替换为 `BanReadWarmupPlaceholder()`（印章 + 伴读 + 正在准备书库）；主路由套 `AnimatedContent`（墨水屏零动画，其余 `palette.tweenSpec()` 淡入淡出，`contentKey` 按 `workId` 稳定）。
+  - [x] `ui/common/UserFacingErrors.kt` 覆盖全部 `AppFailure` 与 `No LLM provider configured`/`UnknownHostException`/`SocketTimeoutException`/`ConnectException`/`SSLException`/`FileNotFoundException`/`SecurityException`，`ui/settings/UserFacingErrors.kt` 保留为薄转发层；书库/详情/阅读器/PDF/伴读/设置全部消除裸露 `err.message` 与 `failure.toString()`；新增 `BanReadIcons` 16 个描边矢量图标替换冲突 Unicode 并补齐 `Role.Tab`/`Role.Button`/`selected` 语义与图标 `contentDescription = null`。
 - **验收与测试**：
-  - [ ] 单元测试覆盖暗色 `onAccent` 对比度、Error 映射、`fontScale` 缩放；真机/模拟器 3 主题截图核验无白字隐形或输入框被遮挡。
-
----
-
+  - [x] 新增 `W21ThemeAndA11yGuardTest`（5 套主题 `onAccent/onPine/onDanger/onIndigo` WCAG AA ≥ 4.5:1、`values`/`values-night` 与 Manifest 断言、16 个矢量图标非空）、`W21VizCssContrastTest`（CSS/JS 令牌与 `.spatial-zoom-hint` 静态守卫）、`ReaderCssGenerator` fontScale 用例（1.0→18.0px、1.3→23.4px、0.85→15.3px、0.5→14.4px、3.0→36.0px、NaN→18.0px）与 `UserFacingErrorsTest` 新增未配置模型映射用例，全仓 350 tests / 0 failed / 0 skipped。
+  - [x] 实跑结果（2026-12-03）：`JAVA_HOME=…temurin-21 ANDROID_HOME=…/Android/Sdk ./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease -Pbanread.allowUnsignedRelease=true` exit 0（app 115 / core-model 31 / ai 27 / companion 17 / library 48 / reader 54 / sync 35 / viz 23，`lint-results-debug.txt` 0 errors / 58 warnings）；无签名 `:app:assembleRelease` 在 `:app:verifyReleaseSigningConfig` fail-closed exit 1；TLA+ `ReaderSessionCore.cfg`/`ReaderSession.cfg` exit 0、`ReaderSessionUnlocked.cfg` exit 12 `is violated`；模拟器三主题实测（run `artifacts/verify-banread/20261203T144423Z`）书架/详情/阅读器/伴读/设置 + BYOK 键盘态截图核验：暗色药丸与「在读」徽章无白字隐形、BYOK `取消/保存` 位于键盘上方。说明：本机模拟器 WebView 正文（含 `origin/main` 基线对照）不渲染文字，属既有环境问题，非本 PR 回归。
 #### [ ] `W2-2` 流式阅读器体验完整闭环
 - **状态**：`[ ] TODO` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：4～5h ｜ **依赖**：`W2-0`, `W2-1`, `W1-2`
 - **要改的文件与内容**：
