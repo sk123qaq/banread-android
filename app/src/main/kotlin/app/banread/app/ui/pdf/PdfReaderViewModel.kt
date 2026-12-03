@@ -155,6 +155,7 @@ class PdfReaderViewModel(
     private var vlmJob: Job? = null
     private var renderJob: Job? = null
     private var openJob: Job? = null
+    private var bookmarkJob: Job? = null
     private var zoomRenderJob: Job? = null
     private var needsSurfaceRehydrate = false
     private var surfaceRehydrateJob: Job? = null
@@ -188,6 +189,7 @@ class PdfReaderViewModel(
     }
 
     private fun openSession() {
+        openJob?.cancel()
         openJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, renderErrorMessage = null)
             try {
@@ -272,6 +274,7 @@ class PdfReaderViewModel(
     fun onSurfaceRecreated() {
         if (surfaceRehydrateJob?.isActive == true) return
         renderJob?.cancel()
+        zoomRenderJob?.cancel()
         val job = viewModelScope.launch {
             try {
                 openJob?.join()
@@ -361,6 +364,7 @@ class PdfReaderViewModel(
 
     private fun launchRender(block: suspend () -> RenderedPdfPage?) {
         renderJob?.cancel()
+        zoomRenderJob?.cancel()
         renderJob = viewModelScope.launch {
             try {
                 val page = block()
@@ -379,6 +383,7 @@ class PdfReaderViewModel(
 
     private fun launchPageTurn(resetZoom: Boolean, turn: suspend () -> Unit) {
         renderJob?.cancel()
+        zoomRenderJob?.cancel()
         renderJob = viewModelScope.launch {
             try {
                 if (resetZoom) pdfSurfaceController.setZoomAndPan(1f, 0f, 0f)
@@ -430,7 +435,7 @@ class PdfReaderViewModel(
         zoomRenderJob = viewModelScope.launch {
             delay(180)
             val page = runCatching { pdfSurfaceController.renderCurrentPage(targetWidthPx) }.getOrNull()
-            if (page != null) {
+            if (page != null && page.pageIndex == _uiState.value.viewportState.pageIndex) {
                 lastRenderedPixelWidth = page.bitmap.width
                 _uiState.value = _uiState.value.copy(renderedPage = page)
             }
@@ -474,9 +479,10 @@ class PdfReaderViewModel(
     }
 
     fun toggleCurrentPageBookmark() {
+        if (bookmarkJob?.isActive == true) return
         val pageIndex = _uiState.value.viewportState.pageIndex
         val existingNoteId = bookmarkNoteIds[pageIndex]
-        viewModelScope.launch {
+        bookmarkJob = viewModelScope.launch {
             if (existingNoteId != null) {
                 runCatching { readerEngine.deleteAnnotation(workId, existingNoteId) }
                 bookmarkNoteIds.remove(pageIndex)
@@ -520,17 +526,25 @@ class PdfReaderViewModel(
             return
         }
         viewModelScope.launch {
-            libraryVault.prepareTextPdfReflow(workId).collect { }
-            readerEngine.switchPdfSurface(workId, ReadingSurfaceMode.REFLOWABLE).fold(
-                onSuccess = {
-                    _uiState.value = _uiState.value.copy(shouldSwitchToReflowScreen = true)
-                },
-                onFailure = { err ->
-                    _uiState.value = _uiState.value.copy(
-                        statusBanner = err.message ?: "该 PDF 尚未准备流式重排文本资产",
-                    )
-                },
-            )
+            try {
+                libraryVault.prepareTextPdfReflow(workId).collect { }
+                readerEngine.switchPdfSurface(workId, ReadingSurfaceMode.REFLOWABLE).fold(
+                    onSuccess = {
+                        _uiState.value = _uiState.value.copy(shouldSwitchToReflowScreen = true)
+                    },
+                    onFailure = { err ->
+                        _uiState.value = _uiState.value.copy(
+                            statusBanner = err.message ?: "该 PDF 尚未准备流式重排文本资产",
+                        )
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    statusBanner = "流式重排准备失败，请稍后重试",
+                )
+            }
         }
     }
 

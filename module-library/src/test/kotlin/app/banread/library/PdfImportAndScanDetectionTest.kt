@@ -2,6 +2,7 @@ package app.banread.library
 
 import app.banread.library.internal.LocalBookInspector
 import app.banread.library.internal.cleanImportedPdfTitle
+import app.banread.library.internal.decodePercentOnly
 import app.banread.library.internal.resolveImportedPdfTitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -133,7 +134,8 @@ class PdfImportAndScanDetectionTest {
             "w23-verify-sample",
             cleanImportedPdfTitle("raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2Fw23-verify-sample.pdf"),
         )
-        assertNull(cleanImportedPdfTitle("1234567"))
+        assertNull(cleanImportedPdfTitle("msf%3A42"))
+        assertEquals("1234567", cleanImportedPdfTitle("1234567"))
     }
 
     @Test
@@ -150,6 +152,59 @@ class PdfImportAndScanDetectionTest {
 
         val missing = writePdf("%PDF-1.7\n1 0 obj << /Author (nobody) >> endobj\n".toByteArray(Charsets.ISO_8859_1))
         assertNull(LocalBookInspector.extractPdfInfoTitle(missing))
+    }
+
+    @Test
+    fun `plus signs in plain file names survive cleaning`() {
+        assertEquals("C++ Primer", cleanImportedPdfTitle("C++ Primer.pdf"))
+        assertEquals(
+            "C++ Primer",
+            resolveImportedPdfTitle("content://docs/opaque", "C++ Primer.pdf", null, null, "local_1"),
+        )
+        assertEquals("C++ Primer", decodePercentOnly("C%2B%2B%20Primer").let { cleanImportedPdfTitle("$it.pdf") })
+    }
+
+    @Test
+    fun `numeric book titles are preserved from names and pdf info titles`() {
+        assertEquals("1984", cleanImportedPdfTitle("1984.pdf"))
+        assertEquals(
+            "1984",
+            resolveImportedPdfTitle("content://docs/opaque", "1984.pdf", null, "Info", "local_1"),
+        )
+        val file = writePdf(
+            "%PDF-1.7\n1 0 obj << /Title (1984) /Author (nobody) >> endobj\n".toByteArray(Charsets.ISO_8859_1),
+        )
+        assertEquals("1984", LocalBookInspector.extractPdfInfoTitle(file))
+    }
+
+    @Test
+    fun `raw saf uri segment restores the file name when display name is missing`() {
+        val sourceUri = "content://com.android.providers.downloads.documents/document/" +
+            "raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2Fw23-verify-sample.pdf"
+
+        assertEquals(
+            "w23-verify-sample",
+            resolveImportedPdfTitle(sourceUri, null, null, null, "local_1"),
+        )
+        assertEquals("w23-verify-sample", decodePercentOnly("w23-verify-sample.pdf").removeSuffix(".pdf"))
+    }
+
+    @Test
+    fun `image stream dictionary after flate filter is skipped and its fake text bytes ignored`() {
+        val imageStream = "BT /F1 12 Tf (fake scan text) Tj ET".toByteArray(Charsets.ISO_8859_1)
+        val pageContent = deflate("q 595 0 0 842 0 0 cm /Im0 Do Q")
+        val file = writePdf(
+            "%PDF-1.7\n1 0 obj << /Length ${imageStream.size} /Filter /FlateDecode /Subtype /Image >>\nstream\n"
+                .toByteArray(Charsets.ISO_8859_1),
+            imageStream,
+            "\nendstream\nendobj\n2 0 obj << /Font /F1 >> endobj\n".toByteArray(Charsets.ISO_8859_1),
+            ("3 0 obj << /Length ${pageContent.size} /Filter /FlateDecode >>\nstream\n")
+                .toByteArray(Charsets.ISO_8859_1),
+            pageContent,
+            "\nendstream\nendobj\n".toByteArray(Charsets.ISO_8859_1),
+        )
+
+        assertTrue(LocalBookInspector.probeIsScannedPdf(file))
     }
 
     private fun deflate(text: String): ByteArray {

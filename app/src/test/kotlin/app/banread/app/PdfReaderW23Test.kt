@@ -365,12 +365,33 @@ class PdfReaderW23Test {
     @Test
     fun `saving a vlm answer refreshes the page overlays immediately`() = runTest {
         val scene = pdfScene("w23_overlay", isScannedPdf = true)
+        scene.engine.onSaveAnnotation = { _, anchor, token, comment ->
+            val pageIndex = (anchor as ReadingAnchor.PdfPage).pageIndex
+            val boxes = anchor.normalizedBoxes.ifEmpty {
+                listOf(NormalizedRect(0.1f, 0.1f, 0.4f, 0.2f))
+            }
+            scene.controller.overlaysByPage[pageIndex] = listOf(
+                PdfAnnotationOverlay("note_saved", token, comment, boxes),
+            )
+        }
+        scene.controller.renderHandler = { width ->
+            RenderedPdfPage(
+                pageIndex = 0,
+                bitmap = Bitmap.createBitmap(width.coerceIn(8, 120), 120, Bitmap.Config.ARGB_8888),
+                contentBox = NormalizedRect(0f, 0f, 1f, 1f),
+                overlays = scene.controller.annotationsForPage(0),
+            )
+        }
+        scene.viewModel.retryLoadOrRender()
+        assertNotNull(scene.viewModel.uiState.value.renderedPage)
         scene.viewModel.onCropRegionPngReady(byteArrayOf(9))
         scene.viewModel.submitScannedRegionQuestion("这页讲了什么？")
-        scene.controller.overlaysByPage[0] = listOf(
-            PdfAnnotationOverlay("note_1", "YELLOW", "已存笔记", listOf(NormalizedRect(0.1f, 0.1f, 0.4f, 0.2f))),
-        )
+        assertEquals(1, scene.viewModel.uiState.value.vlmTurns.size)
 
-        assertEquals(1, scene.controller.annotationsForPage(0).size)
+        scene.viewModel.saveVlmAnswerAsBookNote()
+
+        val overlays = scene.viewModel.uiState.value.renderedPage?.overlays
+        assertEquals(1, overlays?.size)
+        assertTrue(overlays!!.single().comment.contains("这页讲了什么？"))
     }
 }

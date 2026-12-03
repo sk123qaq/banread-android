@@ -188,6 +188,7 @@ internal class FakeReaderEngine : ReaderEngine {
     val persistedProgressByWork = mutableMapOf<String, DeviceProgressShard>()
     val goToCalls = mutableListOf<Pair<ReadingAnchor, Long>>()
     val savedAnnotations = mutableListOf<Triple<WorkId, ReadingAnchor, Pair<String, String>>>()
+    var onSaveAnnotation: ((WorkId, ReadingAnchor, String, String) -> Unit)? = null
 
     override suspend fun open(workId: WorkId, modePreference: ReadingSurfaceMode): ReaderSessionHandle {
         openCalls++
@@ -258,6 +259,7 @@ internal class FakeReaderEngine : ReaderEngine {
             updatedAtEpochMs = 1_000L,
             deletedAtEpochMs = null,
         )
+        onSaveAnnotation?.invoke(workId, anchor, colorToken, comment)
     }
 
     override suspend fun deleteAnnotation(workId: WorkId, noteId: String) {

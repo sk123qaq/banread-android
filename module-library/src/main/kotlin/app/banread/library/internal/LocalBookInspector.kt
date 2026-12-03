@@ -1311,18 +1311,21 @@ internal object LocalBookInspector {
             }
         }
 
-        val haystack = buildString {
-            append(rawText)
+        val structureText = stripBinaryStreamBodies(rawText)
+        val hasImages = "/Subtype /Image" in structureText ||
+            "/Subtype/Image" in structureText ||
+            decodedStreams.any { "/Subtype /Image" in it || "/Subtype/Image" in it }
+        if (!hasImages) return false
+        val safeText = buildString {
+            append(structureText)
             decodedStreams.forEach { stream ->
                 append('\n')
                 append(stream)
             }
         }
-        val hasImages = "/Subtype /Image" in haystack || "/Subtype/Image" in haystack
-        if (!hasImages) return false
-        if (containsTextShowingOperators(haystack)) return false
-        val hasToUnicode = "/ToUnicode" in haystack
-        val hasFont = "/Font" in haystack || "/FontDescriptor" in haystack || hasToUnicode
+        if (containsTextShowingOperators(safeText)) return false
+        val hasToUnicode = "/ToUnicode" in safeText
+        val hasFont = "/Font" in safeText || "/FontDescriptor" in safeText || hasToUnicode
         if (!hasFont) return true
         return graphicsStreamsWithImageDo > 0 && !hasToUnicode
     }
@@ -1365,7 +1368,7 @@ internal object LocalBookInspector {
             else -> return null
         } ?: return null
         val title = decodePdfTextBytes(bytes).trim()
-        return title.takeIf { it.isNotEmpty() && it.length <= MAX_TITLE_CHARS && it.any { ch -> ch.isLetter() } }
+        return title.takeIf { it.isNotEmpty() && it.length <= MAX_TITLE_CHARS && it.any { ch -> ch.isLetterOrDigit() } }
     }
 
     private fun decodePdfLiteralString(text: String, start: Int): ByteArray? {
@@ -1498,11 +1501,24 @@ internal object LocalBookInspector {
             val flateIndex = text.indexOf("/FlateDecode", searchFrom)
             if (flateIndex < 0) break
             searchFrom = flateIndex + 12
-            val dictionary = text.substring(maxOf(0, flateIndex - 512), flateIndex).substringAfterLast(" obj")
-            if ("/Image" in dictionary) continue
             val streamIndex = text.indexOf("stream", flateIndex)
             if (streamIndex < 0) break
-            if (streamIndex > 0 && text[streamIndex - 1] == 'd') continue
+            if (streamIndex > 0 && text[streamIndex - 1].isLetterOrDigit()) {
+                searchFrom = streamIndex + 6
+                continue
+            }
+            val objectIndex = text.lastIndexOf(" obj", flateIndex)
+            val dictionaryStart = if (objectIndex >= 0 && objectIndex < streamIndex) {
+                objectIndex
+            } else {
+                maxOf(0, flateIndex - 512)
+            }
+            val dictionary = text.substring(dictionaryStart, streamIndex)
+            if ("/Image" in dictionary) {
+                val skippedEnd = text.indexOf("endstream", streamIndex)
+                searchFrom = if (skippedEnd >= 0) skippedEnd + 9 else streamIndex + 6
+                continue
+            }
             var dataStart = streamIndex + 6
             if (dataStart < text.length && text[dataStart] == '\r') dataStart++
             if (dataStart < text.length && text[dataStart] == '\n') dataStart++
@@ -1562,30 +1578,79 @@ internal object LocalBookInspector {
         }
     }
 
+    private fun stripBinaryStreamBodies(text: String): String {
+        val out = StringBuilder(text.length)
+        var from = 0
+        while (true) {
+            val streamIndex = text.indexOf("stream", from)
+            if (streamIndex < 0) break
+            if (streamIndex > 0 && text[streamIndex - 1].isLetterOrDigit()) {
+                out.append(text, from, streamIndex + 6)
+                from = streamIndex + 6
+                continue
+            }
+            val objectIndex = text.lastIndexOf(" obj", streamIndex)
+            val dictionaryStart = if (objectIndex >= 0 && objectIndex > from) {
+                objectIndex
+            } else {
+                maxOf(from, streamIndex - 512)
+            }
+            val dictionary = text.substring(dictionaryStart, streamIndex)
+            val isBinary = "/Filter" in dictionary || "/Image" in dictionary
+            val endIndex = text.indexOf("endstream", streamIndex)
+            if (!isBinary || endIndex < 0) {
+                out.append(text, from, streamIndex + 6)
+                from = streamIndex + 6
+                continue
+            }
+            out.append(text, from, streamIndex + 6)
+            out.append(' ')
+            from = endIndex
+        }
+        if (from < text.length) out.append(text, from, text.length)
+        return out.toString()
+    }
+
     private fun containsTextShowingOperators(text: String): Boolean {
         var from = 0
         while (true) {
             val bt = text.indexOf("BT", from)
             if (bt < 0) return false
-            val beforeOk = bt == 0 || !text[bt - 1].isLetterOrDigit()
-            val afterOk = bt + 2 >= text.length || !text[bt + 2].isLetterOrDigit()
-            if (beforeOk && afterOk) {
-                val end = minOf(text.length, bt + 4096)
-                val region = text.substring(bt, end)
-                if (region.contains("Tj") ||
-                    region.contains("TJ") ||
-                    region.contains(" '") ||
-                    region.contains("\n'") ||
-                    region.contains(" \"") ||
-                    region.contains("\n\"")
-                ) {
-                    return true
-                }
-            }
             from = bt + 2
+            if (!isPdfToken(text, bt, 2)) continue
+            val windowEnd = minOf(text.length, bt + 4096)
+            val etIndex = text.indexOf("ET", bt + 2).let { if (it < 0 || it > windowEnd) windowEnd else it }
+            if (hasTextShowingOperator(text.substring(bt + 2, etIndex))) return true
         }
     }
 
+    private fun isPdfToken(text: String, index: Int, length: Int): Boolean {
+        val beforeOk = index == 0 || !text[index - 1].isLetterOrDigit()
+        val afterIndex = index + length
+        val afterOk = afterIndex >= text.length || !text[afterIndex].isLetterOrDigit()
+        return beforeOk && afterOk
+    }
+
+    private fun hasTextShowingOperator(region: String): Boolean {
+        var index = 0
+        while (index < region.length) {
+            val ch = region[index]
+            if (ch == 'T' && index + 1 < region.length &&
+                (region[index + 1] == 'j' || region[index + 1] == 'J')
+            ) {
+                val beforeOk = index == 0 || !region[index - 1].isLetterOrDigit()
+                val afterIndex = index + 2
+                val afterOk = afterIndex >= region.length || !region[afterIndex].isLetterOrDigit()
+                if (beforeOk && afterOk) return true
+            } else if (ch == '\'' || ch == '"') {
+                var cursor = index - 1
+                while (cursor >= 0 && region[cursor].isWhitespace()) cursor--
+                if (cursor >= 0 && (region[cursor] == ')' || region[cursor] == ']')) return true
+            }
+            index++
+        }
+        return false
+    }
 
     private fun containsBytes(haystack: ByteArray, needle: ByteArray, maxOffset: Int): Boolean {
         val limit = minOf(haystack.size, maxOffset) - needle.size

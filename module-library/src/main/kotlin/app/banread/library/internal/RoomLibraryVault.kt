@@ -1374,25 +1374,59 @@ internal class RoomLibraryVault private constructor(
     }
 }
 
-private val OPAQUE_SAF_DOCUMENT_ID = Regex("^(?:msf|raw|document|primary|home):.*$")
+private val OPAQUE_SAF_DOCUMENT_ID =
+    Regex("^(?:msf|raw|document|primary|home):.*$", RegexOption.IGNORE_CASE)
+
+internal fun decodePercentOnly(raw: String): String {
+    if (!raw.contains('%')) return raw
+    val out = StringBuilder(raw.length)
+    val bytes = java.io.ByteArrayOutputStream()
+    fun flushBytes() {
+        if (bytes.size() > 0) {
+            out.append(String(bytes.toByteArray(), Charsets.UTF_8))
+            bytes.reset()
+        }
+    }
+    var index = 0
+    while (index < raw.length) {
+        val ch = raw[index]
+        if (ch == '%' && index + 2 < raw.length) {
+            val hi = Character.digit(raw[index + 1], 16)
+            val lo = Character.digit(raw[index + 2], 16)
+            if (hi >= 0 && lo >= 0) {
+                bytes.write((hi shl 4) or lo)
+                index += 3
+                continue
+            }
+        }
+        flushBytes()
+        out.append(ch)
+        index++
+    }
+    flushBytes()
+    return out.toString()
+}
+
+private fun lastPathSegment(value: String): String =
+    value.substringAfterLast('/').substringAfterLast('\\')
+
+private fun stripPdfExtension(value: String): String {
+    val trimmed = value.trim()
+    return if (trimmed.endsWith(".pdf", ignoreCase = true)) {
+        trimmed.dropLast(4).trim()
+    } else {
+        trimmed
+    }
+}
 
 internal fun cleanImportedPdfTitle(raw: String?): String? {
     if (raw == null) return null
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return null
-    val decoded = runCatching { java.net.URLDecoder.decode(trimmed, "UTF-8") }.getOrDefault(trimmed)
-    val segment = decoded.substringAfterLast('/').substringAfterLast('\\')
-    if (segment.isBlank()) return null
-    val withoutExtension = if (segment.endsWith(".pdf", ignoreCase = true)) {
-        segment.dropLast(4)
-    } else {
-        segment
-    }
-    val cleaned = withoutExtension.trim()
-    if (cleaned.isEmpty()) return null
-    if (cleaned.all { it.isDigit() }) return null
-    if (OPAQUE_SAF_DOCUMENT_ID.matches(cleaned)) return null
-    return cleaned
+    val decoded = decodePercentOnly(raw).trim()
+    if (decoded.isEmpty()) return null
+    val segment = stripPdfExtension(lastPathSegment(decoded))
+    if (segment.isEmpty()) return null
+    if (OPAQUE_SAF_DOCUMENT_ID.matches(segment)) return null
+    return segment
 }
 
 internal fun resolveImportedPdfTitle(
@@ -1404,18 +1438,10 @@ internal fun resolveImportedPdfTitle(
 ): String {
     cleanImportedPdfTitle(displayName)?.let { return it }
     cleanImportedPdfTitle(contentResolverName)?.let { return it }
-    val rawSegment = sourceUri.substringAfterLast('/')
-    val decodedSegment = runCatching {
-        java.net.URLDecoder.decode(rawSegment, "UTF-8")
-    }.getOrDefault(rawSegment)
-    val opaque = OPAQUE_SAF_DOCUMENT_ID.matches(decodedSegment) ||
-        (decodedSegment.isNotEmpty() && decodedSegment.all { it.isDigit() })
-    if (!opaque) {
-        cleanImportedPdfTitle(decodedSegment)?.let { return it }
-    }
+    val decodedSegment = stripPdfExtension(lastPathSegment(decodePercentOnly(sourceUri.substringAfterLast('/'))))
+    val segmentIsOpaque = decodedSegment.isNotEmpty() &&
+        (OPAQUE_SAF_DOCUMENT_ID.matches(decodedSegment) || decodedSegment.all { it.isDigit() })
+    if (decodedSegment.isNotEmpty() && !segmentIsOpaque) return decodedSegment
     cleanImportedPdfTitle(pdfInfoTitle)?.let { return it }
-    if (!opaque) {
-        cleanImportedPdfTitle(decodedSegment)?.let { return it }
-    }
     return fallbackWorkId
 }

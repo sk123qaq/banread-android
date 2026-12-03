@@ -5,10 +5,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -84,7 +87,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -131,6 +133,41 @@ private val BookmarkGlyph: ImageVector by lazy {
         curveTo(5f, 3.45f, 5.45f, 3f, 6f, 3f)
         close()
     }.build()
+}
+
+private val BookmarkOutlineGlyph: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "BookmarkOutlineGlyph",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+    ) {
+        moveTo(6f, 3f)
+        horizontalLineTo(18f)
+        curveTo(18.55f, 3f, 19f, 3.45f, 19f, 4f)
+        verticalLineTo(21f)
+        lineTo(12f, 17.3f)
+        lineTo(5f, 21f)
+        verticalLineTo(4f)
+        curveTo(5f, 3.45f, 5.45f, 3f, 6f, 3f)
+        close()
+    }.build()
+}
+
+private fun vlmTranscriptText(turns: List<PdfVlmMessage>, fallback: String): String {
+    val completed = turns.filter { it.answer.isNotBlank() || it.thinking.isNotBlank() }
+    if (completed.size <= 1) {
+        return completed.firstOrNull()?.answer?.ifBlank { fallback } ?: fallback
+    }
+    return completed.joinToString(separator = "\n\n") { turn ->
+        val answer = turn.answer.ifBlank { turn.thinking }
+        "问：${turn.question}\n答：$answer"
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -304,26 +341,30 @@ private fun PdfPageStage(
         var stageSize by remember { mutableStateOf(IntSize.Zero) }
         var sheetSize by remember { mutableStateOf(IntSize.Zero) }
 
-        val stageWidthPx = stageSize.width.toFloat()
-        val stageHeightPx = stageSize.height.toFloat()
+        val latestHudVisible by rememberUpdatedState(state.hudVisible)
+        val latestPageWidthPx by rememberUpdatedState(pageWidthPx)
+        val latestPageHeightPx by rememberUpdatedState(pageHeightPx)
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { stageSize = it }
+                .onSizeChanged {
+                    stageSize = it
+                    if (it.width > 0) viewModel.onRenderViewportWidth(it.width)
+                }
                 .then(
                     if (state.cropModeEnabled) {
                         Modifier
                     } else {
                         Modifier
-                            .pointerInput(state.hudVisible, state.viewportState.zoomScale) {
+                            .pointerInput(Unit) {
                                 detectTapGestures(
                                     onTap = { offset ->
                                         when (
                                             classifyPdfTapAction(
                                                 tapX = offset.x,
-                                                containerWidth = stageWidthPx,
-                                                hudVisible = state.hudVisible,
+                                                containerWidth = stageSize.width.toFloat(),
+                                                hudVisible = latestHudVisible,
                                                 zoomScale = latestViewport.zoomScale,
                                             )
                                         ) {
@@ -342,110 +383,62 @@ private fun PdfPageStage(
                                     },
                                 )
                             }
-                            .pointerInput(state.viewportState.zoomScale) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val vp = latestViewport
-                                    val nextScale = (vp.zoomScale * zoom).coerceIn(1f, 5f)
-                                    val rawPanX = if (nextScale > 1.02f) vp.panX + pan.x else 0f
-                                    val rawPanY = if (nextScale > 1.02f) vp.panY + pan.y else 0f
-                                    val (clampedX, clampedY) = clampPdfPan(
-                                        panX = rawPanX,
-                                        panY = rawPanY,
-                                        scale = nextScale,
-                                        pageWidth = pageWidthPx,
-                                        pageHeight = pageHeightPx,
-                                        containerWidth = stageWidthPx,
-                                        containerHeight = stageHeightPx,
-                                    )
-                                    viewModel.setZoomAndPan(nextScale, clampedX, clampedY)
-                                }
-                            }
-                            .then(
-                                if (state.viewportState.zoomScale <= 1.02f) {
-                                    Modifier.pointerInput(state.viewportState.pageIndex) {
-                                        var dragX = 0f
-                                        var dragY = 0f
-                                        detectHorizontalDragGestures(
-                                            onDragStart = {
-                                                dragX = 0f
-                                                dragY = 0f
-                                            },
-                                            onHorizontalDrag = { change, delta ->
-                                                change.consume()
-                                                dragX += delta
-                                                dragY += change.positionChange().y
-                                            },
-                                            onDragEnd = {
-                                                val action = classifyPdfSwipeAction(
-                                                    deltaX = dragX,
-                                                    deltaY = dragY,
-                                                    thresholdPx = 72.dp.toPx(),
-                                                    zoomScale = latestViewport.zoomScale,
-                                                )
-                                                when (action) {
-                                                    PdfSwipeAction.NEXT_PAGE -> viewModel.nextPage()
-                                                    PdfSwipeAction.PREV_PAGE -> viewModel.prevPage()
-                                                    PdfSwipeAction.NONE -> Unit
-                                                }
-                                            },
-                                            onDragCancel = {
-                                                dragX = 0f
-                                                dragY = 0f
-                                            },
-                                        )
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                    },
-                )
-                .then(
-                    if (state.cropModeEnabled) {
-                        Modifier.pointerInput(bmp, sheetSize) {
-                            var localStart = Offset.Zero
-                            var latestDisplayRect: NormalizedRect? = null
-                            detectDragGestures(
-                                onDragStart = { start ->
-                                    localStart = start
-                                    latestDisplayRect = null
-                                    viewModel.setPendingCropRect(null)
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    val rect = computeNormalizedCropRect(
-                                        startX = localStart.x,
-                                        startY = localStart.y,
-                                        endX = change.position.x,
-                                        endY = change.position.y,
-                                        canvasWidth = sheetSize.width.toFloat(),
-                                        canvasHeight = sheetSize.height.toFloat(),
-                                    )
-                                    latestDisplayRect = rect
-                                    viewModel.setPendingCropRect(
-                                        rect?.let { mapVisibleRectToFullPage(it, contentBox) },
-                                    )
-                                },
-                                onDragCancel = {
-                                    latestDisplayRect = null
-                                    viewModel.setPendingCropRect(null)
-                                },
-                                onDragEnd = {
-                                    val displayRect = latestDisplayRect
-                                    if (displayRect != null) {
-                                        val fullPageRect = mapVisibleRectToFullPage(displayRect, contentBox)
-                                        scope.launch {
-                                            val pngBytes = withContext(Dispatchers.Default) {
-                                                cropBitmapRegionToPng(bmp, fullPageRect)
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var dragX = 0f
+                                    var dragY = 0f
+                                    var multiTouch = false
+                                    var transformed = latestViewport.zoomScale > 1.02f
+                                    var moved = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount > 1) multiTouch = true
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        if (multiTouch || zoomChange != 1f || transformed) {
+                                            transformed = true
+                                            val vp = latestViewport
+                                            val nextScale = (vp.zoomScale * zoomChange).coerceIn(1f, 5f)
+                                            val (clampedX, clampedY) = clampPdfPan(
+                                                panX = if (nextScale > 1.02f) vp.panX + panChange.x else 0f,
+                                                panY = if (nextScale > 1.02f) vp.panY + panChange.y else 0f,
+                                                scale = nextScale,
+                                                pageWidth = latestPageWidthPx,
+                                                pageHeight = latestPageHeightPx,
+                                                containerWidth = stageSize.width.toFloat(),
+                                                containerHeight = stageSize.height.toFloat(),
+                                            )
+                                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                viewModel.setZoomAndPan(nextScale, clampedX, clampedY)
                                             }
-                                            viewModel.onCropRegionPngReady(pngBytes)
+                                            event.changes.forEach { if (it.pressed) it.consume() }
+                                        } else {
+                                            dragX += panChange.x
+                                            dragY += panChange.y
+                                            if (!moved && (abs(dragX) > viewConfiguration.touchSlop || abs(dragY) > viewConfiguration.touchSlop)) {
+                                                moved = true
+                                            }
+                                            if (moved) event.changes.forEach { if (it.pressed) it.consume() }
+                                        }
+                                        if (pressedCount == 0) break
+                                    }
+                                    if (!transformed) {
+                                        val action = classifyPdfSwipeAction(
+                                            deltaX = dragX,
+                                            deltaY = dragY,
+                                            thresholdPx = with(density) { 72.dp.toPx() },
+                                            zoomScale = latestViewport.zoomScale,
+                                        )
+                                        when (action) {
+                                            PdfSwipeAction.NEXT_PAGE -> viewModel.nextPage()
+                                            PdfSwipeAction.PREV_PAGE -> viewModel.prevPage()
+                                            PdfSwipeAction.NONE -> Unit
                                         }
                                     }
-                                },
-                            )
-                        }
-                    } else {
-                        Modifier
+                                }
+                            }
                     },
                 ),
         ) {
@@ -462,7 +455,55 @@ private fun PdfPageStage(
                     }
                     .background(palette.paperReading)
                     .border(1.dp, palette.lineStrong, RoundedCornerShape(4.dp))
-                    .onSizeChanged { sheetSize = it },
+                    .onSizeChanged { sheetSize = it }
+                    .then(
+                        if (state.cropModeEnabled) {
+                            Modifier.pointerInput(bmp, sheetSize, contentBox) {
+                                var localStart = Offset.Zero
+                                var latestDisplayRect: NormalizedRect? = null
+                                detectDragGestures(
+                                    onDragStart = { start ->
+                                        localStart = start
+                                        latestDisplayRect = null
+                                        viewModel.setPendingCropRect(null)
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val rect = computeNormalizedCropRect(
+                                            startX = localStart.x,
+                                            startY = localStart.y,
+                                            endX = change.position.x,
+                                            endY = change.position.y,
+                                            canvasWidth = sheetSize.width.toFloat(),
+                                            canvasHeight = sheetSize.height.toFloat(),
+                                        )
+                                        latestDisplayRect = rect
+                                        viewModel.setPendingCropRect(
+                                            rect?.let { mapVisibleRectToFullPage(it, contentBox) },
+                                        )
+                                    },
+                                    onDragCancel = {
+                                        latestDisplayRect = null
+                                        viewModel.setPendingCropRect(null)
+                                    },
+                                    onDragEnd = {
+                                        val displayRect = latestDisplayRect
+                                        if (displayRect != null) {
+                                            val fullPageRect = mapVisibleRectToFullPage(displayRect, contentBox)
+                                            scope.launch {
+                                                val pngBytes = withContext(Dispatchers.Default) {
+                                                    cropBitmapRegionToPng(bmp, fullPageRect)
+                                                }
+                                                viewModel.onCropRegionPngReady(pngBytes)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawImage(
@@ -513,6 +554,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAnnotationOverl
     overlay: PdfAnnotationOverlay,
     contentBox: NormalizedRect,
 ) {
+    if (overlay.colorToken.equals("BOOKMARK", ignoreCase = true)) return
     val fill = when (overlay.colorToken.uppercase()) {
         "YELLOW" -> Color(0x66F2C94C)
         "GREEN" -> Color(0x6627AE60)
@@ -723,7 +765,7 @@ private fun PdfHud(
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(
-                    imageVector = BookmarkGlyph,
+                    imageVector = if (state.isCurrentPageBookmarked) BookmarkGlyph else BookmarkOutlineGlyph,
                     contentDescription = if (state.isCurrentPageBookmarked) "取消本页书签" else "添加本页书签",
                     tint = if (state.isCurrentPageBookmarked) palette.cinnabar else palette.ink2,
                 )
@@ -773,6 +815,13 @@ private fun PdfHud(
                             viewModel.jumpToPage(sliderValue.roundToInt() - 1)
                         },
                         valueRange = 1f..pageCount.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.cinnabar,
+                            activeTrackColor = palette.cinnabar,
+                            inactiveTrackColor = palette.line,
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent,
+                        ),
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(
@@ -1246,7 +1295,9 @@ private fun PdfVlmResultSheet(
                 ) {
                     Button(
                         onClick = {
-                            clipboard.setText(AnnotatedString(state.vlmAnswerMarkdown))
+                            clipboard.setText(
+                                AnnotatedString(vlmTranscriptText(state.vlmTurns, state.vlmAnswerMarkdown)),
+                            )
                             viewModel.notifyCopiedVlmAnswer()
                         },
                         colors = ButtonDefaults.buttonColors(
