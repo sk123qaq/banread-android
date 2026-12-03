@@ -74,7 +74,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | Slice ID | 所属 Wave | 摘要 | UI 原型门禁 | 建议单次耗时 | 前置依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | `W1-1` | Wave 1 | P0 数据防丢与配置一致性修复（删原文件 / 双配置覆盖 / 备份崩溃 / 删书残留） | 无 | 2～3h | 无 | `[x] DONE (7667dab, 2026-12-03)` |
-| `W1-2` | Wave 1 | Room 数据库迁移安全加固（`exportSchema` / 去破坏性迁移 / 主键修复 / 级联删除） | 无 | 2～3h | 无 | `[ ] TODO` |
+| `W1-2` | Wave 1 | Room 数据库迁移安全加固（`exportSchema` / 去破坏性迁移 / 主键修复 / 级联删除） | 无 | 2～3h | 无 | `[x] DONE (f646769, 2026-12-03)` |
 | `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[ ] TODO` |
 | `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[ ] TODO` |
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[ ] TODO` |
@@ -275,18 +275,18 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W1-2` Room 数据库迁移安全与 Schema 守卫
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：2～3h
+#### [x] `W1-2` Room 数据库迁移安全与 Schema 守卫
+- **状态**：`[x] DONE (f646769, 2026-12-03)` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：2～3h
 - **要改的文件与内容**：
-  - [ ] 开启 Schema 导出并固化历史版本：`module-library/src/main/kotlin/app/banread/library/internal/LibraryDatabase.kt:254-289`、`module-reader/src/main/kotlin/app/banread/reader/internal/ReaderDatabase.kt:93-150`、`module-companion/src/main/kotlin/app/banread/companion/internal/CompanionDatabase.kt:160-261` 均设 `exportSchema = true`，在对应模块 `build.gradle.kts` 配置 KSP `room.schemaLocation`，导出当前版本 schema JSON 提交入库。
-  - [ ] 移除生产环境破坏性迁移：上述三个数据库的 `getOrBuild`（非 `allowInMemory` 路径）移除 `.fallbackToDestructiveMigration()`（仅保留测试/内存模式）。
-  - [ ] 修复 `AnnotationEntity` 跨书主键覆盖风险：`ReaderDatabase.kt:31` 将 `@PrimaryKey val noteId` 升级为复合主键 `primaryKeys = ["workId", "noteId"]` 并编写严谨的 Room `Migration`（同步调整 `DefaultReaderEngine.kt:378-400` 查重更新逻辑）。
-  - [ ] 补齐级联删除与索引：
-    - `LibraryDatabase.kt:98-150` 为子表补充 `@ForeignKey(..., onDelete = ForeignKey.CASCADE)`；
-    - `CompanionDatabase.kt` 增加 `deleteByWorkId(workId)`（覆盖 `companion_results`、`chapter_digests`、`qa_threads`），并为 `listPinnedBlocks`（`RoomCompanionEngine.kt:569-606`）补充 `isPinned` / `scopePrefix` 索引避免全表加载大 JSON。
+  - [x] 开启 Schema 导出并固化历史版本：`module-library/src/main/kotlin/app/banread/library/internal/LibraryDatabase.kt`、`module-reader/src/main/kotlin/app/banread/reader/internal/ReaderDatabase.kt`、`module-companion/src/main/kotlin/app/banread/companion/internal/CompanionDatabase.kt` 均设 `exportSchema = true`，在对应模块 `build.gradle.kts` 配置 KSP `room.schemaLocation`，并提交导出 schema：`module-library/schemas/app.banread.library.internal.LibraryDatabase/4.json`、`module-reader/schemas/app.banread.reader.internal.ReaderDatabase/3.json`、`module-companion/schemas/app.banread.companion.internal.CompanionDatabase/4.json`。
+  - [x] 移除生产环境破坏性迁移：三个数据库统一经 `createPersistentBuilder(context, dbName)` 构建，非 `allowInMemory` 路径不再调用 `.fallbackToDestructiveMigration()`（仅内存/测试模式保留破坏性行为）。
+  - [x] 修复 `AnnotationEntity` 跨书主键覆盖风险：升级为复合主键 `primaryKeys = ["workId", "noteId"]`，新增 `MIGRATION_2_3` 无损重建 `annotations` 并重索引；`DefaultReaderEngine.migrateWorkState` 改为按「时间戳 → 墓碑 → deviceId」逐条确定性合并后删除源书行，移除会触发 `SQLiteConstraintException` 的 `reassignAnnotationsWorkId`。
+  - [x] 补齐级联删除与索引：
+    - `LibraryDatabase` 为 `chapters` / `chapter_blocks` / `footnotes` 补充 `@ForeignKey(..., onDelete = ForeignKey.CASCADE)`，`MIGRATION_3_4` 重建三表并通过 `WHERE workId IN (SELECT workId FROM works)` 清理孤儿行；
+    - `CompanionDatabase` 保留 `deleteAllForWork(workId)` 三表清理，新增 `index_companion_results_workId_isPinned_scopeKey` 与 `index_qa_threads_workId_role_scopeKey`（`MIGRATION_3_4`）；`listPinnedBlocks` 改用 `PinnedBlockResultRow` 轻量 SQL 投影，按 `scopePrefix` 索引查询且不读取 `artifactJson`。
 - **验收与测试**：
-  - [ ] 新增 Room Migration 测试覆盖旧版本升至最新版本（重点验证 `AnnotationEntity` 复合主键迁移保留全部批注无丢失）。
-  - [ ] 跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - [x] 新增 `LibraryDatabaseMigrationSafetyTest` / `ReaderDatabaseMigrationSafetyTest` / `CompanionDatabaseMigrationSafetyTest`：覆盖 v3→v4 与 v2→v3 迁移、孤儿行裁剪、外键级联、复合主键跨书隔离、`migrateWorkState` 冲突确定性合并、前缀查询 `EXPLAIN QUERY PLAN`、无破坏性迁移守卫与 schema 导出守卫。
+  - [x] 通过验证命令（2026-12-03）：`./gradlew :core-model:test testDebugUnitTest :app:assembleDebug --stacktrace`（249 tests，0 failed / 0 skipped，`BUILD SUCCESSFUL`）、`./formal/reader-session/run-tlc.sh`（`Model checking completed. No error has been found.`）。
 
 ---
 
