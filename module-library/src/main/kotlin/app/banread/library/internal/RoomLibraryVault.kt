@@ -2,6 +2,7 @@ package app.banread.library.internal
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.BcBookManifest
@@ -136,7 +137,13 @@ internal class RoomLibraryVault private constructor(
         }
     }
 
-    override suspend fun importLocalBook(sourceUri: String): Result<ImportedWork> = withContext(Dispatchers.IO) {
+    override suspend fun importLocalBook(sourceUri: String): Result<ImportedWork> =
+        importLocalBook(sourceUri, null)
+
+    override suspend fun importLocalBook(
+        sourceUri: String,
+        displayName: String?,
+    ): Result<ImportedWork> = withContext(Dispatchers.IO) {
         val tempDir = File(filesRoot, "tmp/import_${UUID.randomUUID()}").apply { mkdirs() }
         val tempFile = File(tempDir, "book.bin")
         var rollbackWorkId: String? = null
@@ -277,7 +284,13 @@ internal class RoomLibraryVault private constructor(
                     }
                     tempFile.copyTo(destFile, overwrite = true)
                     val isScanned = LocalBookInspector.probeIsScannedPdf(destFile)
-                    val title = guessTitleFromUri(sourceUri).ifBlank { workId.raw }
+                    val title = resolveImportedPdfTitle(
+                        sourceUri = sourceUri,
+                        displayName = displayName,
+                        contentResolverName = queryContentResolverDisplayName(sourceUri),
+                        pdfInfoTitle = LocalBookInspector.extractPdfInfoTitle(destFile),
+                        fallbackWorkId = workId.raw,
+                    )
                     val resolvedProfile = profileRegistry.resolveProfile(null, null)
                     val clothColor = profileRegistry.clothColor(workId.raw)
                     val modes = setOf(ReadingSurfaceMode.PDF_FIXED)
@@ -1320,9 +1333,21 @@ internal class RoomLibraryVault private constructor(
         return workEntity
     }
 
-    private fun guessTitleFromUri(uriOrPath: String): String {
-        val last = uriOrPath.substringAfterLast('/')
-        return last.substringBeforeLast('.').ifBlank { last }
+    private fun queryContentResolverDisplayName(sourceUri: String): String? {
+        if (!sourceUri.startsWith("content://")) return null
+        return runCatching {
+            context.contentResolver.query(
+                Uri.parse(sourceUri),
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index < 0 || cursor.isNull(index)) null else cursor.getString(index)
+            }
+        }.getOrNull()
     }
 
     companion object {
@@ -1347,4 +1372,50 @@ internal class RoomLibraryVault private constructor(
             )
         }
     }
+}
+
+private val OPAQUE_SAF_DOCUMENT_ID = Regex("^(?:msf|raw|document|primary|home):.*$")
+
+internal fun cleanImportedPdfTitle(raw: String?): String? {
+    if (raw == null) return null
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val decoded = runCatching { java.net.URLDecoder.decode(trimmed, "UTF-8") }.getOrDefault(trimmed)
+    val segment = decoded.substringAfterLast('/').substringAfterLast('\\')
+    if (segment.isBlank()) return null
+    val withoutExtension = if (segment.endsWith(".pdf", ignoreCase = true)) {
+        segment.dropLast(4)
+    } else {
+        segment
+    }
+    val cleaned = withoutExtension.trim()
+    if (cleaned.isEmpty()) return null
+    if (cleaned.all { it.isDigit() }) return null
+    if (OPAQUE_SAF_DOCUMENT_ID.matches(cleaned)) return null
+    return cleaned
+}
+
+internal fun resolveImportedPdfTitle(
+    sourceUri: String,
+    displayName: String?,
+    contentResolverName: String?,
+    pdfInfoTitle: String?,
+    fallbackWorkId: String,
+): String {
+    cleanImportedPdfTitle(displayName)?.let { return it }
+    cleanImportedPdfTitle(contentResolverName)?.let { return it }
+    val rawSegment = sourceUri.substringAfterLast('/')
+    val decodedSegment = runCatching {
+        java.net.URLDecoder.decode(rawSegment, "UTF-8")
+    }.getOrDefault(rawSegment)
+    val opaque = OPAQUE_SAF_DOCUMENT_ID.matches(decodedSegment) ||
+        (decodedSegment.isNotEmpty() && decodedSegment.all { it.isDigit() })
+    if (!opaque) {
+        cleanImportedPdfTitle(decodedSegment)?.let { return it }
+    }
+    cleanImportedPdfTitle(pdfInfoTitle)?.let { return it }
+    if (!opaque) {
+        cleanImportedPdfTitle(decodedSegment)?.let { return it }
+    }
+    return fallbackWorkId
 }

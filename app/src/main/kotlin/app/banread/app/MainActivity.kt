@@ -400,13 +400,7 @@ private fun BanReadAppRoot(
                 BookshelfScreen(
                     viewModel = bookshelfVm,
                     onOpenBook = { summary ->
-                        if (ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
-                            ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
-                        ) {
-                            navigateTo(BanReadRoute.PdfReader(summary.workId))
-                        } else {
-                            navigateTo(BanReadRoute.BookDetail(summary.workId))
-                        }
+                        navigateTo(BanReadRoute.BookDetail(summary.workId))
                     },
                     onOpenSettings = {
                         if (currentRoute != BanReadRoute.Settings) {
@@ -468,6 +462,7 @@ private fun BanReadAppRoot(
                         libraryVault = vault,
                         readerEngine = container.reflowReaderEngine,
                         profileRegistry = registry,
+                        pdfReaderEngine = container.pdfReaderEngine,
                     ),
                 )
                 LaunchedEffect(route.workId) {
