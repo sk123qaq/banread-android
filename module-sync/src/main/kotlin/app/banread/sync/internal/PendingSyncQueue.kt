@@ -89,6 +89,14 @@ internal class PendingSyncQueue(
         }
     }
 
+    fun removeByWorkId(workId: WorkId) = synchronized(lock) {
+        val current = readUnlocked()
+        val next = current.filterNot { it.workId == workId.raw }
+        if (next.size != current.size) {
+            writeUnlocked(next)
+        }
+    }
+
     fun clear() = synchronized(lock) {
         writeUnlocked(emptyList())
     }

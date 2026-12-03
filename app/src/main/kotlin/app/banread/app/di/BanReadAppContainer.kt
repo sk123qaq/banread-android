@@ -19,6 +19,7 @@ import app.banread.model.DeviceId
 import app.banread.model.LibraryVault
 import app.banread.model.ReaderEngine
 import app.banread.model.SecretVaultPort
+import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
 import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.FontManager
@@ -190,6 +191,7 @@ class BanReadAppContainer(context: Context) : Closeable {
             companionEngine = companionEngine,
             secretVault = secretVault,
             deviceId = deviceId,
+            syncCoordinator = syncCoordinator,
         ).also {
             shareCoordinatorInitialized.set(true)
         }
@@ -210,7 +212,17 @@ class BanReadAppContainer(context: Context) : Closeable {
             appPreferences
             profileRegistry
             libraryVault
+            runCatching { ShareCoordinator.pruneExpiredShareExports(filesRoot) }
         }
+    }
+
+    suspend fun purgeDeletedWorkState(workId: WorkId) {
+        runCatching { reflowReaderEngine.deleteWorkState(workId) }
+        if (pdfEngineInitialized.get()) {
+            runCatching { pdfReaderEngine.deleteWorkState(workId) }
+        }
+        runCatching { companionEngine.deleteWorkData(workId) }
+        runCatching { syncCoordinator.purgeWorkSyncState(workId) }
     }
 
     fun bookshelfDepsIfReady(): Pair<LibraryVault, ProfileRegistry>? {

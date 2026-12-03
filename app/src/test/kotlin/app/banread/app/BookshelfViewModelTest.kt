@@ -90,4 +90,34 @@ class BookshelfViewModelTest {
         assertEquals(listOf(WorkId("w_del")), vault.deletedWorkIds)
         assertTrue(vm.uiState.value.allWorks.isEmpty())
     }
+
+    @Test
+    fun `confirmDeleteWork cascades purge only when libraryVault deleteWork succeeds`() = runTest {
+        val purged = mutableListOf<WorkId>()
+        val okVault = FakeLibraryVault()
+        val okVm = BookshelfViewModel(okVault, loadTestProfileRegistry()) { workId ->
+            purged += workId
+        }
+        val book1 = sampleWorkSummary("w_cascade_1", "级联删除成功书")
+        okVault.worksFlow.value = listOf(book1)
+        okVm.requestDeleteWork(book1)
+        okVm.confirmDeleteWork()
+        assertEquals(listOf(WorkId("w_cascade_1")), purged)
+
+        val baseVault = FakeLibraryVault()
+        val failingVault = object : app.banread.model.LibraryVault by baseVault {
+            override suspend fun deleteWork(workId: WorkId): Result<Unit> =
+                Result.failure(IllegalStateException("db delete failed"))
+        }
+        val purgedOnFail = mutableListOf<WorkId>()
+        val failVm = BookshelfViewModel(failingVault, loadTestProfileRegistry()) { workId ->
+            purgedOnFail += workId
+        }
+        val book2 = sampleWorkSummary("w_cascade_2", "级联删除失败书")
+        baseVault.worksFlow.value = listOf(book2)
+        failVm.requestDeleteWork(book2)
+        failVm.confirmDeleteWork()
+        assertTrue(purgedOnFail.isEmpty())
+        assertTrue(failVm.uiState.value.statusMessage?.contains("移除失败") == true)
+    }
 }

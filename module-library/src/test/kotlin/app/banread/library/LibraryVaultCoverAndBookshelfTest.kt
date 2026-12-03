@@ -351,6 +351,99 @@ class LibraryVaultCoverAndBookshelfTest {
     }
 
     @Test
+    fun `failed importLocalBook and ingestStudyPack roll back books directory files without orphan leftovers`() = runTest {
+        val v = createVault()
+
+        val brokenEpub = tempFolder.newFile("broken.epub")
+        ZipOutputStream(FileOutputStream(brokenEpub)).use { zos ->
+            zos.putNextEntry(ZipEntry("mimetype"))
+            zos.write("application/epub+zip".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("META-INF/container.xml"))
+            zos.write(
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles><rootfile full-path="OEBPS/missing.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                </container>""".trimIndent().toByteArray(),
+            )
+            zos.closeEntry()
+        }
+        val epubFail = v.importLocalBook(brokenEpub.absolutePath)
+        assertTrue(epubFail.isFailure)
+        assertEquals(0, File(filesRoot, "books").listFiles()?.size ?: 0)
+        assertEquals(0, File(filesRoot, "compiled").listFiles()?.size ?: 0)
+        assertEquals(0, File(filesRoot, "works").listFiles()?.size ?: 0)
+
+        val brokenUid = WorkId("B5999")
+        val brokenManifest = BcBookManifest(
+            schemaVersion = 1,
+            uid = brokenUid,
+            title = "缺失章节的包",
+            author = "作者",
+            subjects = listOf("历史"),
+            readType = ReadProfileId("history"),
+            bookSourceSha256 = BookSourceHash(sha256Hex("B5999".toByteArray())),
+            clothColor = "#1D334A",
+            logicalChapters = listOf(
+                LogicalChapterEntry(
+                    ordinal = ChapterOrdinal(1),
+                    n = "01",
+                    title = "第一章",
+                    chapterRole = ChapterRole.BODY,
+                    sourceFiles = listOf("missing_chapter.md"),
+                    chapterContentSha256 = ChapterContentHash("0".repeat(64)),
+                    chars = 10,
+                ),
+            ),
+        )
+        val brokenBcBook = tempFolder.newFile("B5999_broken.bcbook")
+        ZipOutputStream(FileOutputStream(brokenBcBook)).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json"))
+            zos.write(json.encodeToString(BcBookManifest.serializer(), brokenManifest).toByteArray())
+            zos.closeEntry()
+        }
+        val bcFail = v.ingestStudyPack(brokenBcBook.absolutePath)
+        assertTrue(bcFail.isFailure)
+        assertFalse(File(filesRoot, "books/B5999.bcbook").exists())
+        assertFalse(File(filesRoot, "compiled/B5999").exists())
+        assertFalse(File(filesRoot, "works/B5999").exists())
+        assertFalse(File(filesRoot, "study_packs/B5999").exists())
+
+        val validMd = "# 第一章\n\n合法章节内容。"
+        val validManifest = brokenManifest.copy(
+            logicalChapters = listOf(
+                LogicalChapterEntry(
+                    ordinal = ChapterOrdinal(1),
+                    n = "01",
+                    title = "第一章",
+                    chapterRole = ChapterRole.BODY,
+                    sourceFiles = listOf("01.md"),
+                    chapterContentSha256 = ChapterContentHash(sha256Hex(validMd.toByteArray())),
+                    chars = validMd.length,
+                ),
+            ),
+        )
+        val validBcBook = tempFolder.newFile("B5999_valid.bcbook")
+        ZipOutputStream(FileOutputStream(validBcBook)).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json"))
+            zos.write(json.encodeToString(BcBookManifest.serializer(), validManifest).toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("md/01.md"))
+            zos.write(validMd.toByteArray())
+            zos.closeEntry()
+        }
+        v.ingestStudyPack(validBcBook.absolutePath).getOrThrow()
+        assertTrue(File(filesRoot, "books/B5999.bcbook").isFile)
+
+        val failedReimport = v.ingestStudyPack(brokenBcBook.absolutePath)
+        assertTrue(failedReimport.isFailure)
+        assertTrue(
+            "Existing work's .bcbook must not be deleted when re-import fails",
+            File(filesRoot, "books/B5999.bcbook").isFile,
+        )
+    }
+
+    @Test
     fun `LibraryDatabase MIGRATION_1_2 upgrades existing v1 database without crashing`() {
         val dbName = "test_mig_v1_v2.db"
         context.deleteDatabase(dbName)

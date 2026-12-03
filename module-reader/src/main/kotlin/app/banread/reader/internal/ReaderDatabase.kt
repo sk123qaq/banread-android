@@ -74,6 +74,9 @@ internal interface ReaderDao {
     @Query("DELETE FROM reading_progress WHERE workId = :workId")
     suspend fun deleteProgress(workId: String)
 
+    @Query("DELETE FROM annotations WHERE workId = :workId")
+    suspend fun deleteAnnotationsForWork(workId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAnnotation(entity: AnnotationEntity)
 

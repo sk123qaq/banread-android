@@ -9,6 +9,8 @@
     <application
         android:name="app.banread.app.BanReadApplication"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:label="伴读 BanRead"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"

@@ -316,6 +316,7 @@ private fun BanReadAppRoot(
                     factory = BookshelfViewModel.factory(
                         libraryVault = vault,
                         profileRegistry = registry,
+                        onPurgeWorkState = container::purgeDeletedWorkState,
                     ),
                 )
                 BookshelfScreen(

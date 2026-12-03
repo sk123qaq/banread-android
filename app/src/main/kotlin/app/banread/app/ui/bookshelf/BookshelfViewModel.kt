@@ -7,6 +7,7 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.LibraryVault
 import app.banread.model.ReadProfileId
+import app.banread.model.WorkId
 import app.banread.model.WorkSummary
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
@@ -33,6 +34,7 @@ data class BookshelfUiState(
 class BookshelfViewModel(
     private val libraryVault: LibraryVault,
     private val profileRegistry: ProfileRegistry,
+    private val onPurgeWorkState: suspend (WorkId) -> Unit = {},
 ) : ViewModel() {
 
     private val deduplicatedProfiles: List<ReadProfile> =
@@ -157,6 +159,7 @@ class BookshelfViewModel(
             localOverlay.value = localOverlay.value.copy(pendingDeleteWork = null)
             libraryVault.deleteWork(target.workId).fold(
                 onSuccess = {
+                    runCatching { onPurgeWorkState(target.workId) }
                     localOverlay.value = localOverlay.value.copy(
                         statusMessage = "已移除《${target.title}》",
                     )
@@ -193,10 +196,11 @@ class BookshelfViewModel(
         fun factory(
             libraryVault: LibraryVault,
             profileRegistry: ProfileRegistry,
+            onPurgeWorkState: suspend (WorkId) -> Unit = {},
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                BookshelfViewModel(libraryVault, profileRegistry) as T
+                BookshelfViewModel(libraryVault, profileRegistry, onPurgeWorkState) as T
         }
     }
 }

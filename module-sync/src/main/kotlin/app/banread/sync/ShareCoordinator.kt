@@ -215,6 +215,7 @@ class ShareCoordinator internal constructor(
             val ext = if (exportAsBcShare) "bcshare" else "bcnote"
 
             val exportsDir = File(filesRoot, "share_exports").apply { mkdirs() }
+            pruneExpiredShareExports()
             val safeTitle = prepared.manifest.title
                 .replace(Regex("[^A-Za-z0-9\\u4e00-\\u9fa5_-]+"), "_")
                 .trim('_')
@@ -231,25 +232,30 @@ class ShareCoordinator internal constructor(
             }
 
             val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp.${UUID.randomUUID().toString().take(8)}")
-            ZipOutputStream(FileOutputStream(tmpFile)).use { zos ->
-                zos.putNextEntry(ZipEntry(ENTRY_MANIFEST))
-                zos.write(prepared.manifestJsonBytes)
-                zos.closeEntry()
-
-                zos.putNextEntry(ZipEntry(ENTRY_COMPANION))
-                zos.write(prepared.companionJsonBytes)
-                zos.closeEntry()
-
-                if (exportAsBcShare) {
-                    val bf = prepared.bookFile!!
-                    zos.putNextEntry(ZipEntry("book/${prepared.manifest.bookFileName}"))
-                    bf.inputStream().buffered().use { it.copyTo(zos) }
+            try {
+                ZipOutputStream(FileOutputStream(tmpFile)).use { zos ->
+                    zos.putNextEntry(ZipEntry(ENTRY_MANIFEST))
+                    zos.write(prepared.manifestJsonBytes)
                     zos.closeEntry()
+
+                    zos.putNextEntry(ZipEntry(ENTRY_COMPANION))
+                    zos.write(prepared.companionJsonBytes)
+                    zos.closeEntry()
+
+                    if (exportAsBcShare) {
+                        val bf = prepared.bookFile!!
+                        zos.putNextEntry(ZipEntry("book/${prepared.manifest.bookFileName}"))
+                        bf.inputStream().buffered().use { it.copyTo(zos) }
+                        zos.closeEntry()
+                    }
                 }
-            }
-            if (!tmpFile.renameTo(targetFile)) {
-                tmpFile.copyTo(targetFile, overwrite = true)
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            } catch (ex: Throwable) {
                 tmpFile.delete()
+                throw ex
             }
 
             configStore.update {
@@ -537,8 +543,19 @@ class ShareCoordinator internal constructor(
         return bundle to bookFile
     }
 
+    fun pruneExpiredShareExports(
+        maxAgeMs: Long = SHARE_EXPORT_MAX_AGE_MS,
+        maxRetainedFiles: Int = MAX_RETAINED_SHARE_EXPORTS,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int = pruneExpiredShareExports(
+        filesRoot = filesRoot,
+        maxAgeMs = maxAgeMs,
+        maxRetainedFiles = maxRetainedFiles,
+        nowMs = nowMs,
+    )
+
     private fun readOfflinePackageManifestOnly(uriOrPath: String): ShareManifest {
-        val localZip = copyShareSourceToTemp(uriOrPath)
+        val (localZip, isTemp) = copyShareSourceToTemp(uriOrPath)
         try {
             ZipFile(localZip).use { zf ->
                 val entry = zf.getEntry(ENTRY_MANIFEST)
@@ -547,7 +564,7 @@ class ShareCoordinator internal constructor(
                 return json.decodeFromString(ShareManifest.serializer(), text)
             }
         } finally {
-            if (uriOrPath.startsWith("content://") || uriOrPath.startsWith("file://")) {
+            if (isTemp) {
                 localZip.delete()
             }
         }
@@ -559,7 +576,7 @@ class ShareCoordinator internal constructor(
         skipBook: Boolean,
         tempDir: File,
     ): Pair<ShareCompanionBundle, File?> {
-        val localZip = copyShareSourceToTemp(uriOrPath)
+        val (localZip, isTemp) = copyShareSourceToTemp(uriOrPath)
         try {
             ZipFile(localZip).use { zf ->
                 val compEntry = zf.getEntry(ENTRY_COMPANION)
@@ -584,27 +601,38 @@ class ShareCoordinator internal constructor(
                 return bundle to bookFile
             }
         } finally {
-            if (uriOrPath.startsWith("content://") || uriOrPath.startsWith("file://")) {
+            if (isTemp) {
                 localZip.delete()
             }
         }
     }
 
-    private fun copyShareSourceToTemp(uriOrPath: String): File {
+    private fun copyShareSourceToTemp(uriOrPath: String): Pair<File, Boolean> {
         if (uriOrPath.startsWith("content://")) {
             val ctx = context ?: throw IllegalStateException("Context required for content:// URI")
             val tmp = File(filesRoot, "tmp/share_pkg_${UUID.randomUUID()}.zip").apply { parentFile?.mkdirs() }
             val stream = ctx.contentResolver.openInputStream(Uri.parse(uriOrPath))
                 ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("无法读取文件：$uriOrPath"))
-            stream.use { input -> FileOutputStream(tmp).use { out -> input.copyTo(out) } }
-            return tmp
+            try {
+                stream.use { input -> FileOutputStream(tmp).use { out -> input.copyTo(out) } }
+            } catch (ex: Throwable) {
+                tmp.delete()
+                throw ex
+            }
+            return tmp to true
         }
-        val path = if (uriOrPath.startsWith("file://")) URI(uriOrPath).path else uriOrPath
+        val path = if (uriOrPath.startsWith("file:", ignoreCase = true)) {
+            runCatching { URI(uriOrPath).path }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: Uri.parse(uriOrPath).path?.takeIf { it.isNotBlank() }
+                ?: uriOrPath.replaceFirst(Regex("^file:/*", RegexOption.IGNORE_CASE), "/")
+        } else {
+            uriOrPath
+        }
         val file = File(path)
         if (!file.isFile) {
             throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("找不到离线包文件：$uriOrPath"))
         }
-        return file
+        return file to false
     }
 
     private fun httpGetBytes(url: String, headers: Map<String, String>): ByteArray {
@@ -671,7 +699,7 @@ class ShareCoordinator internal constructor(
     private fun detectIncomingChannel(input: String): ShareChannel {
         val lower = input.lowercase()
         return when {
-            lower.startsWith("content://") || lower.startsWith("file://") ||
+            lower.startsWith("content://") || lower.startsWith("file:") ||
                 lower.endsWith(".bcnote") || lower.endsWith(".bcshare") -> ShareChannel.OFFLINE_PACKAGE
             "#k=" in input -> ShareChannel.R2_RELAY
             "/share/v1" in lower || "code=" in lower -> ShareChannel.LAN_DIRECT
@@ -719,5 +747,48 @@ class ShareCoordinator internal constructor(
         private const val ENTRY_MANIFEST = "share_manifest.json"
         private const val ENTRY_COMPANION = "companion.json"
         private val OCTET_MEDIA = "application/octet-stream".toMediaType()
+        const val SHARE_EXPORT_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val TEMP_EXPORT_MAX_AGE_MS = 5L * 60L * 1000L
+        const val MAX_RETAINED_SHARE_EXPORTS = 20
+
+        fun pruneExpiredShareExports(
+            filesRoot: File,
+            maxAgeMs: Long = SHARE_EXPORT_MAX_AGE_MS,
+            maxRetainedFiles: Int = MAX_RETAINED_SHARE_EXPORTS,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Int {
+            val exportsDir = File(filesRoot, "share_exports")
+            if (!exportsDir.isDirectory) return 0
+            val children = exportsDir.listFiles() ?: return 0
+            var deletedCount = 0
+            val retainedPackages = mutableListOf<File>()
+            for (file in children) {
+                if (!file.isFile) continue
+                val ageMs = nowMs - file.lastModified()
+                when {
+                    ".tmp." in file.name || file.name.endsWith(".tmp") -> {
+                        if (ageMs >= TEMP_EXPORT_MAX_AGE_MS && file.delete()) {
+                            deletedCount++
+                        }
+                    }
+                    file.name.endsWith(".bcnote", ignoreCase = true) ||
+                        file.name.endsWith(".bcshare", ignoreCase = true) -> {
+                        if (ageMs >= maxAgeMs) {
+                            if (file.delete()) deletedCount++
+                        } else {
+                            retainedPackages += file
+                        }
+                    }
+                }
+            }
+            if (maxRetainedFiles >= 0 && retainedPackages.size > maxRetainedFiles) {
+                val overflow = retainedPackages.sortedBy { it.lastModified() }
+                    .take(retainedPackages.size - maxRetainedFiles)
+                for (oldFile in overflow) {
+                    if (oldFile.delete()) deletedCount++
+                }
+            }
+            return deletedCount
+        }
     }
 }

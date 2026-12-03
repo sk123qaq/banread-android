@@ -460,6 +460,28 @@ internal class DefaultReaderEngine(
         }
     }
 
+    override suspend fun deleteWorkState(workId: WorkId) {
+        mutex.withLock {
+            val workIdRaw = workId.raw
+            val jobToCancel = synchronized(pendingProgressLock) {
+                pendingProgressByWork.remove(workIdRaw)
+                pendingDebounceJobs.remove(workIdRaw)
+            }
+            jobToCancel?.cancel()
+            ioWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    dao.deleteProgress(workIdRaw)
+                    dao.deleteAnnotationsForWork(workIdRaw)
+                }
+            }
+            if (_activeState.value.workId == workId) {
+                locationCollectorJob?.cancel()
+                locationCollectorJob = null
+                _activeState.value = ReaderSessionState()
+            }
+        }
+    }
+
     private fun startCollectingLocationEvents(workId: WorkId) {
         locationCollectorJob?.cancel()
         locationCollectorJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
