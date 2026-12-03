@@ -115,7 +115,11 @@
         touchStartY: 0,
         touchLastX: 0,
         touchLastY: 0,
-        coverAnimTimer: null
+        coverAnimTimer: null,
+        lastTouchTapAt: 0,
+        lastAnnotationClickValue: null,
+        lastAnnotationClickAt: 0,
+        searchSeq: 0
     };
 
     function finiteUnit(v) {
@@ -462,23 +466,168 @@
         };
     }
 
-    // 自绘浮层（钉住 chip 等）上的触摸要先告诉原生，翻页热区才能让位；
-    // 否则同一次点击既触发浮层动作、又触发翻页（ACTION_UP 早于 JS click）。
-    function trackOverlayTouches(target) {
-        if (!target || target.__banreadOverlayTouchTracked || typeof target.addEventListener !== 'function') return;
-        target.__banreadOverlayTouchTracked = true;
+    function findAnnotationByValue(value) {
+        if (value == null) return null;
+        var needle = String(value);
+        if (!needle) return null;
+        for (var i = 0; i < state.annotations.length; i++) {
+            var item = state.annotations[i];
+            if (!item) continue;
+            if (item.value === needle || item.noteId === needle) return item;
+        }
+        return null;
+    }
+
+    function emitAnnotationClick(item) {
+        if (!item) return;
+        var now = Date.now();
+        if (item.value && state.lastAnnotationClickValue === item.value &&
+            now - state.lastAnnotationClickAt < 400) {
+            return;
+        }
+        state.lastAnnotationClickValue = item.value || null;
+        state.lastAnnotationClickAt = now;
+        notifyNative('onAnnotationClicked', {
+            noteId: item.noteId || '',
+            colorToken: item.colorToken || '',
+            comment: item.comment || ''
+        });
+    }
+
+    function hitTestAnnotationAt(clientX, clientY) {
+        if (!state.view || !state.view.renderer || !state.view.renderer.getContents) return null;
+        var contents = state.view.renderer.getContents() || [];
+        for (var i = 0; i < contents.length; i++) {
+            var overlayer = contents[i] && contents[i].overlayer;
+            if (!overlayer || typeof overlayer.hitTest !== 'function') continue;
+            var hit = null;
+            try {
+                hit = overlayer.hitTest({ x: clientX, y: clientY });
+            } catch (_) {
+                continue;
+            }
+            if (!hit) continue;
+            var item = findAnnotationByValue(hit.value);
+            if (!item && hit.annotation) item = findAnnotationByValue(hit.annotation.value);
+            if (item) return item;
+        }
+        return null;
+    }
+
+    function isOverlayTarget(node) {
+        var cur = node;
+        while (cur) {
+            if (cur.nodeType === 1 && typeof cur.matches === 'function') {
+                if (cur.matches('a, button, summary, details.pin-note, input, select, textarea, ' +
+                    '[data-banread-overlay-touch], .companion-pin-chip, .companion-pin-bar')) {
+                    return true;
+                }
+            }
+            cur = cur.parentNode;
+        }
+        return false;
+    }
+
+    function resolveTapZone(clientX, clientY, iframeEl) {
+        var vw = globalThis.innerWidth || 1;
+        var vh = globalThis.innerHeight || 1;
+        var vx = clientX;
+        var vy = clientY;
+        if (iframeEl) {
+            var rect = iframeEl.getBoundingClientRect ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+            vx = clientX + (rect.left || 0);
+            vy = clientY + (rect.top || 0);
+        }
+        var nx = Math.min(1, Math.max(0, vx / vw));
+        var ny = Math.min(1, Math.max(0, vy / vh));
+        if (nx < 0.30 || (ny > 0.66 && nx < 0.42)) return 'PREV';
+        if (nx > 0.70 || (ny > 0.66 && nx > 0.58)) return 'NEXT';
+        return 'CENTER';
+    }
+
+    function handleArbiterTap(startTarget, evTarget, clientX, clientY, iframeDoc, arbiterTarget) {
+        if (!iframeDoc && evTarget && evTarget.tagName === 'IFRAME') return;
+        if (isOverlayTarget(startTarget) || isOverlayTarget(evTarget)) return;
+        if (iframeDoc) {
+            var hitAnnotation = hitTestAnnotationAt(clientX, clientY);
+            if (hitAnnotation) {
+                emitAnnotationClick(hitAnnotation);
+                return;
+            }
+        }
+        var iframeEl = null;
+        if (iframeDoc && arbiterTarget && arbiterTarget.defaultView) {
+            iframeEl = arbiterTarget.defaultView.frameElement || null;
+        }
+        var zone = resolveTapZone(clientX, clientY, iframeEl);
+        if (state.paginationMode === 'VERTICAL_SCROLL' && zone !== 'CENTER') return;
+        notifyNative('onTapZone', { zone: zone });
+    }
+
+    // 统一的零延迟点击仲裁：浮层/高亮/链接优先，其余按热区翻页。
+    function attachUnifiedTapArbiter(target, isIframeDoc) {
+        if (!target || target.__banreadTapArbiterAttached || typeof target.addEventListener !== 'function') return;
+        target.__banreadTapArbiterAttached = true;
+        var gesture = null;
         target.addEventListener('touchstart', function (ev) {
-            var node = ev && ev.target;
-            if (!node || typeof node.closest !== 'function') return;
-            if (!node.closest('[data-banread-overlay-touch]')) return;
-            notifyNative('onReaderOverlayTouch', '');
+            var touch = ev && ev.changedTouches && ev.changedTouches[0];
+            if (!touch) return;
+            gesture = {
+                screenX: touch.screenX,
+                screenY: touch.screenY,
+                clientX: touch.clientX,
+                clientY: touch.clientY,
+                at: Date.now(),
+                moved: false,
+                startTarget: ev.target
+            };
         }, { capture: true, passive: true });
+        target.addEventListener('touchmove', function (ev) {
+            if (!gesture) return;
+            var touch = ev && ev.changedTouches && ev.changedTouches[0];
+            if (!touch) return;
+            var dx = touch.screenX - gesture.screenX;
+            var dy = touch.screenY - gesture.screenY;
+            if (dx * dx + dy * dy > 144) gesture.moved = true;
+        }, { capture: true, passive: true });
+        target.addEventListener('touchend', function (ev) {
+            if (!gesture) return;
+            var touch = ev && ev.changedTouches && ev.changedTouches[0];
+            var started = gesture;
+            gesture = null;
+            if (!started) return;
+            var elapsed = Date.now() - started.at;
+            if (started.moved || elapsed > 350) return;
+            var sel = null;
+            try {
+                var win = isIframeDoc && target.defaultView ? target.defaultView : globalThis;
+                sel = win.getSelection ? win.getSelection() : null;
+            } catch (_) {
+                sel = null;
+            }
+            if (sel && !sel.isCollapsed) return;
+            state.lastTouchTapAt = Date.now();
+            handleArbiterTap(
+                started.startTarget,
+                ev.target,
+                touch ? touch.clientX : started.clientX,
+                touch ? touch.clientY : started.clientY,
+                isIframeDoc,
+                target
+            );
+        }, { capture: true, passive: true });
+        target.addEventListener('click', function (ev) {
+            if (Date.now() - state.lastTouchTapAt < 400) return;
+            handleArbiterTap(ev.target, ev.target, ev.clientX, ev.clientY, isIframeDoc, target);
+        }, { capture: true });
     }
 
     function attachDocListeners(doc, index) {
         if (!doc) return;
+        if (doc.__banreadDocListenersAttached) return;
+        doc.__banreadDocListenersAttached = true;
         trackTouchListeners(doc);
-        trackOverlayTouches(doc);
+        attachUnifiedTapArbiter(doc, true);
         var scheduleSelectionEmit = function () {
             if (state.selectionTimer) clearTimeout(state.selectionTimer);
             state.selectionTimer = setTimeout(function () {
@@ -705,6 +854,7 @@
             if (!target) continue;
             var details = doc.createElement('details');
             details.className = 'pin-note';
+            details.setAttribute('data-banread-overlay-touch', 'pin-note');
             details.setAttribute('data-pin-for', key);
             var summary = doc.createElement('summary');
             summary.textContent = '眉批';
@@ -830,6 +980,7 @@
                 view = document.createElement('foliate-view');
                 root.appendChild(view);
                 state.view = view;
+                attachUnifiedTapArbiter(document, false);
 
                 view.addEventListener('load', function (e) {
                     if (seq !== state.openSeq) return;
@@ -904,6 +1055,13 @@
                             marker: marker.trim()
                         });
                     }
+                });
+
+                view.addEventListener('show-annotation', function (e) {
+                    if (seq !== state.openSeq) return;
+                    var detail = e.detail || {};
+                    var item = findAnnotationByValue(detail.value);
+                    if (item) emitAnnotationClick(item);
                 });
 
                 view.addEventListener('create-overlay', function (e) {
@@ -1014,6 +1172,28 @@
         return str.replace(/([\0-\x1f\x7f"\\\[\]])/g, '\\$1');
     }
 
+    function pulseCfiTarget(cfi, pulseMs) {
+        if (!cfi || !pulseMs || pulseMs <= 0) return;
+        var current = resolveCurrentDoc();
+        var doc = current ? current.doc : null;
+        if (!doc) return;
+        var range = null;
+        try {
+            range = state.view && typeof state.view.getRange === 'function' ? state.view.getRange(cfi) : null;
+        } catch (_) {
+            range = null;
+        }
+        if (!range) return;
+        var node = range.startContainer;
+        var el = node && node.nodeType === 3 ? node.parentElement : node;
+        if (!el) return;
+        if (el.nodeType === 1 && typeof el.closest === 'function') {
+            var blockEl = el.closest('[data-block-id]');
+            if (blockEl) el = blockEl;
+        }
+        setTimeout(function () { pulseBlockElement(doc, el, pulseMs); }, 60);
+    }
+
     async function performGoToAnchor(anchorJson, highlightPulseMs) {
         if (!state.view || !state.viewReady) return;
         var anchor = typeof anchorJson === 'string' ? JSON.parse(anchorJson) : anchorJson;
@@ -1029,6 +1209,7 @@
             if (anchor.cfi && !anchor.blockId && typeof state.view.goTo === 'function') {
                 try {
                     await state.view.goTo(anchor.cfi);
+                    pulseCfiTarget(anchor.cfi, pulseMs);
                     return;
                 } catch (_) {
                     // Fall back to resolved section + progression below
@@ -1061,6 +1242,7 @@
             }
             if (anchor.cfi) {
                 await state.view.goTo(anchor.cfi);
+                pulseCfiTarget(anchor.cfi, pulseMs);
                 return;
             }
             if (anchor.href) {
@@ -1134,6 +1316,7 @@
         for (var j = 0; j < list.length; j++) {
             var entry = list[j];
             if (!entry || entry.deletedAtEpochMs != null) continue;
+            if (String(entry.colorToken || '').trim().toUpperCase() === 'BOOKMARK') continue;
             var anchor = entry.anchor || {};
             var value = anchor.cfi || (anchor.blockId
                 ? ((anchor.href || ('OEBPS/ch_' + String(anchor.ordinal || 1).padStart(2, '0') + '.xhtml')) + '#' + anchor.blockId)
@@ -1159,6 +1342,74 @@
         } else {
             var current = resolveCurrentDoc();
             renderPinNotes(current ? current.doc : null);
+        }
+    }
+
+    function searchOrdinal(sub, item) {
+        if (sub && typeof sub.ordinal === 'number' && sub.ordinal >= 1) return sub.ordinal;
+        var idx = (sub && typeof sub.index === 'number')
+            ? sub.index
+            : (item && item.section && typeof item.section.current === 'number' ? item.section.current : -1);
+        var book = state.view && state.view.book;
+        if (idx >= 0 && book && book.sections && book.sections[idx]) {
+            var match = String(book.sections[idx].id || '').match(/ch_(\d+)/);
+            if (match) return parseInt(match[1], 10);
+            return idx + 1;
+        }
+        return 1;
+    }
+
+    async function searchInBook(query, requestId, maxResults) {
+        var q = query == null ? '' : String(query).trim();
+        var rid = requestId == null ? '' : String(requestId);
+        var limit = (typeof maxResults === 'number' && maxResults > 0) ? maxResults : 100;
+        var seq = ++state.searchSeq;
+        if (!q || !state.view || typeof state.view.search !== 'function') {
+            notifyNative('onSearchResults', { requestId: rid, query: q, supported: false, results: [] });
+            return;
+        }
+        var results = [];
+        try {
+            for await (var item of state.view.search({ query: q })) {
+                if (seq !== state.searchSeq) return;
+                if (!item) continue;
+                var subitems = Array.isArray(item.subitems) && item.subitems.length ? item.subitems : [item];
+                for (var i = 0; i < subitems.length; i++) {
+                    if (seq !== state.searchSeq) return;
+                    var sub = subitems[i] || {};
+                    var excerpt = sub.excerpt || {};
+                    var pre = sub.pre != null ? sub.pre : (excerpt.pre || '');
+                    var match = sub.match != null ? sub.match : (excerpt.match || '');
+                    var post = sub.post != null ? sub.post : (excerpt.post || '');
+                    if (!sub.cfi && !match) continue;
+                    results.push({
+                        ordinal: searchOrdinal(sub, item),
+                        chapterTitle: sub.chapterTitle || '',
+                        cfi: sub.cfi || '',
+                        pre: pre,
+                        match: match,
+                        post: post
+                    });
+                    if (results.length >= limit) {
+                        notifyNative('onSearchResults', { requestId: rid, query: q, supported: true, results: results });
+                        return;
+                    }
+                }
+            }
+        } catch (err) {
+            if (seq === state.searchSeq) {
+                notifyNative('onSearchResults', { requestId: rid, query: q, supported: false, results: [] });
+            }
+            return;
+        }
+        if (seq !== state.searchSeq) return;
+        notifyNative('onSearchResults', { requestId: rid, query: q, supported: true, results: results });
+    }
+
+    function clearSearch() {
+        state.searchSeq += 1;
+        if (state.view && typeof state.view.clearSearch === 'function') {
+            try { state.view.clearSearch(); } catch (_) {}
         }
     }
 
@@ -1193,6 +1444,8 @@
         resetTransientState: resetTransientState,
         prevPage: prevPage,
         nextPage: nextPage,
+        searchInBook: searchInBook,
+        clearSearch: clearSearch,
         isReady: function () { return Boolean(globalThis.Foliate); }
     };
 

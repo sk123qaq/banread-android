@@ -4,9 +4,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.banread.app.data.AppPreferencesPort
+import app.banread.app.data.resolveEffectiveReaderTheme
 import app.banread.app.reader.ReflowSurfaceController
+import app.banread.model.AnnotationTokens
 import app.banread.model.BlockId
+import app.banread.model.BookSearchHit
 import app.banread.model.ChapterOrdinal
+import app.banread.model.ChapterOutlineItem
+import app.banread.model.HighlightStyle
+import app.banread.model.NoteLogEntry
+import app.banread.model.TextAlignment
+import app.banread.model.TextQuote
 import app.banread.model.FootnoteDetail
 import app.banread.model.LibraryVault
 import app.banread.model.ReaderEngine
@@ -19,8 +27,10 @@ import app.banread.model.SyncCoordinator
 import app.banread.model.TypographyProfile
 import app.banread.model.WorkId
 import app.banread.model.WorkOutline
+import app.banread.reader.AnnotationClickEvent
 import app.banread.reader.FontManager
 import app.banread.reader.PaginationMode
+import app.banread.reader.ReaderTapZone
 import app.banread.reader.RegisteredFont
 import app.banread.reader.TextSelectionEvent
 import kotlinx.coroutines.CancellationException
@@ -30,6 +40,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+enum class ReaderLoadState {
+    LOADING,
+    READY,
+    ERROR,
+}
+
+enum class ReaderTocTab {
+    TOC,
+    ANNOTATIONS,
+    BOOKMARKS,
+}
 
 data class ReflowReaderUiState(
     val workId: WorkId,
@@ -59,6 +81,25 @@ data class ReflowReaderUiState(
     val showReturnToCompanionPill: Boolean = false,
     val remoteCursorBanner: RemoteCursorBanner? = null,
     val statusBanner: String? = null,
+    val loadState: ReaderLoadState = ReaderLoadState.LOADING,
+    val loadErrorMessage: String = "",
+    val outline: WorkOutline? = null,
+    val annotations: List<NoteLogEntry> = emptyList(),
+    val bookmarks: List<NoteLogEntry> = emptyList(),
+    val isCurrentLocationBookmarked: Boolean = false,
+    val progressPercent: Int = 0,
+    val chapterRemainingMinutes: Int = 0,
+    val hasPreviousChapter: Boolean = false,
+    val hasNextChapter: Boolean = false,
+    val selectedHighlightStyle: HighlightStyle = HighlightStyle.BACKGROUND,
+    val editingAnnotation: NoteLogEntry? = null,
+    val showNoteEditorForAnnotation: Boolean = false,
+    val tocTab: ReaderTocTab = ReaderTocTab.TOC,
+    val searchQuery: String = "",
+    val searchResults: List<BookSearchHit> = emptyList(),
+    val isSearching: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val followSystemDark: Boolean = false,
 )
 
 class ReflowReaderViewModel(
@@ -80,6 +121,8 @@ class ReflowReaderViewModel(
     private var lastSyncedAppearance: Triple<ReaderTheme, TypographyProfile, PaginationMode>? = null
     private var typoThrottleJob: Job? = null
     private var pendingThrottledTypography: TypographyProfile? = null
+    private var searchJob: Job? = null
+    private var systemIsDark: Boolean = false
 
     private val _uiState = MutableStateFlow(
         ReflowReaderUiState(
@@ -108,18 +151,28 @@ class ReflowReaderViewModel(
                     sessionState = session,
                     currentChapterTitle = chTitle,
                     activeHighlightBlockId = if (cursorChanged) null else _uiState.value.activeHighlightBlockId,
+                    isCurrentLocationBookmarked = findBookmarkAt(session.currentCursor) != null,
                 )
+                refreshLocationMeta()
             }
         }
         viewModelScope.launch {
             appPreferences.state.collect { prefs ->
                 _uiState.value = _uiState.value.copy(
-                    theme = prefs.theme,
+                    theme = resolveEffectiveReaderTheme(prefs.theme, prefs.followSystemDark, systemIsDark),
                     typography = prefs.typography,
                     paginationMode = prefs.paginationMode,
                     volumeKeyPageTurn = prefs.volumeKeyPageTurn,
+                    keepScreenOn = prefs.keepScreenOn,
+                    followSystemDark = prefs.followSystemDark,
                 )
             }
+        }
+        viewModelScope.launch {
+            surfaceController.tapZoneEvents.collect { zone -> onSurfaceTapZone(zone) }
+        }
+        viewModelScope.launch {
+            surfaceController.annotationClickEvents.collect { event -> onAnnotationClicked(event) }
         }
         viewModelScope.launch {
             surfaceController.footnoteEvents.collect { event ->
@@ -220,30 +273,406 @@ class ReflowReaderViewModel(
         cachedOutline = outline
         val fonts = runCatching { fontManager?.listFonts().orEmpty() }.getOrDefault(emptyList())
         val prefs = appPreferences.state.value
+        val effectiveTheme = resolveEffectiveReaderTheme(prefs.theme, prefs.followSystemDark, systemIsDark)
 
         if (callOpen) {
+            _uiState.value = _uiState.value.copy(
+                loadState = ReaderLoadState.LOADING,
+                loadErrorMessage = "",
+                bookTitle = outline?.title.orEmpty(),
+            )
             try {
                 readerEngine.open(workId, ReadingSurfaceMode.REFLOWABLE)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
+                    loadState = ReaderLoadState.ERROR,
+                    loadErrorMessage = e.message ?: "无法打开阅读界面",
                     bookTitle = outline?.title.orEmpty(),
                     statusBanner = e.message ?: "无法打开阅读界面",
                 )
                 return
             }
         }
-        readerEngine.applyAppearance(prefs.theme, prefs.typography, prefs.paginationMode)
-        lastSyncedAppearance = Triple(prefs.theme, prefs.typography, prefs.paginationMode)
+        readerEngine.applyAppearance(effectiveTheme, prefs.typography, prefs.paginationMode)
+        lastSyncedAppearance = Triple(effectiveTheme, prefs.typography, prefs.paginationMode)
 
         val chTitle = resolveChapterTitle(readerEngine.activeState.value.currentCursor?.ordinal)
         _uiState.value = _uiState.value.copy(
+            loadState = ReaderLoadState.READY,
+            loadErrorMessage = "",
             bookTitle = outline?.title.orEmpty(),
             currentChapterTitle = chTitle,
             registeredFonts = fonts,
+            outline = outline ?: cachedOutline,
         )
+        refreshAnnotations()
+        refreshLocationMeta()
         reconcileRemoteProgress()
+    }
+
+    fun retryOpen() {
+        activeSessionJob?.cancel()
+        _uiState.value = _uiState.value.copy(loadState = ReaderLoadState.LOADING, loadErrorMessage = "")
+        activeSessionJob = viewModelScope.launch {
+            openOrSyncSession(callOpen = true)
+        }
+    }
+
+    private suspend fun refreshAnnotations() {
+        val entries = runCatching { readerEngine.listNoteLogEntries(workId, includeDeleted = false) }
+            .getOrDefault(emptyList())
+        val bookmarks = entries.filter { AnnotationTokens.isBookmark(it.colorToken) }
+        val highlights = entries.filterNot { AnnotationTokens.isBookmark(it.colorToken) }
+        val cursor = readerEngine.activeState.value.currentCursor
+        _uiState.value = _uiState.value.copy(
+            annotations = highlights,
+            bookmarks = bookmarks,
+            isCurrentLocationBookmarked = bookmarks.any { cursor != null && sameLocation(cursor, it.anchor) },
+        )
+    }
+
+    private fun refreshLocationMeta() {
+        val outline = cachedOutline
+        val cursor = readerEngine.activeState.value.currentCursor
+        val ordered = orderedChapters(outline)
+        val index = ordered.indexOfFirst { it.ordinal == cursor?.ordinal }
+        val current = ordered.getOrNull(index)
+        val progression = anchorProgression(cursor)
+        val total = when (cursor) {
+            is ReadingAnchor.ReflowCfi -> cursor.totalProgression.takeIf { it > 0f }
+            null -> null
+            else -> null
+        } ?: if (ordered.isEmpty() || index < 0) {
+            0f
+        } else {
+            (index + progression) / ordered.size.toFloat()
+        }
+        val remaining = current?.let {
+            kotlin.math.round(it.estimatedMinutes * (1f - progression.coerceIn(0f, 1f))).toInt()
+        } ?: 0
+        _uiState.value = _uiState.value.copy(
+            progressPercent = (total.coerceIn(0f, 1f) * 100f).toInt(),
+            chapterRemainingMinutes = remaining,
+            hasPreviousChapter = index > 0,
+            hasNextChapter = index >= 0 && index < ordered.lastIndex,
+        )
+    }
+
+    private fun orderedChapters(outline: WorkOutline?): List<ChapterOutlineItem> {
+        val work = outline ?: return emptyList()
+        return (work.frontBackChapters + work.bodyChapters + work.notesChapters)
+            .distinctBy { it.ordinal.value }
+            .sortedBy { it.ordinal.value }
+    }
+
+    private fun anchorProgression(anchor: ReadingAnchor?): Float = when (anchor) {
+        is ReadingAnchor.ReflowCfi -> anchor.progression.coerceIn(0f, 1f)
+        is ReadingAnchor.BlockOffset -> if (anchor.charEnd > anchor.charStart) 0.5f else 0f
+        is ReadingAnchor.PdfPage -> 0f
+        null -> 0f
+    }
+
+    private fun sameLocation(a: ReadingAnchor?, b: ReadingAnchor): Boolean {
+        if (a == null || a.ordinal != b.ordinal) return false
+        return when {
+            a is ReadingAnchor.ReflowCfi && b is ReadingAnchor.ReflowCfi ->
+                a.blockId != null && a.blockId == b.blockId ||
+                    kotlin.math.abs(a.progression - b.progression) <= 0.05f
+            a is ReadingAnchor.BlockOffset && b is ReadingAnchor.BlockOffset -> a.blockId == b.blockId
+            a is ReadingAnchor.PdfPage && b is ReadingAnchor.PdfPage -> a.pageIndex == b.pageIndex
+            else -> false
+        }
+    }
+
+    private fun findBookmarkAt(anchor: ReadingAnchor?): NoteLogEntry? {
+        if (anchor == null) return null
+        return _uiState.value.bookmarks.firstOrNull { sameLocation(anchor, it.anchor) }
+    }
+
+    fun toggleBookmark() {
+        val cursor = readerEngine.activeState.value.currentCursor ?: return
+        viewModelScope.launch {
+            val existing = findBookmarkAt(cursor)
+            if (existing != null) {
+                readerEngine.deleteAnnotation(workId, existing.noteId)
+                _uiState.value = _uiState.value.copy(statusBanner = "已取消书签")
+            } else {
+                readerEngine.saveAnnotation(
+                    workId,
+                    cursor,
+                    AnnotationTokens.BOOKMARK,
+                    resolveChapterTitle(cursor.ordinal),
+                )
+                _uiState.value = _uiState.value.copy(statusBanner = "已添加书签")
+            }
+            refreshAnnotations()
+        }
+    }
+
+    fun selectHighlightStyle(style: HighlightStyle) {
+        _uiState.value = _uiState.value.copy(selectedHighlightStyle = style)
+    }
+
+    fun highlightSelectionWithStyle(colorKey: String) {
+        val style = _uiState.value.selectedHighlightStyle
+        highlightSelection(AnnotationTokens.encode(style, colorKey))
+    }
+
+    fun openEditAnnotation(entry: NoteLogEntry) {
+        _uiState.value = _uiState.value.copy(
+            editingAnnotation = entry,
+            showNoteEditorForAnnotation = false,
+            activeSelection = null,
+            hudVisible = false,
+        )
+    }
+
+    fun onAnnotationClicked(event: AnnotationClickEvent) {
+        val entry = _uiState.value.annotations.firstOrNull { it.noteId == event.noteId } ?: return
+        openEditAnnotation(entry)
+    }
+
+    fun dismissEditAnnotation() {
+        _uiState.value = _uiState.value.copy(editingAnnotation = null, showNoteEditorForAnnotation = false)
+    }
+
+    fun updateEditingAnnotationStyle(style: HighlightStyle) {
+        val entry = _uiState.value.editingAnnotation ?: return
+        val colorKey = AnnotationTokens.parseColorKey(entry.colorToken)
+        applyEditingAnnotation(AnnotationTokens.encode(style, colorKey))
+    }
+
+    fun updateEditingAnnotationColor(colorKey: String) {
+        val entry = _uiState.value.editingAnnotation ?: return
+        val style = AnnotationTokens.parseStyle(entry.colorToken)
+        applyEditingAnnotation(AnnotationTokens.encode(style, colorKey))
+    }
+
+    private fun applyEditingAnnotation(colorToken: String) {
+        val entry = _uiState.value.editingAnnotation ?: return
+        viewModelScope.launch {
+            readerEngine.updateAnnotation(workId, entry.noteId, colorToken, entry.comment)
+            refreshAnnotations()
+            _uiState.value = _uiState.value.copy(
+                editingAnnotation = _uiState.value.annotations.firstOrNull { it.noteId == entry.noteId },
+            )
+        }
+    }
+
+    fun saveEditingAnnotationComment(comment: String) {
+        val entry = _uiState.value.editingAnnotation ?: return
+        viewModelScope.launch {
+            readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment.trim())
+            refreshAnnotations()
+            _uiState.value = _uiState.value.copy(
+                editingAnnotation = _uiState.value.annotations.firstOrNull { it.noteId == entry.noteId },
+                showNoteEditorForAnnotation = false,
+                statusBanner = "已保存笔记",
+            )
+        }
+    }
+
+    fun openEditNoteForAnnotation() {
+        if (_uiState.value.editingAnnotation == null) return
+        _uiState.value = _uiState.value.copy(showNoteEditorForAnnotation = true)
+    }
+
+    fun closeEditNoteForAnnotation() {
+        _uiState.value = _uiState.value.copy(showNoteEditorForAnnotation = false)
+    }
+
+    fun deleteAnnotationById(noteId: String) {
+        viewModelScope.launch {
+            readerEngine.deleteAnnotation(workId, noteId)
+            refreshAnnotations()
+            _uiState.value = _uiState.value.copy(
+                editingAnnotation = null,
+                showNoteEditorForAnnotation = false,
+                statusBanner = "已删除批注",
+            )
+        }
+    }
+
+    fun exportAnnotationsMarkdown(): String = formatAnnotationsAsMarkdown(
+        bookTitle = _uiState.value.bookTitle.ifBlank { cachedOutline?.title.orEmpty() },
+        annotations = _uiState.value.annotations,
+        chapterTitles = orderedChapters(cachedOutline).associate { it.ordinal to it.title },
+    )
+
+    fun jumpToChapter(ordinal: ChapterOrdinal) {
+        viewModelScope.launch {
+            readerEngine.goTo(
+                ReadingAnchor.ReflowCfi(
+                    ordinal = ordinal,
+                    href = "",
+                    progression = 0f,
+                    totalProgression = 0f,
+                    cfi = "",
+                    textQuote = TextQuote(prefix = "", exact = "", suffix = ""),
+                ),
+            )
+            _uiState.value = _uiState.value.copy(activeSheet = ReaderSheet.NONE)
+        }
+    }
+
+    fun goToPreviousChapter() {
+        val ordered = orderedChapters(cachedOutline)
+        val index = ordered.indexOfFirst { it.ordinal == readerEngine.activeState.value.currentCursor?.ordinal }
+        ordered.getOrNull(index - 1)?.let { jumpToChapter(it.ordinal) }
+    }
+
+    fun goToNextChapter() {
+        val ordered = orderedChapters(cachedOutline)
+        val index = ordered.indexOfFirst { it.ordinal == readerEngine.activeState.value.currentCursor?.ordinal }
+        ordered.getOrNull(index + 1)?.let { jumpToChapter(it.ordinal) }
+    }
+
+    fun jumpToBookProgress(fraction: Float) {
+        val ordered = orderedChapters(cachedOutline)
+        if (ordered.isEmpty()) return
+        val clamped = fraction.coerceIn(0f, 1f)
+        val scaled = clamped * ordered.size
+        val index = scaled.toInt().coerceIn(0, ordered.lastIndex)
+        val inChapter = (scaled - index).coerceIn(0f, 1f)
+        viewModelScope.launch {
+            readerEngine.goTo(
+                ReadingAnchor.ReflowCfi(
+                    ordinal = ordered[index].ordinal,
+                    href = "",
+                    progression = inChapter,
+                    totalProgression = clamped,
+                    cfi = "",
+                    textQuote = TextQuote(prefix = "", exact = "", suffix = ""),
+                ),
+            )
+        }
+    }
+
+    fun jumpToAnnotation(entry: NoteLogEntry) {
+        viewModelScope.launch {
+            readerEngine.goTo(entry.anchor, highlightPulseMs = 1_600L)
+            _uiState.value = _uiState.value.copy(activeSheet = ReaderSheet.NONE, editingAnnotation = null)
+        }
+    }
+
+    fun openSearch() {
+        _uiState.value = _uiState.value.copy(hudVisible = true, activeSheet = ReaderSheet.SEARCH)
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.value = _uiState.value.copy(searchQuery = query)
+        searchJob?.cancel()
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _uiState.value = _uiState.value.copy(searchResults = emptyList(), isSearching = false)
+            surfaceController.clearSearch()
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            searchInBook(clean)
+        }
+    }
+
+    fun searchInBook(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        _uiState.value = _uiState.value.copy(isSearching = true)
+        viewModelScope.launch {
+            val results = runCatching { readerEngine.searchInBook(workId, clean) }.getOrDefault(emptyList())
+            if (_uiState.value.searchQuery.trim() != clean) return@launch
+            _uiState.value = _uiState.value.copy(searchResults = results, isSearching = false)
+        }
+    }
+
+    fun jumpToSearchHit(hit: BookSearchHit) {
+        val anchor = if (hit.cfi.isNotBlank()) {
+            ReadingAnchor.ReflowCfi(
+                ordinal = hit.ordinal,
+                href = "",
+                progression = 0f,
+                totalProgression = 0f,
+                cfi = hit.cfi,
+                textQuote = TextQuote(prefix = "", exact = "", suffix = ""),
+                blockId = hit.blockId,
+            )
+        } else {
+            ReadingAnchor.BlockOffset(
+                ordinal = hit.ordinal,
+                blockId = hit.blockId ?: BlockId(""),
+                charStart = hit.matchStart,
+                charEnd = hit.matchEnd,
+                snippet = hit.snippet,
+            )
+        }
+        viewModelScope.launch {
+            readerEngine.goTo(anchor, highlightPulseMs = 1_600L)
+            surfaceController.clearSearch()
+            _uiState.value = _uiState.value.copy(
+                activeSheet = ReaderSheet.NONE,
+                searchResults = emptyList(),
+                searchQuery = "",
+                isSearching = false,
+            )
+        }
+    }
+
+    fun setTocTab(tab: ReaderTocTab) {
+        _uiState.value = _uiState.value.copy(tocTab = tab)
+    }
+
+    fun setTextAlignment(alignment: TextAlignment) {
+        updateTypography(_uiState.value.typography.copy(textAlignment = alignment))
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        appPreferences.setKeepScreenOn(enabled)
+        _uiState.value = _uiState.value.copy(keepScreenOn = enabled)
+    }
+
+    fun setFollowSystemDark(enabled: Boolean) {
+        appPreferences.setFollowSystemDark(enabled)
+        applyEffectiveTheme()
+    }
+
+    fun onSystemDarkModeChanged(systemIsDark: Boolean) {
+        if (this.systemIsDark == systemIsDark) return
+        this.systemIsDark = systemIsDark
+        if (_uiState.value.followSystemDark) {
+            applyEffectiveTheme()
+        }
+    }
+
+    private fun applyEffectiveTheme() {
+        val prefs = appPreferences.state.value
+        val effective = resolveEffectiveReaderTheme(prefs.theme, prefs.followSystemDark, systemIsDark)
+        _uiState.value = _uiState.value.copy(theme = effective, followSystemDark = prefs.followSystemDark)
+        lastSyncedAppearance = Triple(effective, prefs.typography, prefs.paginationMode)
+        viewModelScope.launch { readerEngine.applyTheme(effective) }
+    }
+
+    fun onSurfaceTapZone(zone: ReaderTapZone) {
+        val state = _uiState.value
+        val overlayOpen = state.activeSelection != null ||
+            state.editingAnnotation != null ||
+            state.activeFootnote != null ||
+            state.activeSheet != ReaderSheet.NONE ||
+            state.hudVisible
+        if (overlayOpen) {
+            onTapCenterZone()
+            return
+        }
+        when (zone) {
+            ReaderTapZone.PREV -> if (state.paginationMode != PaginationMode.VERTICAL_SCROLL) onPrevPage()
+            ReaderTapZone.NEXT -> if (state.paginationMode != PaginationMode.VERTICAL_SCROLL) onNextPage()
+            ReaderTapZone.CENTER -> onTapCenterZone()
+        }
+    }
+
+    fun showStatusBanner(message: String) {
+        _uiState.value = _uiState.value.copy(statusBanner = message)
     }
 
     fun reconcileRemoteProgress() {
@@ -532,6 +961,7 @@ class ReflowReaderViewModel(
 
     companion object {
         const val DEFAULT_TYPO_THROTTLE_MS = 60L
+        const val SEARCH_DEBOUNCE_MS = 250L
 
         fun factory(
             workId: WorkId,

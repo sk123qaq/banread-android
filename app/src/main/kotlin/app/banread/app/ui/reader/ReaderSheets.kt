@@ -4,10 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -35,12 +37,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ReaderTheme
+import app.banread.model.TextAlignment
 import app.banread.model.TypographyProfile
 import app.banread.reader.PaginationMode
 import app.banread.reader.RegisteredFont
@@ -63,6 +65,7 @@ fun TypographySheet(
     modifier: Modifier = Modifier,
     onPreviewTypography: (TypographyProfile) -> Unit = onUpdateTypography,
     onCommitTypography: () -> Unit = {},
+    onSelectAlignment: (TextAlignment) -> Unit = {},
 ) {
     val typo = state.typography
     ReaderSheetFrame(
@@ -70,7 +73,7 @@ fun TypographySheet(
         subtitle = "仅排版四项 · 拖动或步进，上方正文实时联动",
         onClose = onClose,
         modifier = modifier,
-        scrollable = false,
+        scrollable = true,
     ) {
         TypoSliderRow(
             label = "字号",
@@ -86,7 +89,7 @@ fun TypographySheet(
             label = "行高",
             value = typo.lineHeightMultiplier,
             range = 1.2f..2.4f,
-            step = 0.02f,
+            step = 0.05f,
             display = String.format(Locale.US, "%.2f", typo.lineHeightMultiplier),
             onValueChange = { onPreviewTypography(typo.copy(lineHeightMultiplier = it)) },
             onStepChange = { onUpdateTypography(typo.copy(lineHeightMultiplier = it)) },
@@ -112,6 +115,43 @@ fun TypographySheet(
             onStepChange = { onUpdateTypography(typo.copy(horizontalMarginDp = it)) },
             onValueChangeFinished = onCommitTypography,
         )
+        AlignmentSegmentedRow(
+            selected = typo.textAlignment,
+            onSelect = onSelectAlignment,
+        )
+    }
+}
+
+@Composable
+private fun AlignmentSegmentedRow(
+    selected: TextAlignment,
+    onSelect: (TextAlignment) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "对齐",
+            color = palette.ink2,
+            fontSize = 10.5.sp,
+            modifier = Modifier.width(34.dp),
+        )
+        listOf(
+            TextAlignment.JUSTIFY to "两端对齐",
+            TextAlignment.LEFT to "左对齐",
+        ).forEach { (alignment, label) ->
+            val active = selected == alignment
+            SingleLinePill(
+                text = label,
+                containerColor = if (active) palette.cinnabar else palette.surfaceSubtle,
+                contentColor = if (active) Color.White else palette.ink,
+                borderColor = if (active) palette.cinnabar else palette.lineStrong,
+                onClick = { onSelect(alignment) },
+            )
+        }
     }
 }
 
@@ -122,9 +162,9 @@ fun ThemeSheet(
     onSelectTheme: (ReaderTheme) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleFollowSystemDark: (Boolean) -> Unit = {},
 ) {
     val palette = BanReadTheme.palette
-    val selectedPal = BanReadPalettes.forTheme(state.theme)
     ReaderSheetFrame(
         title = "主题",
         subtitle = "5 套纸色 · 点选即换，正文与界面同步",
@@ -182,38 +222,12 @@ fun ThemeSheet(
 
         HorizontalDivider(thickness = 0.75.dp, color = palette.line)
 
-        Text("配色", color = palette.ink2, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            PaletteLine("纸", selectedPal.paper)
-            PaletteLine("面", selectedPal.paperReading)
-            PaletteLine("墨", selectedPal.ink)
-            PaletteLine("砂", selectedPal.cinnabar)
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = selectedPal.paperReading,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, selectedPal.line),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Text(
-                    text = "午后三点，光从窗棂斜进来。",
-                    color = selectedPal.ink,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 12.5.sp,
-                    lineHeight = 20.sp,
-                )
-                Text(
-                    text = "—— 样章预览",
-                    color = selectedPal.ink2,
-                    fontSize = 9.sp,
-                )
-            }
-        }
+        SwitchRow(
+            title = "跟随系统深色",
+            subtitle = "系统切换到深色时自动改用夜墨主题",
+            checked = state.followSystemDark,
+            onCheckedChange = onToggleFollowSystemDark,
+        )
 
         Text(
             text = "亮度由系统控制；夜墨与纯黑承担夜间阅读，墨水屏强制关闭动画与阴影。",
@@ -234,6 +248,7 @@ fun MoreSheet(
     onPickCustomFont: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleKeepScreenOn: (Boolean) -> Unit = {},
 ) {
     val palette = BanReadTheme.palette
     val typo = state.typography
@@ -243,6 +258,7 @@ fun MoreSheet(
         subtitle = "字体 · 阅读交互 · 翻页动画",
         onClose = onClose,
         modifier = modifier,
+        dragToDismiss = onClose,
     ) {
         Text("字体", color = palette.ink2, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
         FlowRow(
@@ -287,6 +303,12 @@ fun MoreSheet(
             checked = state.volumeKeyPageTurn,
             onCheckedChange = onToggleVolumeTurn,
         )
+        SwitchRow(
+            title = "阅读时屏幕常亮",
+            subtitle = "阅读界面保持唤醒，退出后自动恢复",
+            checked = state.keepScreenOn,
+            onCheckedChange = onToggleKeepScreenOn,
+        )
 
         Text("翻页动画", color = palette.ink2, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
         if (eink) {
@@ -328,6 +350,7 @@ private fun ReaderSheetFrame(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
+    dragToDismiss: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = BanReadTheme.palette
@@ -346,7 +369,28 @@ private fun ReaderSheetFrame(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Box(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .then(
+                        if (dragToDismiss != null) {
+                            Modifier.pointerInput(dragToDismiss) {
+                                var dragged = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = { dragged = 0f },
+                                    onVerticalDrag = { _, delta ->
+                                        dragged += delta
+                                        if (dragged > 36f) {
+                                            dragged = 0f
+                                            dragToDismiss()
+                                        }
+                                    },
+                                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -490,7 +534,7 @@ private fun StepButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
-            .size(24.dp)
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
             .semantics { contentDescription = description },
     ) {
         Text(
@@ -551,29 +595,6 @@ private fun ThemeDot(color: Color) {
     )
 }
 
-@Composable
-private fun PaletteLine(label: String, color: Color) {
-    val palette = BanReadTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = palette.ink3, fontSize = 8.5.sp)
-        Spacer(Modifier.height(2.dp))
-        Box(
-            modifier = Modifier
-                .size(11.dp)
-                .clip(CircleShape)
-                .background(color)
-                .border(0.5.dp, palette.lineStrong, CircleShape),
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = String.format("#%06X", 0xFFFFFF and color.toArgb()),
-            color = palette.ink3,
-            fontSize = 7.5.sp,
-            maxLines = 1,
-        )
-    }
-}
-
 private val themeOrder = listOf(
     ReaderTheme.SEPIA_WARM,
     ReaderTheme.PAPER_LIGHT,
@@ -583,9 +604,9 @@ private val themeOrder = listOf(
 )
 
 private val builtinFonts = listOf(
-    "Noto Serif CJK SC" to "思源宋体",
-    "LXGW WenKai" to "霞鹜文楷",
-    "Noto Sans CJK SC" to "现代黑体",
+    "" to "系统默认",
+    "Noto Serif CJK SC" to "系统宋体",
+    "Noto Sans CJK SC" to "系统黑体",
 )
 
 private val paginationOptions = listOf(

@@ -13,5 +13,6 @@ class ReaderSheetTest {
         assertEquals(0.52f, ReaderSheet.MORE.panelHeightFraction())
         assertNull(ReaderSheet.NONE.panelHeightFraction())
         assertNull(ReaderSheet.TOC.panelHeightFraction())
+        assertNull(ReaderSheet.SEARCH.panelHeightFraction())
     }
 }

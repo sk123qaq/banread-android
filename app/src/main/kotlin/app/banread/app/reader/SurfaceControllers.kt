@@ -4,15 +4,18 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.webkit.WebView
 import app.banread.model.AuditedArtifact
+import app.banread.model.BookSearchHit
 import app.banread.model.NormalizedRect
 import app.banread.model.ReaderTheme
 import app.banread.model.VizHostEvent
+import app.banread.reader.AnnotationClickEvent
 import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.FootnoteClickEvent
 import app.banread.reader.PaginationMode
 import app.banread.reader.PdfAnnotationOverlay
 import app.banread.reader.PdfViewportState
 import app.banread.reader.PdfiumPageAdapter
+import app.banread.reader.ReaderTapZone
 import app.banread.reader.RenderedPdfPage
 import app.banread.reader.TextSelectionEvent
 import app.banread.viz.WebViewVizHost
@@ -24,9 +27,15 @@ import kotlin.math.roundToInt
 interface ReflowSurfaceController {
     val footnoteEvents: Flow<FootnoteClickEvent>
     val selectionEvents: Flow<TextSelectionEvent>
+    val tapZoneEvents: Flow<ReaderTapZone>
+        get() = kotlinx.coroutines.flow.emptyFlow()
+    val annotationClickEvents: Flow<AnnotationClickEvent>
+        get() = kotlinx.coroutines.flow.emptyFlow()
     fun prevPage()
     fun nextPage()
     fun setPaginationMode(mode: PaginationMode)
+    suspend fun searchInBook(query: String, maxResults: Int = 100): List<BookSearchHit>? = null
+    fun clearSearch() {}
 }
 
 class FoliateReflowSurfaceController(
@@ -34,9 +43,13 @@ class FoliateReflowSurfaceController(
 ) : ReflowSurfaceController {
     override val footnoteEvents: Flow<FootnoteClickEvent> = adapter.footnoteEvents
     override val selectionEvents: Flow<TextSelectionEvent> = adapter.selectionEvents
+    override val tapZoneEvents: Flow<ReaderTapZone> = adapter.tapZoneEvents
+    override val annotationClickEvents: Flow<AnnotationClickEvent> = adapter.annotationClickEvents
     override fun prevPage() = adapter.prevPage()
     override fun nextPage() = adapter.nextPage()
     override fun setPaginationMode(mode: PaginationMode) = adapter.setPaginationMode(mode)
+    override suspend fun searchInBook(query: String, maxResults: Int) = adapter.searchInBook(query, maxResults)
+    override fun clearSearch() = adapter.clearSearch()
 }
 
 interface PdfSurfaceController {

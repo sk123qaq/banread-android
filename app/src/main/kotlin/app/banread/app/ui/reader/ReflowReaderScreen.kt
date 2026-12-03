@@ -1,13 +1,13 @@
 package app.banread.app.ui.reader
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewConfiguration
+import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,6 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,25 +32,31 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -79,12 +86,14 @@ import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.RemoteCursorBannerCard
 import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.model.ChapterOrdinal
 import app.banread.model.FootnoteDetail
+import app.banread.model.HighlightStyle
+import app.banread.model.NoteLogEntry
 import app.banread.model.ReadingAnchor
 import app.banread.model.ToolId
 import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.TextSelectionEvent
-import kotlin.math.hypot
 
 @SuppressLint("ClickableViewAccessibility")
 @Composable
@@ -141,6 +150,11 @@ fun ReflowReaderScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val systemInDark = isSystemInDarkTheme()
+    LaunchedEffect(systemInDark) {
+        viewModel.onSystemDarkModeChanged(systemInDark)
+    }
+
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -160,66 +174,50 @@ fun ReflowReaderScreen(
         onDispose { viewModel.onSurfaceDetached() }
     }
 
+    DisposableEffect(state.keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (state.keepScreenOn && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.paperReading),
     ) {
-        val readerWebViewRef = remember { java.util.concurrent.atomic.AtomicReference<WebView?>(null) }
         val currentViewModel by rememberUpdatedState(viewModel)
-        val tapListener = remember(context) {
-            val tapSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-            ReaderTapZoneTouchListener(
-                tapSlopPx = tapSlop,
-                hasOverlayActive = {
-                    val curState = currentViewModel.uiState.value
-                    curState.activeSelection != null ||
-                        curState.activeFootnote != null ||
-                        curState.activeSheet != ReaderSheet.NONE
-                },
-                onPrevPage = { currentViewModel.onPrevPage() },
-                onNextPage = { currentViewModel.onNextPage() },
-                onTapCenterZone = { currentViewModel.onTapCenterZone() },
-                overlayTouchedSince = { foliateWebAdapter.overlayTouchedSince(it) },
-            )
-        }
-        DisposableEffect(tapListener) {
-            onDispose {
-                readerWebViewRef.get()?.let(tapListener::cancelPendingPageTurns)
-            }
-        }
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(top = 30.dp, bottom = 64.dp),
+                .padding(top = 28.dp, bottom = 32.dp),
             factory = { ctx ->
                 val webView = foliateWebAdapter.acquireWebView(ctx)
                 webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                webView.setOnTouchListener(tapListener)
-                readerWebViewRef.set(webView)
                 currentViewModel.onWebViewAttached(System.identityHashCode(webView))
                 webView
             },
             update = { webView ->
-                webView.setOnTouchListener(tapListener)
+                if (!webView.isAttachedToWindow) return@AndroidView
+                webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
             },
-            onRelease = {
-                readerWebViewRef.getAndSet(null)?.let { webView ->
-                    tapListener.cancelPendingPageTurns(webView)
-                    foliateWebAdapter.releaseToPool(webView)
-                }
+            onRelease = { webView ->
+                foliateWebAdapter.releaseToPool(webView)
             },
         )
 
-        if (!state.hudVisible) {
+        if (!state.hudVisible && state.loadState == ReaderLoadState.READY) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -231,60 +229,39 @@ fun ReflowReaderScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (state.isCurrentLocationBookmarked) {
+                    Text(text = "🔖", fontSize = 11.sp, color = palette.cinnabar)
+                }
             }
 
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(end = 14.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 14.dp, end = 14.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val fabBg = when {
-                    companionRunningCount > 0 -> palette.indigo
-                    companionHasUnreadDone -> palette.pine
-                    else -> palette.cinnabar
-                }
-                val fabText = when {
-                    companionRunningCount > 0 -> "伴读生成中 ($companionRunningCount)"
-                    companionHasUnreadDone -> "✦ 已生成 · 查看"
-                    else -> "✦ 伴读"
-                }
-                Surface(
-                    modifier = Modifier.clickable {
-                        val ord = state.sessionState.currentCursor?.ordinal
-                            ?: app.banread.model.ChapterOrdinal(1)
+                Text(
+                    text = buildString {
+                        append("${state.progressPercent}%")
+                        if (state.chapterRemainingMinutes > 0) {
+                            append(" · 本章剩余约 ${state.chapterRemainingMinutes} 分钟")
+                        }
+                    },
+                    color = palette.ink3,
+                    fontSize = 10.5.sp,
+                )
+                CompanionPill(
+                    runningCount = companionRunningCount,
+                    hasUnreadDone = companionHasUnreadDone,
+                    onClick = {
+                        val ord = state.sessionState.currentCursor?.ordinal ?: ChapterOrdinal(1)
                         viewModel.setActiveHighlightBlock(null)
                         onOpenCompanion(ord, null, "", null, emptyList())
                     },
-                    color = fabBg,
-                    shape = RoundedCornerShape(999.dp),
-                    shadowElevation = if (palette.isEink) 0.dp else 4.dp,
-                    border = if (palette.isEink) BorderStroke(1.dp, Color.Black) else null,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (companionRunningCount > 0 && !palette.isEink) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.8.dp,
-                                color = Color.White,
-                            )
-                        }
-                        Text(
-                            text = fabText,
-                            color = Color.White,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
+                )
             }
         }
 
@@ -292,7 +269,7 @@ fun ReflowReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = 14.dp, bottom = 14.dp),
+                .padding(start = 14.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (state.preFootnoteReturnAnchor != null) {
@@ -318,8 +295,7 @@ fun ReflowReaderScreen(
                     modifier = Modifier.clickable {
                         viewModel.clearReturnToCompanionPill()
                         viewModel.setActiveHighlightBlock(null)
-                        val ord = state.sessionState.currentCursor?.ordinal
-                            ?: app.banread.model.ChapterOrdinal(1)
+                        val ord = state.sessionState.currentCursor?.ordinal ?: ChapterOrdinal(1)
                         onOpenCompanion(ord, null, "", null, emptyList())
                     },
                     color = palette.indigo,
@@ -339,6 +315,23 @@ fun ReflowReaderScreen(
             }
         }
 
+        when (state.loadState) {
+            ReaderLoadState.LOADING -> LoadingSkeleton(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 28.dp),
+            )
+            ReaderLoadState.ERROR -> ReaderErrorCard(
+                message = state.loadErrorMessage,
+                onRetry = viewModel::retryOpen,
+                onBackToDetail = onBackToDetail,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp),
+            )
+            ReaderLoadState.READY -> Unit
+        }
+
         val remoteBanner = state.remoteCursorBanner
         if (remoteBanner != null) {
             RemoteCursorBannerCard(
@@ -356,7 +349,9 @@ fun ReflowReaderScreen(
         if (activeSel != null) {
             SelectionFloatingActionBar(
                 selection = activeSel,
-                onHighlightColor = viewModel::highlightSelection,
+                selectedStyle = state.selectedHighlightStyle,
+                onSelectStyle = viewModel::selectHighlightStyle,
+                onHighlightColor = viewModel::highlightSelectionWithStyle,
                 onNoteClick = viewModel::openNoteComposer,
                 onAiAction = { toolId ->
                     val ord = activeSel.anchor.ordinal
@@ -370,12 +365,29 @@ fun ReflowReaderScreen(
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("banread_quote", activeSel.selectedText))
                     viewModel.clearSelection()
+                    viewModel.showStatusBanner("已复制选中文本")
                 },
                 onDismiss = viewModel::clearSelection,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 48.dp, start = 12.dp, end = 12.dp),
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(top = 48.dp, bottom = 44.dp, start = 12.dp, end = 12.dp),
+            )
+        }
+
+        val editingAnnotation = state.editingAnnotation
+        if (editingAnnotation != null && state.activeSelection == null) {
+            AnnotationEditBar(
+                entry = editingAnnotation,
+                onSelectStyle = viewModel::updateEditingAnnotationStyle,
+                onSelectColor = viewModel::updateEditingAnnotationColor,
+                onEditNote = { viewModel.openEditNoteForAnnotation() },
+                onDelete = { viewModel.deleteAnnotationById(editingAnnotation.noteId) },
+                onDismiss = viewModel::dismissEditAnnotation,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 44.dp),
             )
         }
 
@@ -398,21 +410,36 @@ fun ReflowReaderScreen(
             )
         }
 
+        val panelVisible = state.hudVisible &&
+            state.activeSheet != ReaderSheet.TOC &&
+            state.activeSheet != ReaderSheet.SEARCH
+
         AnimatedVisibility(
-            visible = state.hudVisible,
+            visible = panelVisible,
             enter = fadeIn(animationSpec = palette.tweenSpec()),
             exit = fadeOut(animationSpec = palette.tweenSpec()),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             ReaderTopHud(
                 title = state.currentChapterTitle.ifBlank { state.bookTitle },
+                isBookmarked = state.isCurrentLocationBookmarked,
                 onBack = onBackToDetail,
+                onSearch = viewModel::openSearch,
+                onToggleBookmark = viewModel::toggleBookmark,
+                onShare = {
+                    val markdown = viewModel.exportAnnotationsMarkdown()
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, markdown)
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, "导出批注"))
+                },
             )
         }
 
         val sheetFraction = state.activeSheet.panelHeightFraction()
         AnimatedVisibility(
-            visible = state.hudVisible,
+            visible = panelVisible,
             enter = fadeIn(animationSpec = palette.tweenSpec()),
             exit = fadeOut(animationSpec = palette.tweenSpec()),
             modifier = Modifier
@@ -431,12 +458,14 @@ fun ReflowReaderScreen(
                         onUpdateTypography = viewModel::updateTypography,
                         onPreviewTypography = viewModel::previewTypography,
                         onCommitTypography = viewModel::commitTypography,
+                        onSelectAlignment = viewModel::setTextAlignment,
                         onClose = viewModel::dismissSheet,
                         modifier = Modifier.weight(1f),
                     )
                     ReaderSheet.THEME -> ThemeSheet(
                         state = state,
                         onSelectTheme = viewModel::applyTheme,
+                        onToggleFollowSystemDark = viewModel::setFollowSystemDark,
                         onClose = viewModel::dismissSheet,
                         modifier = Modifier.weight(1f),
                     )
@@ -445,31 +474,72 @@ fun ReflowReaderScreen(
                         onUpdateTypography = viewModel::updateTypography,
                         onSelectPagination = viewModel::setPaginationMode,
                         onToggleVolumeTurn = viewModel::setVolumeKeyPageTurn,
+                        onToggleKeepScreenOn = viewModel::setKeepScreenOn,
                         onPickCustomFont = {
                             fontPickerLauncher.launch(arrayOf("font/*", "application/octet-stream", "*/*"))
                         },
                         onClose = viewModel::dismissSheet,
                         modifier = Modifier.weight(1f),
                     )
-                    ReaderSheet.NONE, ReaderSheet.TOC -> Unit
+                    ReaderSheet.NONE, ReaderSheet.TOC, ReaderSheet.SEARCH -> Unit
                 }
                 ReaderBottomHud(
+                    state = state,
                     activeSheet = state.activeSheet,
-                    onBackToToc = {
-                        viewModel.dismissSheet()
-                        onBackToDetail()
-                    },
+                    onToggleToc = { viewModel.openSheet(ReaderSheet.TOC) },
                     onToggleTypography = viewModel::toggleTypographySheet,
                     onToggleTheme = viewModel::toggleThemeSheet,
                     onToggleMore = viewModel::toggleMoreSheet,
+                    onPrevChapter = viewModel::goToPreviousChapter,
+                    onNextChapter = viewModel::goToNextChapter,
+                    onSeekProgress = viewModel::jumpToBookProgress,
                     onOpenCompanion = {
-                        val ord = state.sessionState.currentCursor?.ordinal
-                            ?: app.banread.model.ChapterOrdinal(1)
+                        val ord = state.sessionState.currentCursor?.ordinal ?: ChapterOrdinal(1)
                         viewModel.setActiveHighlightBlock(null)
                         onOpenCompanion(ord, null, "", null, emptyList())
                     },
                 )
             }
+        }
+
+        if (state.hudVisible && state.activeSheet == ReaderSheet.TOC) {
+            ReaderTocDrawer(
+                state = state,
+                onClose = viewModel::dismissSheet,
+                onSelectTab = viewModel::setTocTab,
+                onJumpToChapter = { ordinal ->
+                    viewModel.jumpToChapter(ordinal)
+                    viewModel.dismissSheet()
+                },
+                onJumpToAnnotation = { entry ->
+                    viewModel.jumpToAnnotation(entry)
+                    viewModel.dismissSheet()
+                },
+                onEditAnnotation = viewModel::openEditAnnotation,
+                onDeleteAnnotation = viewModel::deleteAnnotationById,
+                onExportMarkdown = {
+                    val markdown = viewModel.exportAnnotationsMarkdown()
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, markdown)
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, "导出批注"))
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        if (state.hudVisible && state.activeSheet == ReaderSheet.SEARCH) {
+            ReaderSearchOverlay(
+                query = state.searchQuery,
+                results = state.searchResults,
+                isSearching = state.isSearching,
+                onQueryChange = viewModel::updateSearchQuery,
+                onSearch = viewModel::searchInBook,
+                onJumpToHit = viewModel::jumpToSearchHit,
+                onClose = viewModel::dismissSheet,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         SnackbarHost(
@@ -491,12 +561,147 @@ fun ReflowReaderScreen(
             onDismiss = viewModel::dismissNoteComposer,
         )
     }
+
+    val editing = state.editingAnnotation
+    if (state.showNoteEditorForAnnotation && editing != null) {
+        SelectionNoteDialog(
+            excerpt = editing.anchor.let { anchorSnippetOf(it) },
+            initialText = editing.comment,
+            title = "编辑批注笔记",
+            onSave = viewModel::saveEditingAnnotationComment,
+            onDismiss = { viewModel.closeEditNoteForAnnotation() },
+        )
+    }
+}
+
+@Composable
+private fun CompanionPill(
+    runningCount: Int,
+    hasUnreadDone: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val fabBg = when {
+        runningCount > 0 -> palette.indigo
+        hasUnreadDone -> palette.pine
+        else -> palette.cinnabar
+    }
+    val fabText = when {
+        runningCount > 0 -> "✦ 伴读 $runningCount"
+        hasUnreadDone -> "✦ 已生成"
+        else -> "✦ 伴读"
+    }
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        color = fabBg,
+        shape = RoundedCornerShape(999.dp),
+        shadowElevation = if (palette.isEink) 0.dp else 3.dp,
+        border = if (palette.isEink) BorderStroke(1.dp, Color.Black) else null,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (runningCount > 0 && !palette.isEink) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(10.dp),
+                    strokeWidth = 1.6.dp,
+                    color = Color.White,
+                )
+            }
+            Text(
+                text = fabText,
+                color = Color.White,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoadingSkeleton(modifier: Modifier = Modifier) {
+    val palette = BanReadTheme.palette
+    Surface(
+        modifier = modifier,
+        color = palette.surface.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(palette.borderWidth, palette.line),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = palette.cinnabar,
+            )
+            Text(text = "正在打开这本书…", color = palette.ink2, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun ReaderErrorCard(
+    message: String,
+    onRetry: () -> Unit,
+    onBackToDetail: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = BanReadTheme.palette
+    Surface(
+        modifier = modifier,
+        color = palette.surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(palette.borderWidth, palette.lineStrong),
+        shadowElevation = if (palette.isEink) 0.dp else 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "这本书暂时打不开",
+                color = palette.ink,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+            )
+            Text(
+                text = message.ifBlank { "文件可能已损坏，或阅读引擎没有响应。" },
+                color = palette.ink2,
+                fontSize = 12.5.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.cinnabar,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("重试")
+                }
+                TextButton(onClick = onBackToDetail) {
+                    Text("返回目录", color = palette.ink2)
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun ReaderTopHud(
     title: String,
+    isBookmarked: Boolean,
     onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onShare: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
     Surface(
@@ -509,7 +714,7 @@ private fun ReaderTopHud(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
@@ -519,7 +724,7 @@ private fun ReaderTopHud(
                         tint = palette.ink,
                     )
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = title,
                     color = palette.ink,
@@ -529,6 +734,28 @@ private fun ReaderTopHud(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = onSearch, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "书内搜索",
+                        tint = palette.ink,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(onClick = onToggleBookmark, modifier = Modifier.size(34.dp)) {
+                    Text(
+                        text = "🔖",
+                        fontSize = 15.sp,
+                    )
+                }
+                IconButton(onClick = onShare, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = "分享批注",
+                        tint = palette.ink,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
             HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
         }
@@ -537,14 +764,23 @@ private fun ReaderTopHud(
 
 @Composable
 private fun ReaderBottomHud(
+    state: ReflowReaderUiState,
     activeSheet: ReaderSheet,
-    onBackToToc: () -> Unit,
+    onToggleToc: () -> Unit,
     onToggleTypography: () -> Unit,
     onToggleTheme: () -> Unit,
     onToggleMore: () -> Unit,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
+    onSeekProgress: (Float) -> Unit,
     onOpenCompanion: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
+    var sliderFraction by remember { mutableStateOf(state.progressPercent / 100f) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(state.progressPercent, dragging) {
+        if (!dragging) sliderFraction = state.progressPercent / 100f
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = palette.surface.copy(alpha = 0.96f),
@@ -552,6 +788,55 @@ private fun ReaderBottomHud(
     ) {
         Column {
             HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+            if (dragging) {
+                Text(
+                    text = "跳转到 ${chapterTitleForFraction(state, sliderFraction)} · ${(sliderFraction * 100).toInt()}%",
+                    color = palette.cinnabar,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "‹ 上一章",
+                    color = if (state.hasPreviousChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier
+                        .clickable(enabled = state.hasPreviousChapter, onClick = onPrevChapter)
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                )
+                Slider(
+                    value = sliderFraction,
+                    onValueChange = {
+                        dragging = true
+                        sliderFraction = it
+                    },
+                    onValueChangeFinished = {
+                        dragging = false
+                        onSeekProgress(sliderFraction)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                )
+                Text(
+                    text = "下一章 ›",
+                    color = if (state.hasNextChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
+                    fontSize = 11.5.sp,
+                    modifier = Modifier
+                        .clickable(enabled = state.hasNextChapter, onClick = onNextChapter)
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -560,7 +845,7 @@ private fun ReaderBottomHud(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CompactActionButton(label = "目录", onClick = onBackToToc)
+                CompactActionButton(label = "目录与批注", onClick = onToggleToc)
                 CompactActionButton(
                     label = "Aa 排版",
                     primary = activeSheet == ReaderSheet.TYPOGRAPHY,
@@ -586,10 +871,22 @@ private fun ReaderBottomHud(
     }
 }
 
+private fun chapterTitleForFraction(state: ReflowReaderUiState, fraction: Float): String {
+    val outline = state.outline ?: return "第 ${(fraction * 100).toInt()}%"
+    val ordered = (outline.frontBackChapters + outline.bodyChapters + outline.notesChapters)
+        .distinctBy { it.ordinal.value }
+        .sortedBy { it.ordinal.value }
+    if (ordered.isEmpty()) return "第 ${(fraction * 100).toInt()}%"
+    val index = (fraction * ordered.size).toInt().coerceIn(0, ordered.size - 1)
+    return ordered[index].title
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionFloatingActionBar(
     selection: TextSelectionEvent,
+    selectedStyle: HighlightStyle,
+    onSelectStyle: (HighlightStyle) -> Unit,
     onHighlightColor: (String) -> Unit,
     onNoteClick: () -> Unit,
     onAiAction: (ToolId) -> Unit,
@@ -598,13 +895,6 @@ private fun SelectionFloatingActionBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = BanReadTheme.palette
-    val colors = listOf(
-        "YELLOW" to Color(0xFFFDE047),
-        "GREEN" to Color(0xFF86EFAC),
-        "BLUE" to Color(0xFF93C5FD),
-        "PINK" to Color(0xFFF9A8D4),
-        "PURPLE" to Color(0xFFD8B4FE),
-    )
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = palette.surface,
@@ -621,28 +911,50 @@ private fun SelectionFloatingActionBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    colors.forEach { (token, swatch) ->
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(swatch)
-                                .border(1.dp, palette.ink3, CircleShape)
-                                .clickable { onHighlightColor(token) },
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HighlightStyle.entries.forEach { style ->
+                        val label = when (style) {
+                            HighlightStyle.BACKGROUND -> "荧光块"
+                            HighlightStyle.SOLID -> "下划线"
+                            HighlightStyle.WAVY -> "波浪线"
+                        }
+                        SingleLinePill(
+                            text = label,
+                            containerColor = if (style == selectedStyle) palette.cinnabar else palette.surfaceSubtle,
+                            contentColor = if (style == selectedStyle) Color.White else palette.ink,
+                            borderColor = if (style == selectedStyle) palette.cinnabar else palette.lineStrong,
+                            onClick = { onSelectStyle(style) },
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "取消划词",
                         tint = palette.ink3,
                         modifier = Modifier.size(14.dp),
                     )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                highlightColorKeys.forEach { key ->
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clickable { onHighlightColor(key) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor(key))
+                                .border(1.dp, palette.ink3, CircleShape),
+                        )
+                    }
                 }
             }
             FlowRow(
@@ -665,7 +977,14 @@ private fun SelectionFloatingActionBar(
                     onClick = { onAiAction(ToolId("explain")) },
                 )
                 SingleLinePill(
-                    text = "✦ 关联",
+                    text = "✦ 翻译",
+                    containerColor = palette.cinnabarSoft,
+                    contentColor = palette.cinnabar,
+                    borderColor = palette.cinnabar,
+                    onClick = { onAiAction(ToolId("translate")) },
+                )
+                SingleLinePill(
+                    text = "✦ 图解",
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
@@ -732,19 +1051,25 @@ private fun FootnotePopoverCard(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = detail.fullNoteText,
-            color = palette.ink,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
-        )
-        if (detail.targetChapterTitle.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
+        Column(
+            modifier = Modifier
+                .heightIn(max = 220.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
             Text(
-                text = "出处：${detail.targetChapterTitle}",
-                color = palette.ink3,
-                fontSize = 11.sp,
+                text = detail.fullNoteText,
+                color = palette.ink,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
             )
+            if (detail.targetChapterTitle.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "出处：${detail.targetChapterTitle}",
+                    color = palette.ink3,
+                    fontSize = 11.sp,
+                )
+            }
         }
         Spacer(Modifier.height(10.dp))
         Row(
@@ -771,13 +1096,15 @@ private fun SelectionNoteDialog(
     excerpt: String,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
+    initialText: String = "",
+    title: String = "添加阅读笔记",
 ) {
     val palette = BanReadTheme.palette
-    var noteText by remember { mutableStateOf("") }
+    var noteText by remember(initialText) { mutableStateOf(initialText) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surface,
-        title = { Text("添加阅读笔记", color = palette.ink, style = MaterialTheme.typography.titleMedium) },
+        title = { Text(title, color = palette.ink, style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -797,7 +1124,6 @@ private fun SelectionNoteDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(noteText) },
-                enabled = noteText.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.cinnabar,
                     contentColor = Color.White,
@@ -814,80 +1140,8 @@ private fun SelectionNoteDialog(
     )
 }
 
-internal class ReaderTapZoneTouchListener(
-    private val tapSlopPx: Float,
-    private val hasOverlayActive: () -> Boolean,
-    private val onPrevPage: () -> Unit,
-    private val onNextPage: () -> Unit,
-    private val onTapCenterZone: () -> Unit,
-    private val overlayTouchedSince: (Long) -> Boolean = { false },
-    private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val tapTimeoutMs: Long = 300L,
-    private val overlayGuardMs: Long = 120L,
-) : View.OnTouchListener {
-    private var downX = 0f
-    private var downY = 0f
-    private var downTimeMs = 0L
-    private val pendingPageTurns = mutableSetOf<Runnable>()
-
-    fun cancelPendingPageTurns(view: View) {
-        val pending = pendingPageTurns.toList()
-        pendingPageTurns.clear()
-        pending.forEach { view.removeCallbacks(it) }
-    }
-
-    override fun onTouch(view: View, event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                downTimeMs = clockMs()
-            }
-            MotionEvent.ACTION_UP -> {
-                val dt = clockMs() - downTimeMs
-                val dist = hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
-                if (dt <= tapTimeoutMs && dist <= tapSlopPx && view.width > 0 && view.height > 0) {
-                    val hitType = (view as? WebView)?.hitTestResult?.type
-                    if (hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                        hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-                    ) {
-                        return false
-                    }
-                    if (hasOverlayActive()) {
-                        onTapCenterZone()
-                        return false
-                    }
-                    // 落在阅读器自绘浮层（钉住 chip 等）上的点击交给 WebView，不再当作翻页热区。
-                    if (overlayTouchedSince(downTimeMs)) return false
-                    val nx = event.x / view.width.toFloat()
-                    val ny = event.y / view.height.toFloat()
-                    val pageTurn: () -> Unit = when {
-                        nx < 0.30f || (ny > 0.66f && nx < 0.42f) -> onPrevPage
-                        nx > 0.70f || (ny > 0.66f && nx > 0.58f) -> onNextPage
-                        else -> {
-                            onTapCenterZone()
-                            return false
-                        }
-                    }
-                    // 翻页留一个很短的窗口：JS 的 touchstart 通常早于 ACTION_UP，但桥线程偶尔晚一步，
-                    // 这期间上报了浮层触摸就作废本次翻页，避免 chip 点击既开伴读又翻页。
-                    // 取快照：窗口内新的 ACTION_DOWN 会改写 downTimeMs，不能污染本次判定。
-                    val downTimeAtUpMs = downTimeMs
-                    val runnable = object : Runnable {
-                        override fun run() {
-                            if (!pendingPageTurns.remove(this)) return
-                            if (!view.isAttachedToWindow) return
-                            if (hasOverlayActive()) return
-                            if (!overlayTouchedSince(downTimeAtUpMs)) pageTurn()
-                        }
-                    }
-                    pendingPageTurns.add(runnable)
-                    if (!view.postDelayed(runnable, overlayGuardMs)) {
-                        pendingPageTurns.remove(runnable)
-                    }
-                }
-            }
-        }
-        return false
-    }
+private fun anchorSnippetOf(anchor: ReadingAnchor): String = when (anchor) {
+    is ReadingAnchor.BlockOffset -> anchor.snippet
+    is ReadingAnchor.ReflowCfi -> anchor.textQuote.exact
+    is ReadingAnchor.PdfPage -> ""
 }

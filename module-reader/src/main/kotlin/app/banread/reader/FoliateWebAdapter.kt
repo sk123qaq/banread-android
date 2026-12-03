@@ -18,24 +18,32 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import app.banread.model.BookRendererPort
+import app.banread.model.BookSearchHit
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReaderTheme
 import app.banread.model.ReadingAnchor
 import app.banread.reader.internal.JsAnchorPayload
+import app.banread.reader.internal.JsAnnotationClickPayload
 import app.banread.reader.internal.JsAnnotationPayload
 import app.banread.reader.internal.JsFootnoteClickPayload
 import app.banread.reader.internal.JsRelocatePayload
 import app.banread.reader.internal.JsCompanionPinClickPayload
+import app.banread.reader.internal.JsSearchResultsPayload
 import app.banread.reader.internal.JsSelectionPayload
+import app.banread.reader.internal.JsTapZonePayload
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * WebView-backed [BookRendererPort] driving the offline es2020-transpiled `foliate-js` bundle
@@ -66,16 +74,14 @@ class FoliateWebAdapter(
     private val _companionPinEvents = MutableSharedFlow<CompanionPinClickEvent>(extraBufferCapacity = 16)
     val companionPinEvents: Flow<CompanionPinClickEvent> = _companionPinEvents.asSharedFlow()
 
-    private val overlayTouchAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val _tapZoneEvents = MutableSharedFlow<ReaderTapZone>(extraBufferCapacity = 16)
+    val tapZoneEvents: Flow<ReaderTapZone> = _tapZoneEvents.asSharedFlow()
 
-    /**
-     * 自绘浮层（钉住 chip 等）上的最近一次触摸是否不早于 [sinceMs]。
-     * 翻页热区据此让位：同一次点击不能既触发浮层动作又翻页。
-     */
-    fun overlayTouchedSince(sinceMs: Long): Boolean {
-        val stamp = overlayTouchAtMs.get()
-        return stamp != 0L && stamp >= sinceMs
-    }
+    private val _annotationClickEvents = MutableSharedFlow<AnnotationClickEvent>(extraBufferCapacity = 16)
+    val annotationClickEvents: Flow<AnnotationClickEvent> = _annotationClickEvents.asSharedFlow()
+
+    private val pendingSearches = ConcurrentHashMap<String, CompletableDeferred<JsSearchResultsPayload?>>()
+    private val searchSeq = AtomicLong(0L)
 
     private val stateLock = Any()
 
@@ -423,6 +429,30 @@ class FoliateWebAdapter(
         )
     }
 
+    suspend fun searchInBook(query: String, maxResults: Int = 100): List<BookSearchHit>? {
+        val clean = query.trim()
+        if (clean.isEmpty() || !isAttached()) return null
+        val requestId = "req_${searchSeq.incrementAndGet()}"
+        val deferred = CompletableDeferred<JsSearchResultsPayload?>()
+        pendingSearches[requestId] = deferred
+        try {
+            evaluateBridge(
+                "window.BanReadBridge && window.BanReadBridge.searchInBook(" +
+                    "${JSONObject.quote(clean)}, ${JSONObject.quote(requestId)}, $maxResults);",
+            )
+            val payload = withTimeoutOrNull(SEARCH_TIMEOUT_MS) { deferred.await() }
+            if (payload == null || !payload.supported) return null
+            return payload.results.map { it.toDomain() }
+        } finally {
+            pendingSearches.remove(requestId)
+        }
+    }
+
+    fun clearSearch() {
+        pendingSearches.clear()
+        evaluateBridge("window.BanReadBridge && window.BanReadBridge.clearSearch();")
+    }
+
     private fun evaluateBridge(script: String) {
         val webViewToRun: WebView? = synchronized(stateLock) {
             when (val state = rendererState) {
@@ -541,9 +571,32 @@ class FoliateWebAdapter(
         }
 
         @JavascriptInterface
-        fun onReaderOverlayTouch(unused: String) {
-            // JS 触摸监听器在 WebView 线程回调，翻页判定在主线程读取，用原子量传递。
-            overlayTouchAtMs.set(System.currentTimeMillis())
+        fun onTapZone(payloadJson: String) {
+            if (!isLive(webView)) return
+            val zone = runCatching {
+                json.decodeFromString(JsTapZonePayload.serializer(), payloadJson).toDomain()
+            }.getOrNull() ?: return
+            _tapZoneEvents.tryEmit(zone)
+        }
+
+        @JavascriptInterface
+        fun onAnnotationClicked(payloadJson: String) {
+            if (!isLive(webView)) return
+            val payload = runCatching {
+                json.decodeFromString(JsAnnotationClickPayload.serializer(), payloadJson)
+            }.getOrNull() ?: return
+            val noteId = payload.noteId.trim()
+            if (noteId.isEmpty()) return
+            _annotationClickEvents.tryEmit(AnnotationClickEvent(noteId = noteId))
+        }
+
+        @JavascriptInterface
+        fun onSearchResults(payloadJson: String) {
+            if (!isLive(webView)) return
+            val payload = runCatching {
+                json.decodeFromString(JsSearchResultsPayload.serializer(), payloadJson)
+            }.getOrNull() ?: return
+            pendingSearches[payload.requestId]?.complete(payload)
         }
 
         @JavascriptInterface
@@ -596,6 +649,7 @@ class FoliateWebAdapter(
 
     companion object {
         private const val TAG = "BanReadReader"
+        private const val SEARCH_TIMEOUT_MS = 2500L
         const val HOST_PAGE_URL = "https://appassets.androidplatform.net/assets/reader/reader_host.html"
     }
 }

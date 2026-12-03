@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import app.banread.model.DeviceId
 import app.banread.model.ReaderTheme
+import app.banread.model.TextAlignment
 import app.banread.model.TypographyProfile
 import app.banread.reader.PaginationMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,8 @@ data class AppPreferencesState(
         squeezeChinesePunctuation = true,
     ),
     val deviceId: DeviceId = DeviceId("local-android"),
+    val keepScreenOn: Boolean = false,
+    val followSystemDark: Boolean = false,
 )
 
 interface AppPreferencesPort {
@@ -32,6 +35,23 @@ interface AppPreferencesPort {
     fun setVolumeKeyPageTurn(enabled: Boolean)
     fun setPaginationMode(mode: PaginationMode)
     fun updateTypography(profile: TypographyProfile)
+    fun setKeepScreenOn(enabled: Boolean) {}
+    fun setFollowSystemDark(enabled: Boolean) {}
+}
+
+fun resolveEffectiveReaderTheme(
+    selectedTheme: ReaderTheme,
+    followSystemDark: Boolean,
+    systemIsDark: Boolean,
+): ReaderTheme {
+    if (!followSystemDark) return selectedTheme
+    val alreadyDark = selectedTheme == ReaderTheme.SLATE_NIGHT || selectedTheme == ReaderTheme.AMOLED_BLACK
+    return when {
+        systemIsDark && alreadyDark -> selectedTheme
+        systemIsDark -> ReaderTheme.SLATE_NIGHT
+        alreadyDark -> ReaderTheme.SEPIA_WARM
+        else -> selectedTheme
+    }
 }
 
 class InMemoryAppPreferencesStore(
@@ -54,6 +74,14 @@ class InMemoryAppPreferencesStore(
 
     override fun updateTypography(profile: TypographyProfile) {
         _state.value = _state.value.copy(typography = profile)
+    }
+
+    override fun setKeepScreenOn(enabled: Boolean) {
+        _state.value = _state.value.copy(keepScreenOn = enabled)
+    }
+
+    override fun setFollowSystemDark(enabled: Boolean) {
+        _state.value = _state.value.copy(followSystemDark = enabled)
     }
 }
 
@@ -90,8 +118,19 @@ class SharedPrefsAppPreferencesStore(
             .putFloat(KEY_PARA_SPACING, profile.paragraphSpacingDp)
             .putFloat(KEY_MARGIN_DP, profile.horizontalMarginDp)
             .putBoolean(KEY_SQUEEZE_PUNCT, profile.squeezeChinesePunctuation)
+            .putString(KEY_TEXT_ALIGNMENT, profile.textAlignment.name)
             .apply()
         _state.value = _state.value.copy(typography = profile)
+    }
+
+    override fun setKeepScreenOn(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, enabled).apply()
+        _state.value = _state.value.copy(keepScreenOn = enabled)
+    }
+
+    override fun setFollowSystemDark(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FOLLOW_SYSTEM_DARK, enabled).apply()
+        _state.value = _state.value.copy(followSystemDark = enabled)
     }
 
     private fun loadInitial(): AppPreferencesState {
@@ -116,6 +155,9 @@ class SharedPrefsAppPreferencesStore(
                 KEY_SQUEEZE_PUNCT,
                 defaults.typography.squeezeChinesePunctuation,
             ),
+            textAlignment = prefs.getString(KEY_TEXT_ALIGNMENT, null)
+                ?.let { runCatching { TextAlignment.valueOf(it) }.getOrNull() }
+                ?: defaults.typography.textAlignment,
         )
         val storedDeviceId = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
             ?: "android-${UUID.randomUUID().toString().replace("-", "").take(10)}".also { generated ->
@@ -127,6 +169,8 @@ class SharedPrefsAppPreferencesStore(
             paginationMode = pagination,
             typography = typography,
             deviceId = DeviceId(storedDeviceId),
+            keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, defaults.keepScreenOn),
+            followSystemDark = prefs.getBoolean(KEY_FOLLOW_SYSTEM_DARK, defaults.followSystemDark),
         )
     }
 
@@ -142,5 +186,8 @@ class SharedPrefsAppPreferencesStore(
         const val KEY_PARA_SPACING = "typo_para_spacing"
         const val KEY_MARGIN_DP = "typo_margin_dp"
         const val KEY_SQUEEZE_PUNCT = "typo_squeeze_punct"
+        const val KEY_TEXT_ALIGNMENT = "typo_text_alignment"
+        const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        const val KEY_FOLLOW_SYSTEM_DARK = "follow_system_dark"
     }
 }
