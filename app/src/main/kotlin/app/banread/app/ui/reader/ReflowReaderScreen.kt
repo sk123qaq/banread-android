@@ -155,9 +155,9 @@ fun ReflowReaderScreen(
         viewModel.clearStatusBanner()
     }
 
-    DisposableEffect(Unit) {
-        viewModel.rehydrateSurface()
-        onDispose {}
+    DisposableEffect(viewModel) {
+        viewModel.onSurfaceAttached()
+        onDispose { viewModel.onSurfaceDetached() }
     }
 
     Box(
@@ -190,11 +190,12 @@ fun ReflowReaderScreen(
                 .navigationBarsPadding()
                 .padding(top = 30.dp, bottom = 64.dp),
             factory = { ctx ->
-                foliateWebAdapter.acquireWebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    setOnTouchListener(tapListener)
-                    readerWebViewRef.set(this)
-                }
+                val webView = foliateWebAdapter.acquireWebView(ctx)
+                webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                webView.setOnTouchListener(tapListener)
+                readerWebViewRef.set(webView)
+                currentViewModel.onWebViewAttached(System.identityHashCode(webView))
+                webView
             },
             update = { webView ->
                 webView.setOnTouchListener(tapListener)

@@ -74,6 +74,9 @@ class ReflowReaderViewModel(
 
     private var cachedOutline: WorkOutline? = null
     private var activeSessionJob: Job? = null
+    private var needsSurfaceRehydrate = false
+    private var lastWebViewIdentity: Int? = null
+    private var rehydrateJob: Job? = null
     private var lastSyncedAppearance: Triple<ReaderTheme, TypographyProfile, PaginationMode>? = null
     private var typoThrottleJob: Job? = null
     private var pendingThrottledTypography: TypographyProfile? = null
@@ -151,12 +154,40 @@ class ReflowReaderViewModel(
     }
 
     fun reopenSurface() {
-        activeSessionJob = viewModelScope.launch {
+        activeSessionJob?.cancel()
+        val job = viewModelScope.launch {
             openOrSyncSession(callOpen = true)
         }
+        activeSessionJob = job
+        rehydrateJob = job
     }
 
     fun rehydrateSurface() {
+        reopenSurface()
+    }
+
+    fun onSurfaceAttached() {
+        maybeRehydrateSurface()
+    }
+
+    fun onSurfaceDetached() {
+        needsSurfaceRehydrate = true
+    }
+
+    fun onWebViewAttached(identity: Int) {
+        val previous = lastWebViewIdentity
+        lastWebViewIdentity = identity
+        if (previous == null || previous == identity) return
+        needsSurfaceRehydrate = true
+        maybeRehydrateSurface()
+    }
+
+    // A recreated surface and a replaced WebView usually both report for the same rotation; the flag
+    // makes them collapse into one open, and the first attach of a fresh screen leaves it untouched.
+    private fun maybeRehydrateSurface() {
+        if (!needsSurfaceRehydrate) return
+        if (rehydrateJob?.isActive == true) return
+        needsSurfaceRehydrate = false
         reopenSurface()
     }
 

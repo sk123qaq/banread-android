@@ -64,6 +64,23 @@ class CompanionConcurrencyTest {
     }
 
     @Test
+    fun `a tool that finishes without suspending does not leave a stuck running slot`() = runTest {
+        val s = subject()
+        s.vm.openSheet(workId, ChapterOrdinal(1))
+        val tool = s.vm.uiState.value.activeToolId
+        // Pre-released gate: the stream emits Done on its first dispatch, exercising the fast path
+        // where the coroutine used to reach finishOrMarkFailed before attachJob ran.
+        s.engine.release(tool)
+
+        s.vm.startActiveTool()
+
+        assertEquals(0, s.vm.uiState.value.runningTaskCount)
+        assertFalse(s.vm.uiState.value.isRunningTool)
+        assertNotNull(s.vm.uiState.value.activeArtifact)
+        assertEquals(1, s.engine.runToolRequests.size)
+    }
+
+    @Test
     fun `repeated start calls on the same tool issue a single generation`() = runTest {
         val s = subject()
         s.vm.openSheet(workId, ChapterOrdinal(1))

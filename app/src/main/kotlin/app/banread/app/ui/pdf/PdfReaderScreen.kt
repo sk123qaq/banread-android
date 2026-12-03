@@ -110,9 +110,9 @@ fun PdfReaderScreen(
         viewModel.clearStatusBanner()
     }
 
-    DisposableEffect(Unit) {
-        viewModel.onSurfaceRecreated()
-        onDispose {}
+    DisposableEffect(viewModel) {
+        viewModel.onSurfaceAttached()
+        onDispose { viewModel.onSurfaceDetached() }
     }
 
     Scaffold(

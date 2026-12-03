@@ -104,6 +104,9 @@ class PdfReaderViewModel(
     private var lastTargetWidthPx: Int = 1080
     private var vlmJob: Job? = null
     private var renderJob: Job? = null
+    private var openJob: Job? = null
+    private var needsSurfaceRehydrate = false
+    private var surfaceRehydrateJob: Job? = null
 
     private val _uiState = MutableStateFlow(PdfReaderUiState(workId = workId))
     val uiState: StateFlow<PdfReaderUiState> = _uiState.asStateFlow()
@@ -127,7 +130,7 @@ class PdfReaderViewModel(
     }
 
     private fun openSession() {
-        viewModelScope.launch {
+        openJob = viewModelScope.launch {
             try {
                 val summary = libraryVault.getWorkSummary(workId)
                 readerEngine.open(workId, ReadingSurfaceMode.PDF_FIXED)
@@ -150,10 +153,28 @@ class PdfReaderViewModel(
         }
     }
 
+    fun onSurfaceAttached() {
+        maybeRehydrateSurface()
+    }
+
+    fun onSurfaceDetached() {
+        needsSurfaceRehydrate = true
+    }
+
+    private fun maybeRehydrateSurface() {
+        if (!needsSurfaceRehydrate) return
+        if (surfaceRehydrateJob?.isActive == true) return
+        needsSurfaceRehydrate = false
+        onSurfaceRecreated()
+    }
+
     fun onSurfaceRecreated() {
+        // Recomposition of the same surface must not stack a second re-hydrate on the render job.
+        if (surfaceRehydrateJob?.isActive == true) return
         renderJob?.cancel()
-        renderJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             try {
+                openJob?.join()
                 val active = readerEngine.activeState.value
                 if (active.workId == workId && active.mode == ReadingSurfaceMode.PDF_FIXED) {
                     active.currentCursor?.let { cursor -> readerEngine.goTo(cursor) }
@@ -168,6 +189,8 @@ class PdfReaderViewModel(
                 )
             }
         }
+        renderJob = job
+        surfaceRehydrateJob = job
     }
 
     fun reconcileRemoteProgress() {

@@ -98,6 +98,9 @@ class FoliateWebAdapter(
 
     private var rendererState: RendererState = RendererState.Detached()
 
+    // Bumped on every acquire; a queued pool reset only applies while the epoch it captured still holds.
+    private var attachmentEpoch = 0L
+
     @Volatile
     private var pooledWebView: WebView? = null
 
@@ -158,6 +161,7 @@ class FoliateWebAdapter(
         if (existing != null) {
             (existing.parent as? ViewGroup)?.removeView(existing)
             val queued = synchronized(stateLock) {
+                attachmentEpoch += 1
                 val pending = rendererState.pendingScripts
                 val ready = pooledBridgeReady
                 rendererState = RendererState.Attached(
@@ -181,6 +185,7 @@ class FoliateWebAdapter(
         val created = WebView(contextWrapper).apply {
             setBackgroundColor(Color.TRANSPARENT)
         }
+        synchronized(stateLock) { attachmentEpoch += 1 }
         pooledWebView = created
         pooledBridgeReady = false
         attachWebView(created)
@@ -188,28 +193,39 @@ class FoliateWebAdapter(
     }
 
     fun releaseToPool(webView: WebView) {
-        webView.setOnTouchListener(null)
         try {
             val resetScript =
                 "window.BanReadBridge && window.BanReadBridge.resetTransientState && window.BanReadBridge.resetTransientState();"
-            if (isLive(webView) && pooledBridgeReady) {
-                val reset = Runnable {
-                    if (pooledWebView === webView) {
-                        webView.evaluateJavascript(resetScript, null)
-                    }
-                }
-                if (Looper.myLooper() == Looper.getMainLooper()) {
-                    reset.run()
-                } else {
-                    mainHandler.post(reset)
-                }
-            }
+            val detachEpoch: Long
+            val shouldReset: Boolean
             synchronized(stateLock) {
+                shouldReset = (rendererState as? RendererState.Attached)?.webView === webView && pooledBridgeReady
                 if ((rendererState as? RendererState.Attached)?.webView === webView) {
                     rendererState = RendererState.Detached()
                 }
+                detachEpoch = attachmentEpoch
             }
-            (webView.parent as? ViewGroup)?.removeView(webView)
+            // Reset and detach must happen in that order on the main thread, and only while the view is
+            // still unused: if the pool handed it out again, the new screen owns its page state.
+            val retire = Runnable {
+                val stillPooled = synchronized(stateLock) {
+                    pooledWebView === webView &&
+                        rendererState is RendererState.Detached &&
+                        attachmentEpoch == detachEpoch
+                }
+                if (stillPooled) {
+                    webView.setOnTouchListener(null)
+                    if (shouldReset) {
+                        webView.evaluateJavascript(resetScript, null)
+                    }
+                    (webView.parent as? ViewGroup)?.removeView(webView)
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                retire.run()
+            } else {
+                mainHandler.post(retire)
+            }
         } finally {
             contextWrapper.baseContext = appContext
         }
@@ -280,6 +296,8 @@ class FoliateWebAdapter(
             lastDispatchedStyleKey = null
             webView?.removeJavascriptInterface("BanReadNative")
         }
+        // Detached readers must not keep the destroyed Activity alive through the context wrapper.
+        contextWrapper.baseContext = appContext
     }
 
     fun setPaginationMode(mode: PaginationMode) {

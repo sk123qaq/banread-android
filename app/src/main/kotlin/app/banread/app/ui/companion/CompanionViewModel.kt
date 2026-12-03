@@ -23,6 +23,7 @@ import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -350,7 +351,10 @@ class CompanionViewModel(
             return
         }
         publish()
-        val job = viewModelScope.launch {
+        // LAZY + attachJob before start(): a stream that completes immediately would otherwise reach
+        // finishOrMarkFailed while jobs[key] is still null, leaving the key stuck in `running`.
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val activeJob = coroutineContext[Job]
             try {
                 val request = CompanionRequest(
                     workId = wId,
@@ -361,41 +365,44 @@ class CompanionViewModel(
                 companionEngine.runTool(request).collect { event ->
                     when (event) {
                         is CompanionEvent.CachedHit -> {
-                            tasks.ready(key, event.artifact, event.isStale)
-                            markCompletedIfBackground()
-                            if (scope is ToolScope.Selection) {
-                                refreshPinnedBlocks(wId, scope.anchor.ordinal)
+                            if (tasks.ready(key, event.artifact, event.isStale, job = activeJob)) {
+                                markCompletedIfBackground()
+                                if (scope is ToolScope.Selection) {
+                                    refreshPinnedBlocks(wId, scope.anchor.ordinal)
+                                }
                             }
                         }
                         is CompanionEvent.StreamingDelta -> {
                             if (event.isThinking) {
-                                tasks.appendThinking(key, event.delta)
+                                tasks.appendThinking(key, event.delta, job = activeJob)
                             } else {
-                                tasks.appendMarkdown(key, event.delta)
+                                tasks.appendMarkdown(key, event.delta, job = activeJob)
                             }
                         }
                         is CompanionEvent.Done -> {
-                            tasks.ready(key, event.artifact)
-                            markCompletedIfBackground()
-                            if (scope is ToolScope.Selection) {
-                                refreshPinnedBlocks(wId, scope.anchor.ordinal)
+                            if (tasks.ready(key, event.artifact, job = activeJob)) {
+                                markCompletedIfBackground()
+                                if (scope is ToolScope.Selection) {
+                                    refreshPinnedBlocks(wId, scope.anchor.ordinal)
+                                }
                             }
                         }
-                        is CompanionEvent.Failure -> tasks.failed(key, event.error)
+                        is CompanionEvent.Failure -> tasks.failed(key, event.error, job = activeJob)
                     }
                     publish()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                tasks.failed(key, INTERRUPTED_FAILURE)
+                tasks.failed(key, INTERRUPTED_FAILURE, job = activeJob)
                 publish()
             } finally {
-                tasks.finishOrMarkFailed(key, INTERRUPTED_FAILURE, job = coroutineContext[Job] as? Job)
+                tasks.finishOrMarkFailed(key, INTERRUPTED_FAILURE, job = activeJob)
                 publish()
             }
         }
         tasks.attachJob(key, job)
+        job.start()
     }
 
     private fun markCompletedIfBackground() {

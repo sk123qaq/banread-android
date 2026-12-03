@@ -79,4 +79,17 @@ class MainActivityNavigationStateTest {
         assertTrue(dedupe.shouldNavigate(BanReadRoute.ReflowReader(bookId), 1_050L))
         assertTrue(dedupe.shouldNavigate(BanReadRoute.BookDetail(bookId), 1_100L))
     }
+
+    @Test
+    fun `reopening the same book after backing out is allowed right away`() {
+        val dedupe = NavigationDedupe()
+        val route = BanReadRoute.BookDetail(bookId)
+
+        assertTrue(dedupe.shouldNavigate(route, 1_000L))
+        assertFalse(dedupe.shouldNavigate(route, 1_100L))
+
+        dedupe.reset()
+
+        assertTrue(dedupe.shouldNavigate(route, 1_150L))
+    }
 }

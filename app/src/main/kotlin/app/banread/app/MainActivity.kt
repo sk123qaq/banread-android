@@ -112,6 +112,13 @@ internal class NavigationDedupe(private val windowMs: Long = NAV_DEDUPE_WINDOW_M
         }
         return !duplicate
     }
+
+    // Backing out (or returning to the shelf) makes the same target legal again right away; without
+    // this a re-open inside the window would be swallowed as a double tap.
+    fun reset() {
+        lastRoute = null
+        lastAtMs = 0L
+    }
 }
 
 internal val banReadBackStackSaver = listSaver<SnapshotStateList<BanReadRoute>, String>(
@@ -333,12 +340,14 @@ private fun BanReadAppRoot(
     }
 
     fun navigateTo(route: BanReadRoute) {
+        if (backStack.lastOrNull() == route) return
         if (!navigationDedupe.shouldNavigate(route, SystemClock.elapsedRealtime())) {
             return
         }
         if (route == BanReadRoute.Bookshelf) {
             backStack.clear()
             backStack.add(BanReadRoute.Bookshelf)
+            navigationDedupe.reset()
         } else {
             backStack.add(route)
         }
@@ -347,6 +356,7 @@ private fun BanReadAppRoot(
     fun popBack() {
         if (backStack.size > 1) {
             backStack.removeAt(backStack.lastIndex)
+            navigationDedupe.reset()
         }
     }
 

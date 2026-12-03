@@ -4,6 +4,7 @@ import app.banread.app.ui.companion.CompanionTaskKey
 import app.banread.app.ui.companion.CompanionTaskRegistry
 import app.banread.app.ui.companion.CompanionToolSlot
 import app.banread.model.AppFailure
+import app.banread.model.AuditedArtifact
 import app.banread.model.ToolId
 import app.banread.model.ToolScope
 import app.banread.model.WorkId
@@ -67,6 +68,40 @@ class CompanionTaskRegistryIdentityTest {
         assertFalse(registry.isRunning(key))
         assertEquals(CompanionToolSlot.Failed(interrupted), registry.slot(key))
         job.cancel()
+    }
+
+    @Test
+    fun `stale job cannot rewrite the restarted slot through append ready or failed`() = runTest {
+        val registry = CompanionTaskRegistry()
+        val staleJob = startPausedJob()
+        registry.begin(key, forceRefresh = false)
+        registry.attachJob(key, staleJob)
+        assertTrue(registry.pause(key))
+
+        val activeJob = startPausedJob()
+        registry.begin(key, forceRefresh = true)
+        registry.attachJob(key, activeJob)
+        registry.appendThinking(key, "新想法")
+        registry.appendMarkdown(key, "新正文")
+
+        registry.appendThinking(key, "旧想法", job = staleJob)
+        registry.appendMarkdown(key, "旧正文", job = staleJob)
+        assertFalse(registry.ready(key, AuditedArtifact.MarkdownReadCard(caption = "旧", markdown = "旧"), job = staleJob))
+        assertFalse(registry.failed(key, AppFailure.NetworkOrSyncConflict("旧任务失败"), job = staleJob))
+
+        val slot = registry.slot(key)
+        assertTrue(slot is CompanionToolSlot.Running)
+        assertEquals("新想法", (slot as CompanionToolSlot.Running).thinking)
+        assertEquals("新正文", slot.markdown)
+
+        assertTrue(registry.ready(key, AuditedArtifact.MarkdownReadCard(caption = "新", markdown = "新"), job = activeJob))
+        assertEquals(
+            CompanionToolSlot.Ready(AuditedArtifact.MarkdownReadCard(caption = "新", markdown = "新")),
+            registry.slot(key),
+        )
+
+        activeJob.cancel()
+        staleJob.cancel()
     }
 
     private fun kotlinx.coroutines.CoroutineScope.startPausedJob(): Job =
