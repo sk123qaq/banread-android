@@ -202,6 +202,7 @@ class FoliateWebAdapter(
     }
 
     fun releaseToPool(webView: WebView) {
+        cancelPendingSearches()
         val resetScript =
             "window.BanReadBridge && window.BanReadBridge.resetTransientState && window.BanReadBridge.resetTransientState();"
         val detachEpoch: Long
@@ -329,6 +330,7 @@ class FoliateWebAdapter(
     )
 
     fun detachWebView() {
+        cancelPendingSearches()
         val webView: WebView?
         synchronized(stateLock) {
             webView = (rendererState as? RendererState.Attached)?.webView
@@ -449,8 +451,15 @@ class FoliateWebAdapter(
     }
 
     fun clearSearch() {
-        pendingSearches.clear()
+        cancelPendingSearches()
         evaluateBridge("window.BanReadBridge && window.BanReadBridge.clearSearch();")
+    }
+
+    private fun cancelPendingSearches() {
+        if (pendingSearches.isEmpty()) return
+        val pending = pendingSearches.values.toList()
+        pendingSearches.clear()
+        pending.forEach { it.complete(null) }
     }
 
     private fun evaluateBridge(script: String) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
@@ -40,9 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -54,6 +61,7 @@ import app.banread.model.BookSearchHit
 import app.banread.model.ChapterOrdinal
 import app.banread.model.HighlightStyle
 import app.banread.model.NoteLogEntry
+import app.banread.model.WorkOutline
 
 @Composable
 fun ReaderTocDrawer(
@@ -66,6 +74,7 @@ fun ReaderTocDrawer(
     onDeleteAnnotation: (String) -> Unit,
     onExportMarkdown: () -> Unit,
     modifier: Modifier = Modifier,
+    chapterTitles: Map<ChapterOrdinal, String> = chapterTitlesOf(state.outline),
 ) {
     val palette = BanReadTheme.palette
     BackHandler(enabled = true) { onClose() }
@@ -92,7 +101,7 @@ fun ReaderTocDrawer(
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                 )
-                IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "关闭目录",
@@ -141,6 +150,8 @@ fun ReaderTocDrawer(
                 ReaderTocTab.ANNOTATIONS -> AnnotationList(
                     entries = state.annotations,
                     emptyHint = "还没有批注，选中正文即可添加高亮或笔记。",
+                    chapterTitles = chapterTitles,
+                    bookmarkTab = false,
                     onJump = onJumpToAnnotation,
                     onEdit = onEditAnnotation,
                     onDelete = onDeleteAnnotation,
@@ -148,6 +159,8 @@ fun ReaderTocDrawer(
                 ReaderTocTab.BOOKMARKS -> AnnotationList(
                     entries = state.bookmarks,
                     emptyHint = "还没有书签，点顶栏书签图标即可标记当前页。",
+                    chapterTitles = chapterTitles,
+                    bookmarkTab = true,
                     onJump = onJumpToAnnotation,
                     onEdit = null,
                     onDelete = onDeleteAnnotation,
@@ -257,6 +270,8 @@ private fun TocRow(title: String, active: Boolean, onClick: () -> Unit) {
 private fun AnnotationList(
     entries: List<NoteLogEntry>,
     emptyHint: String,
+    chapterTitles: Map<ChapterOrdinal, String>,
+    bookmarkTab: Boolean,
     onJump: (NoteLogEntry) -> Unit,
     onEdit: ((NoteLogEntry) -> Unit)?,
     onDelete: (String) -> Unit,
@@ -280,15 +295,24 @@ private fun AnnotationList(
                     .padding(vertical = 8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(swatchColor(AnnotationTokens.parseColorKey(entry.colorToken))),
-                    )
+                    if (bookmarkTab) {
+                        Icon(
+                            imageVector = banReadBookmarkIcon(filled = true),
+                            contentDescription = "书签",
+                            tint = palette.cinnabar,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor(AnnotationTokens.parseColorKey(entry.colorToken))),
+                        )
+                    }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = chapterLabel(entry),
+                        text = chapterTitleOf(entry, chapterTitles),
                         color = palette.ink3,
                         fontSize = 10.sp,
                     )
@@ -319,7 +343,7 @@ private fun AnnotationList(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (entry.comment.isNotBlank()) {
+                if (!bookmarkTab && entry.comment.isNotBlank()) {
                     Text(
                         text = "笔记：${entry.comment}",
                         color = palette.ink2,
@@ -365,9 +389,27 @@ fun ReaderSearchOverlay(
                     onValueChange = onQueryChange,
                     placeholder = { Text("书内搜索", fontSize = 13.sp, color = palette.ink3) },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+                    trailingIcon = if (query.isNotBlank()) {
+                        {
+                            IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(44.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "清空搜索词",
+                                    tint = palette.ink3,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .imePadding(),
                 )
-                IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "关闭搜索",
@@ -474,7 +516,7 @@ fun AnnotationEditBar(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "关闭批注工具栏",
@@ -496,16 +538,22 @@ fun AnnotationEditBar(
                         val selected = key == activeColor
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(swatchColor(key))
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) palette.cinnabar else palette.ink3,
-                                    shape = CircleShape,
-                                )
+                                .size(44.dp)
                                 .clickable { onSelectColor(key) },
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor(key))
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) palette.cinnabar else palette.ink3,
+                                        shape = CircleShape,
+                                    ),
+                            )
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -532,6 +580,37 @@ fun AnnotationEditBar(
     }
 }
 
+internal fun banReadBookmarkIcon(filled: Boolean): ImageVector = ImageVector.Builder(
+    name = if (filled) "BanReadBookmarkFilled" else "BanReadBookmarkOutlined",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = if (filled) SolidColor(Color.Black) else null,
+        stroke = if (filled) null else SolidColor(Color.Black),
+        strokeLineWidth = 1.8f,
+    ) {
+        moveTo(7f, 3.5f)
+        lineTo(17f, 3.5f)
+        lineTo(17f, 20.5f)
+        lineTo(12f, 15.8f)
+        lineTo(7f, 20.5f)
+        close()
+    }
+}.build()
+
+internal fun chapterTitlesOf(outline: WorkOutline?): Map<ChapterOrdinal, String> {
+    if (outline == null) return emptyMap()
+    return (outline.frontBackChapters + outline.bodyChapters + outline.notesChapters)
+        .associate { it.ordinal to it.title }
+}
+
+internal fun chapterTitleOf(entry: NoteLogEntry, chapterTitles: Map<ChapterOrdinal, String>): String =
+    chapterTitles[entry.anchor.ordinal]?.takeIf { it.isNotBlank() }
+        ?: "第 ${entry.anchor.ordinal.value} 章"
+
 internal val highlightColorKeys = listOf("YELLOW", "GREEN", "BLUE", "PINK", "PURPLE")
 
 internal fun swatchColor(colorKey: String): Color = when (colorKey) {
@@ -553,8 +632,6 @@ private fun highlightedSnippet(hit: BookSearchHit) = buildAnnotatedString {
     }
     append(hit.snippet.substring(end))
 }
-
-private fun chapterLabel(entry: NoteLogEntry): String = "第 ${entry.anchor.ordinal.value} 章"
 
 private fun snippetOf(entry: NoteLogEntry): String = when (val anchor = entry.anchor) {
     is app.banread.model.ReadingAnchor.BlockOffset -> anchor.snippet

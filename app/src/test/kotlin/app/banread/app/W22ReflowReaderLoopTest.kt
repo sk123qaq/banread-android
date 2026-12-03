@@ -4,6 +4,7 @@ import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.data.resolveEffectiveReaderTheme
 import app.banread.app.ui.reader.ReflowReaderViewModel
 import app.banread.app.ui.reader.ReaderLoadState
+import app.banread.app.ui.reader.ReaderSheet
 import app.banread.model.AnnotationTokens
 import app.banread.model.BlockId
 import app.banread.model.BookSearchHit
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -277,6 +279,106 @@ class W22ReflowReaderLoopTest {
         assertEquals(ReaderTheme.SEPIA_WARM, resolveEffectiveReaderTheme(ReaderTheme.AMOLED_BLACK, true, false))
         assertEquals(ReaderTheme.PAPER_LIGHT, resolveEffectiveReaderTheme(ReaderTheme.PAPER_LIGHT, true, false))
         assertEquals(ReaderTheme.SLATE_NIGHT, resolveEffectiveReaderTheme(ReaderTheme.SLATE_NIGHT, true, true))
+    }
+
+    @Test
+    fun `a search hit without cfi or block id jumps safely and hides the hud`() = runTest {
+        val (vm, engine, _) = subject()
+        advanceUntilIdle()
+        vm.openSearch()
+        vm.updateSearchQuery("灯盏")
+        advanceUntilIdle()
+        val hit = BookSearchHit(
+            ordinal = ChapterOrdinal(4),
+            chapterTitle = "第 4 章",
+            blockId = null,
+            cfi = "",
+            snippet = "灯盏",
+        )
+
+        vm.jumpToSearchHit(hit)
+        advanceUntilIdle()
+
+        assertEquals(ChapterOrdinal(4), engine.goToCalls.last().first.ordinal)
+        assertFalse(vm.uiState.value.hudVisible)
+        assertEquals(ReaderSheet.NONE, vm.uiState.value.activeSheet)
+    }
+
+    @Test
+    fun `drawer and annotation jumps hide the hud while chapter buttons keep it`() = runTest {
+        val note = noteFor(AnnotationTokens.encode(HighlightStyle.BACKGROUND, "YELLOW"))
+        val (vm, _, _) = subject(listOf(note))
+        advanceUntilIdle()
+
+        vm.openSheet(ReaderSheet.TOC)
+        assertTrue(vm.uiState.value.hudVisible)
+        vm.jumpToChapter(ChapterOrdinal(5))
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.hudVisible)
+
+        vm.openSheet(ReaderSheet.TOC)
+        vm.jumpToAnnotation(note)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.hudVisible)
+        assertNull(vm.uiState.value.editingAnnotation)
+
+        vm.openSheet(ReaderSheet.TOC)
+        vm.goToNextChapter()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.hudVisible)
+    }
+
+    @Test
+    fun `a fresh highlight is listed immediately and can open its editor`() = runTest {
+        val surface = FakeReflowSurfaceController()
+        val (vm, _, _) = subject(surface = surface)
+        advanceUntilIdle()
+
+        surface.emitSelection(selection())
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.activeSelection)
+
+        vm.highlightSelection("YELLOW")
+        advanceUntilIdle()
+
+        val created = vm.uiState.value.annotations.single()
+        assertEquals("YELLOW", created.colorToken)
+
+        surface.emitAnnotationClick(AnnotationClickEvent(created.noteId))
+        advanceUntilIdle()
+        assertEquals(created.noteId, vm.uiState.value.editingAnnotation?.noteId)
+    }
+
+    @Test
+    fun `tapping the page center closes the highlight editor without opening the hud`() = runTest {
+        val note = noteFor(AnnotationTokens.encode(HighlightStyle.WAVY, "BLUE"))
+        val (vm, _, _) = subject(listOf(note))
+        advanceUntilIdle()
+        vm.openEditAnnotation(note)
+        assertEquals(note.noteId, vm.uiState.value.editingAnnotation?.noteId)
+
+        vm.onTapCenterZone()
+
+        assertNull(vm.uiState.value.editingAnnotation)
+        assertFalse(vm.uiState.value.showNoteEditorForAnnotation)
+        assertFalse(vm.uiState.value.hudVisible)
+    }
+
+    @Test
+    fun `choosing a light theme turns off follow system dark in a dark system`() = runTest {
+        val (vm, _, prefs) = subject()
+        advanceUntilIdle()
+        vm.setFollowSystemDark(true)
+        vm.onSystemDarkModeChanged(true)
+        advanceUntilIdle()
+        assertEquals(ReaderTheme.SLATE_NIGHT, vm.uiState.value.theme)
+
+        vm.applyTheme(ReaderTheme.PAPER_LIGHT)
+        advanceUntilIdle()
+
+        assertFalse(prefs.state.value.followSystemDark)
+        assertEquals(ReaderTheme.PAPER_LIGHT, vm.uiState.value.theme)
+        assertEquals(ReaderTheme.PAPER_LIGHT, prefs.state.value.theme)
     }
 
     private fun selection(): TextSelectionEvent = TextSelectionEvent(

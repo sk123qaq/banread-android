@@ -376,11 +376,12 @@ private fun ReaderSheetFrame(
                         if (dragToDismiss != null) {
                             Modifier.pointerInput(dragToDismiss) {
                                 var dragged = 0f
+                                val thresholdPx = 36.dp.toPx()
                                 detectVerticalDragGestures(
                                     onDragStart = { dragged = 0f },
                                     onVerticalDrag = { _, delta ->
                                         dragged += delta
-                                        if (dragged > 36f) {
+                                        if (dragged > thresholdPx) {
                                             dragged = 0f
                                             dragToDismiss()
                                         }
@@ -470,7 +471,7 @@ private fun TypoSliderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp),
+            .defaultMinSize(minHeight = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

@@ -230,7 +230,12 @@ fun ReflowReaderScreen(
                     modifier = Modifier.weight(1f),
                 )
                 if (state.isCurrentLocationBookmarked) {
-                    Text(text = "🔖", fontSize = 11.sp, color = palette.cinnabar)
+                    Icon(
+                        imageVector = banReadBookmarkIcon(filled = true),
+                        contentDescription = "已加书签",
+                        tint = palette.cinnabar,
+                        modifier = Modifier.size(12.dp),
+                    )
                 }
             }
 
@@ -427,12 +432,11 @@ fun ReflowReaderScreen(
                 onSearch = viewModel::openSearch,
                 onToggleBookmark = viewModel::toggleBookmark,
                 onShare = {
-                    val markdown = viewModel.exportAnnotationsMarkdown()
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, markdown)
-                    }
-                    context.startActivity(Intent.createChooser(sendIntent, "导出批注"))
+                    shareAnnotationsMarkdown(
+                        context = context,
+                        markdown = viewModel.exportAnnotationsMarkdown(),
+                        onFallbackCopied = { viewModel.showStatusBanner("已复制批注 Markdown") },
+                    )
                 },
             )
         }
@@ -518,12 +522,11 @@ fun ReflowReaderScreen(
                 onEditAnnotation = viewModel::openEditAnnotation,
                 onDeleteAnnotation = viewModel::deleteAnnotationById,
                 onExportMarkdown = {
-                    val markdown = viewModel.exportAnnotationsMarkdown()
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, markdown)
-                    }
-                    context.startActivity(Intent.createChooser(sendIntent, "导出批注"))
+                    shareAnnotationsMarkdown(
+                        context = context,
+                        markdown = viewModel.exportAnnotationsMarkdown(),
+                        onFallbackCopied = { viewModel.showStatusBanner("已复制批注 Markdown") },
+                    )
                 },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
@@ -568,6 +571,7 @@ fun ReflowReaderScreen(
             excerpt = editing.anchor.let { anchorSnippetOf(it) },
             initialText = editing.comment,
             title = "编辑批注笔记",
+            allowBlank = true,
             onSave = viewModel::saveEditingAnnotationComment,
             onDismiss = { viewModel.closeEditNoteForAnnotation() },
         )
@@ -717,7 +721,7 @@ private fun ReaderTopHud(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回目录",
@@ -734,7 +738,7 @@ private fun ReaderTopHud(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onSearch, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onSearch, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Search,
                         contentDescription = "书内搜索",
@@ -742,13 +746,15 @@ private fun ReaderTopHud(
                         modifier = Modifier.size(18.dp),
                     )
                 }
-                IconButton(onClick = onToggleBookmark, modifier = Modifier.size(34.dp)) {
-                    Text(
-                        text = "🔖",
-                        fontSize = 15.sp,
+                IconButton(onClick = onToggleBookmark, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        imageVector = banReadBookmarkIcon(filled = isBookmarked),
+                        contentDescription = if (isBookmarked) "取消书签" else "添加书签",
+                        tint = if (isBookmarked) palette.cinnabar else palette.ink,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
-                IconButton(onClick = onShare, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onShare, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Share,
                         contentDescription = "分享批注",
@@ -845,7 +851,11 @@ private fun ReaderBottomHud(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CompactActionButton(label = "目录与批注", onClick = onToggleToc)
+                CompactActionButton(
+                    label = "目录与批注",
+                    primary = activeSheet == ReaderSheet.TOC,
+                    onClick = onToggleToc,
+                )
                 CompactActionButton(
                     label = "Aa 排版",
                     primary = activeSheet == ReaderSheet.TYPOGRAPHY,
@@ -1098,6 +1108,7 @@ private fun SelectionNoteDialog(
     onDismiss: () -> Unit,
     initialText: String = "",
     title: String = "添加阅读笔记",
+    allowBlank: Boolean = false,
 ) {
     val palette = BanReadTheme.palette
     var noteText by remember(initialText) { mutableStateOf(initialText) }
@@ -1124,6 +1135,7 @@ private fun SelectionNoteDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(noteText) },
+                enabled = allowBlank || noteText.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.cinnabar,
                     contentColor = Color.White,
@@ -1138,6 +1150,26 @@ private fun SelectionNoteDialog(
             }
         },
     )
+}
+
+private fun shareAnnotationsMarkdown(
+    context: Context,
+    markdown: String,
+    onFallbackCopied: () -> Unit,
+) {
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, markdown)
+    }
+    val shared = runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, "导出批注"))
+    }.isSuccess
+    if (shared) return
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("banread_annotations", markdown))
+    }
+    onFallbackCopied()
 }
 
 private fun anchorSnippetOf(anchor: ReadingAnchor): String = when (anchor) {

@@ -494,11 +494,13 @@
         });
     }
 
-    function hitTestAnnotationAt(clientX, clientY) {
+    function hitTestAnnotationAt(clientX, clientY, targetDoc) {
         if (!state.view || !state.view.renderer || !state.view.renderer.getContents) return null;
         var contents = state.view.renderer.getContents() || [];
         for (var i = 0; i < contents.length; i++) {
-            var overlayer = contents[i] && contents[i].overlayer;
+            var content = contents[i];
+            if (targetDoc && content && content.doc && content.doc !== targetDoc) continue;
+            var overlayer = content && content.overlayer;
             if (!overlayer || typeof overlayer.hitTest !== 'function') continue;
             var hit = null;
             try {
@@ -507,8 +509,11 @@
                 continue;
             }
             if (!hit) continue;
-            var item = findAnnotationByValue(hit.value);
-            if (!item && hit.annotation) item = findAnnotationByValue(hit.annotation.value);
+            // foliate Overlayer.hitTest 返回 [value, range]，未命中返回 []。
+            var hitValue = Array.isArray(hit)
+                ? hit[0]
+                : (hit.value || (hit.annotation && hit.annotation.value));
+            var item = findAnnotationByValue(hitValue);
             if (item) return item;
         }
         return null;
@@ -545,19 +550,19 @@
         return 'CENTER';
     }
 
-    function handleArbiterTap(startTarget, evTarget, clientX, clientY, iframeDoc, arbiterTarget) {
-        if (!iframeDoc && evTarget && evTarget.tagName === 'IFRAME') return;
+    function handleArbiterTap(startTarget, evTarget, clientX, clientY, targetDoc, arbiterTarget) {
+        if (!targetDoc && evTarget && evTarget.tagName === 'IFRAME') return;
         if (isOverlayTarget(startTarget) || isOverlayTarget(evTarget)) return;
-        if (iframeDoc) {
-            var hitAnnotation = hitTestAnnotationAt(clientX, clientY);
+        if (targetDoc) {
+            var hitAnnotation = hitTestAnnotationAt(clientX, clientY, targetDoc);
             if (hitAnnotation) {
                 emitAnnotationClick(hitAnnotation);
                 return;
             }
         }
         var iframeEl = null;
-        if (iframeDoc && arbiterTarget && arbiterTarget.defaultView) {
-            iframeEl = arbiterTarget.defaultView.frameElement || null;
+        if (targetDoc && targetDoc.defaultView) {
+            iframeEl = targetDoc.defaultView.frameElement || null;
         }
         var zone = resolveTapZone(clientX, clientY, iframeEl);
         if (state.paginationMode === 'VERTICAL_SCROLL' && zone !== 'CENTER') return;
@@ -612,13 +617,13 @@
                 ev.target,
                 touch ? touch.clientX : started.clientX,
                 touch ? touch.clientY : started.clientY,
-                isIframeDoc,
+                isIframeDoc ? target : null,
                 target
             );
         }, { capture: true, passive: true });
         target.addEventListener('click', function (ev) {
             if (Date.now() - state.lastTouchTapAt < 400) return;
-            handleArbiterTap(ev.target, ev.target, ev.clientX, ev.clientY, isIframeDoc, target);
+            handleArbiterTap(ev.target, ev.target, ev.clientX, ev.clientY, isIframeDoc ? target : null, target);
         }, { capture: true });
     }
 
@@ -1177,14 +1182,25 @@
         var current = resolveCurrentDoc();
         var doc = current ? current.doc : null;
         if (!doc) return;
-        var range = null;
+        // foliate-view 没有 getRange；按 CFI 定位用 resolveCFI/resolveNavigation 取 anchor。
+        var resolved = null;
         try {
-            range = state.view && typeof state.view.getRange === 'function' ? state.view.getRange(cfi) : null;
+            if (state.view && typeof state.view.resolveCFI === 'function') {
+                resolved = state.view.resolveCFI(cfi);
+            } else if (state.view && typeof state.view.resolveNavigation === 'function') {
+                resolved = state.view.resolveNavigation(cfi);
+            }
         } catch (_) {
-            range = null;
+            resolved = null;
         }
-        if (!range) return;
-        var node = range.startContainer;
+        var target = null;
+        try {
+            target = resolved && typeof resolved.anchor === 'function' ? resolved.anchor(doc) : null;
+        } catch (_) {
+            target = null;
+        }
+        if (!target) return;
+        var node = typeof target.startContainer !== 'undefined' ? target.startContainer : target;
         var el = node && node.nodeType === 3 ? node.parentElement : node;
         if (!el) return;
         if (el.nodeType === 1 && typeof el.closest === 'function') {
@@ -1345,17 +1361,35 @@
         }
     }
 
+    function resolveSearchIndex(sub, item) {
+        if (sub && typeof sub.index === 'number') return sub.index;
+        if (item && typeof item.index === 'number') return item.index;
+        if (item && item.section && typeof item.section.current === 'number') return item.section.current;
+        var cfi = sub && sub.cfi ? sub.cfi : '';
+        if (!cfi || !state.view) return -1;
+        var resolved = null;
+        try {
+            if (typeof state.view.resolveCFI === 'function') {
+                resolved = state.view.resolveCFI(cfi);
+            } else if (typeof state.view.resolveNavigation === 'function') {
+                resolved = state.view.resolveNavigation(cfi);
+            }
+        } catch (_) {
+            resolved = null;
+        }
+        return resolved && typeof resolved.index === 'number' ? resolved.index : -1;
+    }
+
     function searchOrdinal(sub, item) {
         if (sub && typeof sub.ordinal === 'number' && sub.ordinal >= 1) return sub.ordinal;
-        var idx = (sub && typeof sub.index === 'number')
-            ? sub.index
-            : (item && item.section && typeof item.section.current === 'number' ? item.section.current : -1);
+        var idx = resolveSearchIndex(sub, item);
         var book = state.view && state.view.book;
         if (idx >= 0 && book && book.sections && book.sections[idx]) {
             var match = String(book.sections[idx].id || '').match(/ch_(\d+)/);
             if (match) return parseInt(match[1], 10);
             return idx + 1;
         }
+        if (idx >= 0) return idx + 1;
         return 1;
     }
 
@@ -1372,7 +1406,8 @@
         try {
             for await (var item of state.view.search({ query: q })) {
                 if (seq !== state.searchSeq) return;
-                if (!item) continue;
+                if (!item || typeof item !== 'object') continue;
+                if (!Array.isArray(item.subitems) && !item.cfi) continue;
                 var subitems = Array.isArray(item.subitems) && item.subitems.length ? item.subitems : [item];
                 for (var i = 0; i < subitems.length; i++) {
                     if (seq !== state.searchSeq) return;
@@ -1384,7 +1419,7 @@
                     if (!sub.cfi && !match) continue;
                     results.push({
                         ordinal: searchOrdinal(sub, item),
-                        chapterTitle: sub.chapterTitle || '',
+                        chapterTitle: sub.chapterTitle || item.label || '',
                         cfi: sub.cfi || '',
                         pre: pre,
                         match: match,

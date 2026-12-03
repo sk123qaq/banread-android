@@ -248,7 +248,8 @@ class ReflowReaderViewModel(
         viewModelScope.launch {
             activeSessionJob?.join()
             val prefs = appPreferences.state.value
-            val appearance = Triple(prefs.theme, prefs.typography, prefs.paginationMode)
+            val effectiveTheme = resolveEffectiveReaderTheme(prefs.theme, prefs.followSystemDark, systemIsDark)
+            val appearance = Triple(effectiveTheme, prefs.typography, prefs.paginationMode)
             if (cachedOutline != null && lastSyncedAppearance == appearance) {
                 return@launch
             }
@@ -257,13 +258,15 @@ class ReflowReaderViewModel(
                 cachedOutline = outline
             }
             val fonts = runCatching { fontManager?.listFonts().orEmpty() }.getOrDefault(emptyList())
-            readerEngine.applyAppearance(prefs.theme, prefs.typography, prefs.paginationMode)
+            readerEngine.applyAppearance(effectiveTheme, prefs.typography, prefs.paginationMode)
             lastSyncedAppearance = appearance
             val chTitle = resolveChapterTitle(readerEngine.activeState.value.currentCursor?.ordinal)
             _uiState.value = _uiState.value.copy(
                 bookTitle = (outline ?: cachedOutline)?.title.orEmpty(),
                 currentChapterTitle = chTitle,
                 registeredFonts = fonts,
+                theme = effectiveTheme,
+                followSystemDark = prefs.followSystemDark,
             )
         }
     }
@@ -378,8 +381,12 @@ class ReflowReaderViewModel(
         if (a == null || a.ordinal != b.ordinal) return false
         return when {
             a is ReadingAnchor.ReflowCfi && b is ReadingAnchor.ReflowCfi ->
-                a.blockId != null && a.blockId == b.blockId ||
-                    kotlin.math.abs(a.progression - b.progression) <= 0.05f
+                if (a.blockId != null && b.blockId != null) {
+                    a.blockId == b.blockId
+                } else {
+                    a.blockId == b.blockId ||
+                        kotlin.math.abs(a.progression - b.progression) <= 0.05f
+                }
             a is ReadingAnchor.BlockOffset && b is ReadingAnchor.BlockOffset -> a.blockId == b.blockId
             a is ReadingAnchor.PdfPage && b is ReadingAnchor.PdfPage -> a.pageIndex == b.pageIndex
             else -> false
@@ -501,32 +508,38 @@ class ReflowReaderViewModel(
         chapterTitles = orderedChapters(cachedOutline).associate { it.ordinal to it.title },
     )
 
-    fun jumpToChapter(ordinal: ChapterOrdinal) {
+    fun jumpToChapter(ordinal: ChapterOrdinal, hideHud: Boolean = true) {
         viewModelScope.launch {
             readerEngine.goTo(
                 ReadingAnchor.ReflowCfi(
                     ordinal = ordinal,
-                    href = "",
+                    href = chapterHref(ordinal),
                     progression = 0f,
                     totalProgression = 0f,
                     cfi = "",
                     textQuote = TextQuote(prefix = "", exact = "", suffix = ""),
                 ),
             )
-            _uiState.value = _uiState.value.copy(activeSheet = ReaderSheet.NONE)
+            _uiState.value = _uiState.value.copy(
+                activeSheet = ReaderSheet.NONE,
+                hudVisible = if (hideHud) false else _uiState.value.hudVisible,
+            )
         }
     }
+
+    private fun chapterHref(ordinal: ChapterOrdinal): String =
+        "OEBPS/ch_${ordinal.value.toString().padStart(2, '0')}.xhtml"
 
     fun goToPreviousChapter() {
         val ordered = orderedChapters(cachedOutline)
         val index = ordered.indexOfFirst { it.ordinal == readerEngine.activeState.value.currentCursor?.ordinal }
-        ordered.getOrNull(index - 1)?.let { jumpToChapter(it.ordinal) }
+        ordered.getOrNull(index - 1)?.let { jumpToChapter(it.ordinal, hideHud = false) }
     }
 
     fun goToNextChapter() {
         val ordered = orderedChapters(cachedOutline)
         val index = ordered.indexOfFirst { it.ordinal == readerEngine.activeState.value.currentCursor?.ordinal }
-        ordered.getOrNull(index + 1)?.let { jumpToChapter(it.ordinal) }
+        ordered.getOrNull(index + 1)?.let { jumpToChapter(it.ordinal, hideHud = false) }
     }
 
     fun jumpToBookProgress(fraction: Float) {
@@ -540,7 +553,7 @@ class ReflowReaderViewModel(
             readerEngine.goTo(
                 ReadingAnchor.ReflowCfi(
                     ordinal = ordered[index].ordinal,
-                    href = "",
+                    href = chapterHref(ordered[index].ordinal),
                     progression = inChapter,
                     totalProgression = clamped,
                     cfi = "",
@@ -553,7 +566,11 @@ class ReflowReaderViewModel(
     fun jumpToAnnotation(entry: NoteLogEntry) {
         viewModelScope.launch {
             readerEngine.goTo(entry.anchor, highlightPulseMs = 1_600L)
-            _uiState.value = _uiState.value.copy(activeSheet = ReaderSheet.NONE, editingAnnotation = null)
+            _uiState.value = _uiState.value.copy(
+                activeSheet = ReaderSheet.NONE,
+                hudVisible = false,
+                editingAnnotation = null,
+            )
         }
     }
 
@@ -579,8 +596,9 @@ class ReflowReaderViewModel(
     fun searchInBook(query: String) {
         val clean = query.trim()
         if (clean.isEmpty()) return
-        _uiState.value = _uiState.value.copy(isSearching = true)
-        viewModelScope.launch {
+        searchJob?.cancel()
+        _uiState.value = _uiState.value.copy(searchQuery = query, isSearching = true)
+        searchJob = viewModelScope.launch {
             val results = runCatching { readerEngine.searchInBook(workId, clean) }.getOrDefault(emptyList())
             if (_uiState.value.searchQuery.trim() != clean) return@launch
             _uiState.value = _uiState.value.copy(searchResults = results, isSearching = false)
@@ -588,23 +606,31 @@ class ReflowReaderViewModel(
     }
 
     fun jumpToSearchHit(hit: BookSearchHit) {
-        val anchor = if (hit.cfi.isNotBlank()) {
-            ReadingAnchor.ReflowCfi(
+        val anchor = when {
+            hit.cfi.isNotBlank() -> ReadingAnchor.ReflowCfi(
                 ordinal = hit.ordinal,
-                href = "",
+                href = chapterHref(hit.ordinal),
                 progression = 0f,
                 totalProgression = 0f,
                 cfi = hit.cfi,
                 textQuote = TextQuote(prefix = "", exact = "", suffix = ""),
                 blockId = hit.blockId,
             )
-        } else {
-            ReadingAnchor.BlockOffset(
+            hit.blockId != null -> ReadingAnchor.BlockOffset(
                 ordinal = hit.ordinal,
-                blockId = hit.blockId ?: BlockId(""),
+                blockId = requireNotNull(hit.blockId),
                 charStart = hit.matchStart,
                 charEnd = hit.matchEnd,
                 snippet = hit.snippet,
+            )
+            else -> ReadingAnchor.ReflowCfi(
+                ordinal = hit.ordinal,
+                href = chapterHref(hit.ordinal),
+                progression = 0f,
+                totalProgression = 0f,
+                cfi = "",
+                textQuote = TextQuote(prefix = "", exact = "", suffix = ""),
+                blockId = null,
             )
         }
         viewModelScope.launch {
@@ -612,6 +638,7 @@ class ReflowReaderViewModel(
             surfaceController.clearSearch()
             _uiState.value = _uiState.value.copy(
                 activeSheet = ReaderSheet.NONE,
+                hudVisible = false,
                 searchResults = emptyList(),
                 searchQuery = "",
                 isSearching = false,
@@ -682,6 +709,9 @@ class ReflowReaderViewModel(
                 if (outcome.remoteCursorBanner != null) {
                     _uiState.value = _uiState.value.copy(remoteCursorBanner = outcome.remoteCursorBanner)
                 }
+                if (outcome.mergedNoteCount > 0) {
+                    refreshAnnotations()
+                }
             }
         }
     }
@@ -706,6 +736,13 @@ class ReflowReaderViewModel(
     }
 
     fun onTapCenterZone() {
+        if (_uiState.value.editingAnnotation != null) {
+            _uiState.value = _uiState.value.copy(
+                editingAnnotation = null,
+                showNoteEditorForAnnotation = false,
+            )
+            return
+        }
         if (_uiState.value.activeSelection != null) {
             _uiState.value = _uiState.value.copy(activeSelection = null, showNoteComposerForSelection = false)
             return
@@ -761,6 +798,16 @@ class ReflowReaderViewModel(
     }
 
     fun dismissSheet() {
+        if (_uiState.value.activeSheet == ReaderSheet.SEARCH) {
+            searchJob?.cancel()
+            searchJob = null
+            surfaceController.clearSearch()
+            _uiState.value = _uiState.value.copy(
+                activeSheet = ReaderSheet.NONE,
+                isSearching = false,
+            )
+            return
+        }
         _uiState.value = _uiState.value.copy(activeSheet = ReaderSheet.NONE)
     }
 
@@ -777,11 +824,20 @@ class ReflowReaderViewModel(
     }
 
     fun applyTheme(theme: ReaderTheme) {
+        val current = appPreferences.state.value
+        if (theme == ReaderTheme.EINK_HIGH_CONTRAST ||
+            (current.followSystemDark &&
+                resolveEffectiveReaderTheme(theme, true, systemIsDark) != theme)
+        ) {
+            appPreferences.setFollowSystemDark(false)
+        }
         appPreferences.setTheme(theme)
         val cur = appPreferences.state.value
-        lastSyncedAppearance = Triple(theme, cur.typography, cur.paginationMode)
+        val effective = resolveEffectiveReaderTheme(theme, cur.followSystemDark, systemIsDark)
+        _uiState.value = _uiState.value.copy(theme = effective, followSystemDark = cur.followSystemDark)
+        lastSyncedAppearance = Triple(effective, cur.typography, cur.paginationMode)
         viewModelScope.launch {
-            readerEngine.applyTheme(theme)
+            readerEngine.applyTheme(effective)
         }
     }
 
@@ -805,7 +861,8 @@ class ReflowReaderViewModel(
             pendingThrottledTypography = null
             appPreferences.updateTypography(latest)
             val cur = appPreferences.state.value
-            lastSyncedAppearance = Triple(cur.theme, latest, cur.paginationMode)
+            val effective = resolveEffectiveReaderTheme(cur.theme, cur.followSystemDark, systemIsDark)
+            lastSyncedAppearance = Triple(effective, latest, cur.paginationMode)
             readerEngine.applyTypography(latest)
         }
     }
@@ -818,7 +875,8 @@ class ReflowReaderViewModel(
         val clamped = clampTypography(finalProfile)
         appPreferences.updateTypography(clamped)
         val cur = appPreferences.state.value
-        lastSyncedAppearance = Triple(cur.theme, clamped, cur.paginationMode)
+        val effective = resolveEffectiveReaderTheme(cur.theme, cur.followSystemDark, systemIsDark)
+        lastSyncedAppearance = Triple(effective, clamped, cur.paginationMode)
         viewModelScope.launch {
             readerEngine.applyTypography(clamped)
         }
@@ -831,7 +889,8 @@ class ReflowReaderViewModel(
         val clamped = clampTypography(profile)
         appPreferences.updateTypography(clamped)
         val cur = appPreferences.state.value
-        lastSyncedAppearance = Triple(cur.theme, clamped, cur.paginationMode)
+        val effective = resolveEffectiveReaderTheme(cur.theme, cur.followSystemDark, systemIsDark)
+        lastSyncedAppearance = Triple(effective, clamped, cur.paginationMode)
         viewModelScope.launch {
             readerEngine.applyTypography(clamped)
         }
@@ -840,10 +899,11 @@ class ReflowReaderViewModel(
     fun setPaginationMode(mode: PaginationMode) {
         appPreferences.setPaginationMode(mode)
         val cur = appPreferences.state.value
-        lastSyncedAppearance = Triple(cur.theme, cur.typography, mode)
+        val effective = resolveEffectiveReaderTheme(cur.theme, cur.followSystemDark, systemIsDark)
+        lastSyncedAppearance = Triple(effective, cur.typography, mode)
         surfaceController.setPaginationMode(mode)
         viewModelScope.launch {
-            readerEngine.applyAppearance(cur.theme, cur.typography, mode)
+            readerEngine.applyAppearance(effective, cur.typography, mode)
         }
     }
 
@@ -877,6 +937,7 @@ class ReflowReaderViewModel(
         val sel = _uiState.value.activeSelection ?: return
         viewModelScope.launch {
             readerEngine.saveAnnotation(workId, sel.anchor, colorToken, "")
+            refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 activeSelection = null,
                 showNoteComposerForSelection = false,
@@ -897,8 +958,10 @@ class ReflowReaderViewModel(
 
     fun saveSelectionNote(comment: String) {
         val sel = _uiState.value.activeSelection ?: return
+        val colorToken = AnnotationTokens.encode(_uiState.value.selectedHighlightStyle, "YELLOW")
         viewModelScope.launch {
-            readerEngine.saveAnnotation(workId, sel.anchor, "YELLOW", comment.trim())
+            readerEngine.saveAnnotation(workId, sel.anchor, colorToken, comment.trim())
+            refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 activeSelection = null,
                 showNoteComposerForSelection = false,

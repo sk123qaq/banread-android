@@ -243,8 +243,8 @@ class W22ReaderEngineAndBridgeTest {
         const hostListeners = {};
 
         class FakeOverlayer {
-            constructor() { this.hit = null; }
-            hitTest() { return this.hit; }
+            constructor() { this.hitValue = null; }
+            hitTest() { return this.hitValue == null ? [] : [this.hitValue, {}]; }
         }
 
         class FakeRenderer {
@@ -265,6 +265,8 @@ class W22ReaderEngineAndBridgeTest {
                 this.added = [];
                 this.cleared = 0;
                 this.searchImpl = null;
+                this.resolvedCfis = [];
+                this.resolveCFIResult = null;
                 createdView = this;
             }
             addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
@@ -275,6 +277,7 @@ class W22ReaderEngineAndBridgeTest {
             async addAnnotation(item) { this.added.push(item); }
             async deleteAnnotation() {}
             search(params) { return this.searchImpl(params); }
+            resolveCFI(cfi) { this.resolvedCfis.push(cfi); return this.resolveCFIResult; }
             clearSearch() { this.cleared += 1; }
             close() {}
             remove() {}
@@ -302,7 +305,10 @@ class W22ReaderEngineAndBridgeTest {
                 onAnnotationClicked: (p) => nativeCalls.push(['onAnnotationClicked', JSON.parse(p)]),
                 onSearchResults: (p) => nativeCalls.push(['onSearchResults', JSON.parse(p)]),
             },
-            Foliate: { Overlayer: { highlight: () => {}, underline: () => {}, squiggly: () => {} }, EPUB: class {} },
+            Foliate: {
+                Overlayer: { highlight: () => {}, underline: () => {}, squiggly: () => {} },
+                EPUB: class { constructor() {} async init() { return { sections: [] }; } },
+            },
         };
         sandbox.globalThis = sandbox;
         vm.runInNewContext(fs.readFileSync(${org.json.JSONObject.quote(bridgePath)}, 'utf8'), sandbox);
@@ -358,37 +364,77 @@ class W22ReaderEngineAndBridgeTest {
             ]);
             assert.deepStrictEqual(view.added.map((a) => a.noteId), ['note-1'], 'bookmarks never become highlights');
 
-            overlayer.hit = { value: 'epubcfi(/6/6!/4/2)' };
+            overlayer.hitValue = 'epubcfi(/6/6!/4/2)';
             tapDoc(body, 600, 300);
             const clicks = nativeCalls.filter((c) => c[0] === 'onAnnotationClicked');
             assert.strictEqual(clicks.length, 1, 'overlayer hit must raise annotation click');
             assert.strictEqual(clicks[0][1].noteId, 'note-1');
             assert.deepStrictEqual(zones().length, 3, 'annotation hit must not page');
-            overlayer.hit = null;
+
+            view.renderer.contents = [{ index: 0, doc: { querySelectorAll: () => [], addEventListener() {} }, overlayer }];
+            tapDoc(body, 600, 300);
+            assert.strictEqual(nativeCalls.filter((c) => c[0] === 'onAnnotationClicked').length, 1,
+                'overlayer of a different doc must be ignored');
+            view.renderer.contents = [{ index: 0, doc: fakeDoc, overlayer }];
+            assert.deepStrictEqual(zones().length, 4, 'unmatched doc tap falls through to tap zone');
+            overlayer.hitValue = null;
 
             bridge.updateStyles('body {}', 'VERTICAL_SCROLL', 24);
             tapDoc(body, 150, 300);
             tapDoc(body, 900, 300);
-            assert.deepStrictEqual(zones().length, 3, 'vertical scroll mode must reject edge paging');
+            assert.deepStrictEqual(zones().length, 4, 'vertical scroll mode must reject edge paging');
             tapDoc(body, 600, 300);
-            assert.deepStrictEqual(zones().length, 4, 'center tap still works in vertical scroll');
-            assert.strictEqual(zones()[3], 'CENTER');
+            assert.deepStrictEqual(zones().length, 5, 'center tap still works in vertical scroll');
+            assert.strictEqual(zones()[4], 'CENTER');
 
             bridge.updateStyles('body {}', 'SLIDE', 24);
+            view.resolveCFIResult = { index: 1 };
             view.searchImpl = async function* () {
-                yield { label: 'ch3', section: { current: 0 }, subitems: [{ cfi: 'epubcfi(/6/6!/4/6)', excerpt: { pre: '前文', match: '关键词', post: '后文' } }] };
+                yield { progress: 0.5 };
+                yield { label: '第四章', subitems: [{ cfi: 'epubcfi(/6/8!/4/6)', excerpt: { pre: '前文', match: '关键词', post: '后文' } }] };
+                yield 'done';
             };
             await bridge.searchInBook('关键词', 'req-1', 10);
             const results = nativeCalls.filter((c) => c[0] === 'onSearchResults').map((c) => c[1]);
             assert.strictEqual(results.length, 1);
             assert.strictEqual(results[0].requestId, 'req-1');
             assert.strictEqual(results[0].supported, true);
-            assert.strictEqual(results[0].results.length, 1);
+            assert.strictEqual(results[0].results.length, 1, 'progress and done items are skipped');
             assert.strictEqual(results[0].results[0].match, '关键词');
-            assert.strictEqual(results[0].results[0].ordinal, 3);
+            assert.strictEqual(results[0].results[0].chapterTitle, '第四章');
+            assert.deepStrictEqual(view.resolvedCfis, ['epubcfi(/6/8!/4/6)']);
+            assert.strictEqual(results[0].results[0].ordinal, 4, 'cfi fallback resolves real foliate sections');
+
+            let releaseSlow = null;
+            view.searchImpl = async function* () {
+                yield { progress: 0 };
+                await new Promise((resolve) => { releaseSlow = resolve; });
+                yield { label: '旧结果', subitems: [{ cfi: 'epubcfi(/6/6!/4/6)', excerpt: { match: '旧' } }] };
+            };
+            const slow = bridge.searchInBook('旧', 'req-slow', 10);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            view.searchImpl = async function* () {
+                yield { label: '新结果', subitems: [{ cfi: 'epubcfi(/6/8!/4/6)', excerpt: { match: '新' } }] };
+            };
+            await bridge.searchInBook('新', 'req-new', 10);
+            releaseSlow();
+            await slow;
+            const latest = nativeCalls.filter((c) => c[0] === 'onSearchResults').map((c) => c[1]);
+            assert.deepStrictEqual(latest.map((r) => r.requestId), ['req-1', 'req-new'],
+                'superseded search never notifies');
+
+            const blockEl = { nodeType: 1, style: {}, closest: (sel) => (sel === '[data-block-id]' ? blockEl : null) };
+            view.resolveCFIResult = { index: 0, anchor: () => ({ startContainer: blockEl }) };
+            await bridge.goToAnchor(JSON.stringify({ ordinal: 3, cfi: 'epubcfi(/6/6!/4/2)' }), 1600);
+            assert.ok(view.resolvedCfis.indexOf('epubcfi(/6/6!/4/2)') >= 0, 'pulse resolves via resolveCFI');
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            assert.strictEqual(blockEl.style.outline, '2px solid #F59E0B', 'cfi pulse outlines target block');
 
             await bridge.searchInBook('  ', 'req-2', 10);
-            const unsupported = nativeCalls.filter((c) => c[0] === 'onSearchResults').map((c) => c[1])[1];
+            const unsupported = nativeCalls.filter((c) => c[0] === 'onSearchResults')
+                .map((c) => c[1])
+                .find((r) => r.requestId === 'req-2');
+            assert.ok(unsupported, 'blank query still notifies');
             assert.strictEqual(unsupported.supported, false);
 
             bridge.clearSearch();
