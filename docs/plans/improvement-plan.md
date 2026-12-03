@@ -75,7 +75,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 |---|---|---|---|---|---|---|
 | `W1-1` | Wave 1 | P0 数据防丢与配置一致性修复（删原文件 / 双配置覆盖 / 备份崩溃 / 删书残留） | 无 | 2～3h | 无 | `[x] DONE (7667dab, 2026-12-03)` |
 | `W1-2` | Wave 1 | Room 数据库迁移安全加固（`exportSchema` / 去破坏性迁移 / 主键修复 / 级联删除） | 无 | 2～3h | 无 | `[x] DONE (f646769, 2026-12-03)` |
-| `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[x] DONE (24dea2d, 2026-12-03)` |
+| `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[x] DONE (c8abb4d, 2026-12-03)` |
 | `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[ ] TODO` |
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[ ] TODO` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
@@ -291,7 +291,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 ---
 
 #### [x] `W1-3` Activity 旋转重建、跨端路由与并发稳定性修复
-- **状态**：`[x] DONE` (24dea2d, 2026-12-03) ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
+- **状态**：`[x] DONE` (c8abb4d, 2026-12-03) ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
 - **要改的文件与内容**：
   - [x] 修复旋转/后台重建丢路由与黑屏：
     - `app/src/main/kotlin/app/banread/app/MainActivity.kt:211-232` 将 `backStack`（实现 `Parcelable` 路由表）与 `companionActivated` 改用 `rememberSaveable`；在 `BookDetailScreen`/`ReflowReaderScreen` 点击跳转增加防双击去重（`MainActivity.kt:272`、`BookDetailViewModel.kt:128-131`）。
@@ -309,7 +309,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 - **验收与测试**：
   - [x] 运行 `./formal/reader-session/run-tlc.sh` 全部配置通过（无违规状态）：`ReaderSession.cfg` 75 states generated / 11 distinct，`No error has been found`；`ReaderSessionCore.cfg` 5 / 2，`No error`；`ReaderSessionUnlocked.cfg` 按设计在 `SwitchGuardHoldsUntilLoad` 报违规（exit 12，负向对照）。
   - [x] 新增单元/Robolectric 测试验证：VLM 双模型路由、TaskRegistry 暂停重开竞争与快速完成不残留 running、旧 Job 无法改写重启后的槽位、`PdfiumPageAdapter` 并发开关与句柄关闭、Activity 重建后 `WebViewVizHost` 回调有效性、路由栈/双击去重与返回后重进、`DefaultReaderEngine` 批注锁与迁移、LAN 会话 TTL 清理、读者页首帧不重复 open 与重建 rehydrate、池化 WebView 延迟 retire 拦截与 Activity 上下文释放。
-  - [x] 跑通 `./gradlew :core-model:test testDebugUnitTest`：exit 0，275 tests / 0 failed / 0 skipped（含 `CommentHygieneGuardTest`）；`./gradlew :app:assembleDebug` exit 0。
+  - [x] 跑通 `./gradlew :core-model:test testDebugUnitTest`：exit 0，289 tests / 0 failed / 0 skipped（含 `CommentHygieneGuardTest`）；`./gradlew :app:assembleDebug` exit 0。
 
 ---
 
