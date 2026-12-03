@@ -81,7 +81,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
 | `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[ ] TODO` |
 | `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[ ] TODO` |
-| `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
+| `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[x] DONE (96de11e, 2026-12-03)` |
 | `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
 | `W2-5` | Wave 2 | 书架、详情页与多格式导入升级（排序进度与批量 / 详情三 Tab / `foliate-js` 解析 MOBI / TXT+MD / `ACTION_VIEW`） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-1` | `[ ] TODO` |
 | `W3-0` | Wave 3 | 🎨 **设置中心 / 同步 / 传书中心静态 HTML 原型设计与评审**（覆盖第 3 节 单元 6～8） | 🎨 **原型本身** | 2h | `W2-0` | `[ ] TODO` |
@@ -377,15 +377,16 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W2-3` PDF 阅读器体验追平与导入/识别修复
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：3～4h ｜ **依赖**：`W2-0`, `W2-1`, `W1-3`
+#### [x] `W2-3` PDF 阅读器体验追平与导入/识别修复
+- **状态**：`[x] DONE (96de11e, 2026-12-03)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：3～4h ｜ **依赖**：`W2-0`, `W2-1`, `W1-3`
 - **要改的文件与内容**：
-  - [ ] **真实渲染 adapter 已算出的视图能力**：`PdfReaderScreen.kt:234-340` 真实应用 `RenderedPdfPage.contentBox`（自动裁白边）、`invertColors`（暗色/夜墨/纯黑反色 `ColorMatrix` 滤镜）以及 `overlays` 批注/高亮绘制，并优化高倍率缩放时重绘清晰度。
-  - [ ] **沉浸 HUD 与手势修复**：替换三层常驻栏为点击切换沉浸 HUD，新增页码拖动滑块、点击页码直达跳转弹窗、书签、主题/夜间切换、左右滑动/点击翻页；修复横屏宽高比适配与 `panX`/`panY` 边界夹紧。
-  - [ ] **按拍板 #3 处理重排按钮与增强图问**：仅当 `WorkSummary.supportedModes` 真实包含 `REFLOWABLE` 时显示「切换流式重排」，纯本地 PDF 隐藏；框选图问 Sheet 补齐多轮追问、复制与存为本书笔记；渲染失败显示错误态与重试按钮。
-  - [ ] **PDF 导入与详情打通**：`MainActivity.kt:324-327` 不再跳过详情页；`BookshelfViewModel.kt:88-109` 透传 SAF `DISPLAY_NAME` 解决 PDF 标题变成 `msf%3A...` 的问题；改进 `LocalBookInspector.kt:1220-1236` `probeIsScannedPdf()`（借助 `PdfRenderer`/流解析替代仅扫前 2MB ASCII）。
+  - [x] **真实渲染 adapter 已算出的视图能力**：`PdfReaderScreen.kt:234-340` 真实应用 `RenderedPdfPage.contentBox`（自动裁白边）、`invertColors`（暗色/夜墨/纯黑反色 `ColorMatrix` 滤镜）以及 `overlays` 批注/高亮绘制，并优化高倍率缩放时重绘清晰度。
+  - [x] **沉浸 HUD 与手势修复**：替换三层常驻栏为点击切换沉浸 HUD，新增页码拖动滑块、点击页码直达跳转弹窗、书签、主题/夜间切换、左右滑动/点击翻页；修复横屏宽高比适配与 `panX`/`panY` 边界夹紧。
+  - [x] **按拍板 #3 处理重排按钮与增强图问**：仅当 `WorkSummary.supportedModes` 真实包含 `REFLOWABLE` 时显示「切换流式重排」，纯本地 PDF 隐藏；框选图问 Sheet 补齐多轮追问、复制与存为本书笔记；渲染失败显示错误态与重试按钮。
+  - [x] **PDF 导入与详情打通**：`MainActivity.kt:324-327` 不再跳过详情页；`BookshelfViewModel.kt:88-109` 透传 SAF `DISPLAY_NAME` 解决 PDF 标题变成 `msf%3A...` 的问题；改进 `LocalBookInspector.kt:1220-1236` `probeIsScannedPdf()`（借助 `PdfRenderer`/流解析替代仅扫前 2MB ASCII）。
 - **验收与测试**：
-  - [ ] 新增 `PdfReaderViewModel` / `PdfiumPageAdapter` / 导入标题与扫描版识别测试；真机/模拟器核验夜间反色与自动裁白边截图；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - [x] 新增 `PdfReaderViewModel` / `PdfiumPageAdapter` / 导入标题与扫描版识别测试；真机/模拟器核验夜间反色与自动裁白边截图；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+    - 实测（2026-12-03）：`./gradlew :core-model:test testDebugUnitTest` 372 tests / 0 failed / 0 skipped（含 CommentHygieneGuardTest、PdfReaderW23Test、PdfImportAndScanDetectionTest、PdfiumPageAdapterTest）；`:app:lintDebug` 0 errors；`:app:assembleDebug` 与 `:app:assembleRelease -Pbanread.allowUnsignedRelease=true` 均通过；模拟器 `banread-verify` 实测导入 `w23-verify-sample.pdf` 标题为 `w23-verify-sample`、纯 PDF 进入详情页、裁白边/夜间反色/跳页/书签截图留证，`annotations` 写入 `BOOKMARK`、`reading_progress` 推进到 `PDF_FIXED` 第 2 页。
 
 ---
 
