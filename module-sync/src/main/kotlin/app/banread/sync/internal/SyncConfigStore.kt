@@ -8,7 +8,13 @@ import app.banread.sync.WebDavConfig
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 @Serializable
 internal data class PersistedSyncConfig(
@@ -26,7 +32,7 @@ internal class SyncConfigStore(
     private val configFile: File,
     initialDeviceId: DeviceId? = null,
 ) {
-    private val lock = Any()
+    private val rwLock = ReentrantReadWriteLock()
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -54,10 +60,10 @@ internal class SyncConfigStore(
         return config
     }
 
-    fun read(): PersistedSyncConfig = synchronized(lock) { cached }
+    fun read(): PersistedSyncConfig = rwLock.read { cached }
 
     fun update(transform: (PersistedSyncConfig) -> PersistedSyncConfig): PersistedSyncConfig =
-        synchronized(lock) {
+        rwLock.write {
             val next = transform(cached)
             cached = next
             writeAtomic(next)
@@ -75,8 +81,15 @@ internal class SyncConfigStore(
         configFile.parentFile?.mkdirs()
         val tmp = File(configFile.parentFile, "${configFile.name}.tmp.${UUID.randomUUID().toString().take(8)}")
         tmp.writeText(json.encodeToString(PersistedSyncConfig.serializer(), cfg), Charsets.UTF_8)
-        if (!tmp.renameTo(configFile)) {
-            configFile.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
+        runCatching {
+            Files.move(
+                tmp.toPath(),
+                configFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        }.getOrElse {
+            tmp.copyTo(configFile, overwrite = true)
             tmp.delete()
         }
     }
@@ -86,5 +99,18 @@ internal class SyncConfigStore(
         const val ALIAS_WEBDAV_SECRET = "sync:cloud:webdav_secret"
         const val ALIAS_S3R2_SECRET = "sync:cloud:s3r2_secret_key"
         const val ALIAS_R2_RELAY_TOKEN = "sync:share:r2_relay_token"
+
+        private val instances = ConcurrentHashMap<String, SyncConfigStore>()
+
+        fun shared(configFile: File, initialDeviceId: DeviceId? = null): SyncConfigStore {
+            val key = runCatching { configFile.canonicalFile.path }.getOrElse { configFile.absolutePath }
+            return instances.compute(key) { _, existing ->
+                if (existing != null && configFile.isFile) {
+                    existing
+                } else {
+                    SyncConfigStore(configFile, initialDeviceId)
+                }
+            }!!
+        }
     }
 }

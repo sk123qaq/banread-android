@@ -64,6 +64,12 @@ internal class RoomCompanionEngine(
         }
     }
 
+    override suspend fun deleteWorkData(workId: WorkId) {
+        withContext(Dispatchers.IO) {
+            dao.deleteAllForWork(workId.raw)
+        }
+    }
+
     override suspend fun recommendedTools(workId: WorkId): ProfileToolbox {
         val (profileId, subKind) = resolveWorkProfile(workId)
         val profile = profileRegistry.profileById(profileId)

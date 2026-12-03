@@ -114,6 +114,7 @@ interface ReaderEngine {
     suspend fun mergeRemoteAnnotations(workId: WorkId, entries: List<NoteLogEntry>): Int = 0
     suspend fun deleteAnnotation(workId: WorkId, noteId: String) {}
     suspend fun migrateWorkState(fromWorkId: WorkId, toWorkId: WorkId) {}
+    suspend fun deleteWorkState(workId: WorkId) {}
 }
 
 interface BookRendererPort {
@@ -191,6 +192,7 @@ interface CompanionEngine {
         workId: WorkId,
         ordinal: ChapterOrdinal,
     ): List<CompanionBlockPin> = emptyList()
+    suspend fun deleteWorkData(workId: WorkId) {}
 }
 
 /** A tool result pinned under a paragraph, with the passage the result answered. */
@@ -421,6 +423,7 @@ interface SyncCoordinator {
         queryText: String,
         sourcePassage: String?,
     ): Result<List<CrossBookHit>>
+    suspend fun purgeWorkSyncState(workId: WorkId) {}
 }
 
 interface DesktopBridgePort {

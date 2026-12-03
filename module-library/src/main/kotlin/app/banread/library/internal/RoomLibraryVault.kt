@@ -74,6 +74,9 @@ internal class RoomLibraryVault private constructor(
     override suspend fun ingestStudyPack(zipUriOrFile: String): Result<ImportedWork> = withContext(Dispatchers.IO) {
         val tempDir = File(filesRoot, "tmp/ingest_${UUID.randomUUID()}").apply { mkdirs() }
         val tempZip = File(tempDir, "pack.bcbook")
+        var rollbackWorkId: String? = null
+        var rollbackPackFile: File? = null
+        var persisted = false
         try {
             copySourceToFile(zipUriOrFile, tempZip)
             val unpackDir = File(tempDir, "unpacked")
@@ -98,6 +101,11 @@ internal class RoomLibraryVault private constructor(
 
             val booksDir = File(filesRoot, "books").apply { mkdirs() }
             val storedPackFile = File(booksDir, "${manifest.uid.raw}.bcbook")
+            val hadExistingSameId = existing?.workId == manifest.uid.raw || dao.findWorkById(manifest.uid.raw) != null
+            if (!hadExistingSameId && !storedPackFile.exists()) {
+                rollbackWorkId = manifest.uid.raw
+                rollbackPackFile = storedPackFile
+            }
             tempZip.copyTo(storedPackFile, overwrite = true)
 
             val (workEntity, supersededWorkId) = compileAndPersistBcBook(
@@ -107,6 +115,7 @@ internal class RoomLibraryVault private constructor(
                 existingWork = existing,
                 isRecompile = false,
             )
+            persisted = true
 
             Result.success(workEntity.toImportedWork(supersededWorkId = supersededWorkId?.let(::WorkId)))
         } catch (ex: CancellationException) {
@@ -120,6 +129,9 @@ internal class RoomLibraryVault private constructor(
                 ),
             )
         } finally {
+            if (!persisted && rollbackWorkId != null) {
+                deleteWorkFilesOnDisk(rollbackWorkId, rollbackPackFile?.absolutePath)
+            }
             tempDir.deleteRecursively()
         }
     }
@@ -127,12 +139,16 @@ internal class RoomLibraryVault private constructor(
     override suspend fun importLocalBook(sourceUri: String): Result<ImportedWork> = withContext(Dispatchers.IO) {
         val tempDir = File(filesRoot, "tmp/import_${UUID.randomUUID()}").apply { mkdirs() }
         val tempFile = File(tempDir, "book.bin")
+        var rollbackWorkId: String? = null
+        var rollbackBookFile: File? = null
+        var persisted = false
         try {
             copySourceToFile(sourceUri, tempFile)
             val sourceHash = BookSourceHash(TextSanitizer.sha256Hex(tempFile))
 
             dao.findWorkBySourceHash(sourceHash.sha256Hex)?.let { existing ->
                 val upgraded = ensureWorkCompiledUpToDate(existing, fallbackSourceFile = tempFile)
+                persisted = true
                 return@withContext Result.success(upgraded.toImportedWork())
             }
 
@@ -154,6 +170,11 @@ internal class RoomLibraryVault private constructor(
             when (format) {
                 DetectedFormat.EPUB -> {
                     val destFile = File(booksDir, "${workId.raw}.epub")
+                    val hadExisting = dao.findWorkById(workId.raw) != null || destFile.exists()
+                    if (!hadExisting) {
+                        rollbackWorkId = workId.raw
+                        rollbackBookFile = destFile
+                    }
                     tempFile.copyTo(destFile, overwrite = true)
                     val workEntity = compileAndPersistEpub(
                         workIdRaw = workId.raw,
@@ -161,6 +182,7 @@ internal class RoomLibraryVault private constructor(
                         epubFile = destFile,
                         existingWork = null,
                     )
+                    persisted = true
                     Result.success(workEntity.toImportedWork())
                 }
 
@@ -168,6 +190,11 @@ internal class RoomLibraryVault private constructor(
                     val parsed = LocalBookInspector.inspectAndParseMobi(tempFile)
                     val ext = if (parsed.formatName == "AZW3") "azw3" else "mobi"
                     val destFile = File(booksDir, "${workId.raw}.$ext")
+                    val hadExisting = dao.findWorkById(workId.raw) != null || destFile.exists()
+                    if (!hadExisting) {
+                        rollbackWorkId = workId.raw
+                        rollbackBookFile = destFile
+                    }
                     tempFile.copyTo(destFile, overwrite = true)
 
                     val resolvedProfile = resolveProfileSmart(parsed.subjects)
@@ -237,11 +264,17 @@ internal class RoomLibraryVault private constructor(
                     )
                     val (chapterEntities, blockEntities) = toRoomEntities(workId.raw, finalized)
                     dao.replaceWorkTree(workEntity, chapterEntities, blockEntities, fnResolution.entities)
+                    persisted = true
                     Result.success(workEntity.toImportedWork())
                 }
 
                 DetectedFormat.PDF -> {
                     val destFile = File(booksDir, "${workId.raw}.pdf")
+                    val hadExisting = dao.findWorkById(workId.raw) != null || destFile.exists()
+                    if (!hadExisting) {
+                        rollbackWorkId = workId.raw
+                        rollbackBookFile = destFile
+                    }
                     tempFile.copyTo(destFile, overwrite = true)
                     val isScanned = LocalBookInspector.probeIsScannedPdf(destFile)
                     val title = guessTitleFromUri(sourceUri).ifBlank { workId.raw }
@@ -289,6 +322,7 @@ internal class RoomLibraryVault private constructor(
                         virtualSplitParentOrdinal = null,
                     )
                     dao.replaceWorkTree(workEntity, listOf(pdfStubChapter), emptyList(), emptyList())
+                    persisted = true
                     Result.success(workEntity.toImportedWork())
                 }
 
@@ -307,6 +341,9 @@ internal class RoomLibraryVault private constructor(
                 ),
             )
         } finally {
+            if (!persisted && rollbackWorkId != null) {
+                deleteWorkFilesOnDisk(rollbackWorkId, rollbackBookFile?.absolutePath)
+            }
             tempDir.deleteRecursively()
         }
     }

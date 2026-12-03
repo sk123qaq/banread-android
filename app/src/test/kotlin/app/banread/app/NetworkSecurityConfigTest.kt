@@ -39,6 +39,36 @@ class NetworkSecurityConfigTest {
         )
     }
 
+    @Test
+    fun `manifest binds backup_rules and data_extraction_rules excluding BYOK keystore vault`() {
+        val manifestFile = resolveAppFile("src/main/AndroidManifest.xml")
+        val backupRulesFile = resolveAppFile("src/main/res/xml/backup_rules.xml")
+        val extractionRulesFile = resolveAppFile("src/main/res/xml/data_extraction_rules.xml")
+
+        assertTrue(backupRulesFile.isFile)
+        assertTrue(extractionRulesFile.isFile)
+
+        val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val manifestDoc = dbf.newDocumentBuilder().parse(manifestFile)
+        val appEl = manifestDoc.getElementsByTagName("application").item(0) as Element
+        assertEquals(
+            "@xml/backup_rules",
+            appEl.getAttributeNS("http://schemas.android.com/apk/res/android", "fullBackupContent"),
+        )
+        assertEquals(
+            "@xml/data_extraction_rules",
+            appEl.getAttributeNS("http://schemas.android.com/apk/res/android", "dataExtractionRules"),
+        )
+
+        val backupXml = backupRulesFile.readText(Charsets.UTF_8)
+        assertTrue(backupXml.contains("banread_byok_prefs.xml"))
+        assertTrue(backupXml.contains("banread_byok_vault"))
+
+        val extractionXml = extractionRulesFile.readText(Charsets.UTF_8)
+        assertTrue(extractionXml.contains("banread_byok_prefs.xml"))
+        assertTrue(extractionXml.contains("banread_byok_vault"))
+    }
+
     private fun resolveAppFile(relativeToApp: String): File {
         val direct = File(relativeToApp)
         if (direct.isFile) return direct

@@ -64,6 +64,9 @@ class DefaultSyncCoordinator internal constructor(
         encodeDefaults = false
     }
 
+    internal val sharedConfigStore: SyncConfigStore
+        get() = configStore
+
     fun currentDeviceId(): DeviceId = configStore.currentDeviceId()
 
     suspend fun getSyncStatus(): SyncStatusSnapshot {
@@ -188,7 +191,11 @@ class DefaultSyncCoordinator internal constructor(
                 moveFileAtomically(partFile, finalFile)
                 etagFile.delete()
 
-                val imported = libraryVault.ingestStudyPack(finalFile.absolutePath).getOrThrow()
+                val imported = try {
+                    libraryVault.ingestStudyPack(finalFile.absolutePath).getOrThrow()
+                } finally {
+                    finalFile.delete()
+                }
 
                 val cacheDir = File(filesRoot, "study_packs/${imported.workId.raw}/companion_cache")
                 val comp = companionEngineProvider()
@@ -440,6 +447,17 @@ class DefaultSyncCoordinator internal constructor(
     suspend fun deleteAnnotationAndQueueSync(workId: WorkId, noteId: String) {
         readerEngine.deleteAnnotation(workId, noteId)
         scheduleWorkSync(workId)
+    }
+
+    override suspend fun purgeWorkSyncState(workId: WorkId) = withContext(ioDispatcher) {
+        pendingQueue.removeByWorkId(workId)
+        val downloadsDir = File(filesRoot, "sync/downloads")
+        if (downloadsDir.isDirectory) {
+            File(downloadsDir, "${workId.raw}.bcbook").delete()
+            File(downloadsDir, "${workId.raw}.bcbook.part").delete()
+            File(downloadsDir, "${workId.raw}.bcbook.part.etag").delete()
+        }
+        Unit
     }
 
     private fun resolveStateSyncPort(): StateSyncPort? {

@@ -39,7 +39,7 @@ object SyncCoordinatorFactory {
     ): DefaultSyncCoordinator {
         val appContext = context.applicationContext ?: context
         val syncDir = File(filesRoot, "sync").apply { mkdirs() }
-        val configStore = SyncConfigStore(File(syncDir, "sync_config.json"), deviceId)
+        val configStore = SyncConfigStore.shared(File(syncDir, "sync_config.json"), deviceId)
         val pendingQueue = PendingSyncQueue(File(syncDir, "pending_ops.json"))
         return DefaultSyncCoordinator(
             filesRoot = filesRoot,
@@ -64,10 +64,12 @@ object SyncCoordinatorFactory {
         secretVault: SecretVaultPort,
         deviceId: DeviceId? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        syncCoordinator: DefaultSyncCoordinator? = null,
     ): ShareCoordinator {
         val appContext = context?.applicationContext ?: context
         val syncDir = File(filesRoot, "sync").apply { mkdirs() }
-        val configStore = SyncConfigStore(File(syncDir, "sync_config.json"), deviceId)
+        val configStore = syncCoordinator?.sharedConfigStore
+            ?: SyncConfigStore.shared(File(syncDir, "sync_config.json"), deviceId)
         return ShareCoordinator(
             context = appContext,
             filesRoot = filesRoot,
@@ -92,7 +94,7 @@ object SyncCoordinatorFactory {
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): DefaultSyncCoordinator {
         val syncDir = File(filesRoot, "sync_${deviceId.raw}").apply { mkdirs() }
-        val configStore = SyncConfigStore(File(syncDir, "sync_config.json"), deviceId)
+        val configStore = SyncConfigStore.shared(File(syncDir, "sync_config.json"), deviceId)
         val pendingQueue = PendingSyncQueue(File(syncDir, "pending_ops.json"))
         return DefaultSyncCoordinator(
             filesRoot = filesRoot,

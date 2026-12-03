@@ -152,6 +152,22 @@ internal interface CompanionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQaTurn(turn: QaThreadEntity)
 
+    @Query("DELETE FROM companion_results WHERE workId = :workId")
+    suspend fun deleteResultsForWork(workId: String)
+
+    @Query("DELETE FROM chapter_digests WHERE workId = :workId")
+    suspend fun deleteDigestsForWork(workId: String)
+
+    @Query("DELETE FROM qa_threads WHERE workId = :workId")
+    suspend fun deleteQaTurnsForWork(workId: String)
+
+    @Transaction
+    suspend fun deleteAllForWork(workId: String) {
+        deleteResultsForWork(workId)
+        deleteDigestsForWork(workId)
+        deleteQaTurnsForWork(workId)
+    }
+
     companion object {
         const val MAX_L3_CACHE_BYTES = 200L * 1024L * 1024L
     }
