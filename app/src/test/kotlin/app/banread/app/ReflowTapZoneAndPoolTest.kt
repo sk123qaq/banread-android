@@ -337,4 +337,200 @@ class ReflowTapZoneAndPoolTest {
 
         adapter.destroyPooledWebView()
     }
+
+    @Test
+    fun `releaseToPool inside guard window cancels pending page turn`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val filesRoot = tempFolder.newFolder("release_during_guard_files")
+        val adapter = FoliateWebAdapter(activity, filesRoot)
+        val tapSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+
+        var nowMs = 1_000L
+        var prevCount = 0
+        var nextCount = 0
+
+        val webView = adapter.acquireWebView(activity)
+        container.addView(webView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        webView.left = 0
+        webView.top = 0
+        webView.right = 1080
+        webView.bottom = 2000
+        webView.setOnTouchListener(
+            ReaderTapZoneTouchListener(
+                tapSlopPx = tapSlop,
+                hasOverlayActive = { false },
+                onPrevPage = { prevCount++ },
+                onNextPage = { nextCount++ },
+                onTapCenterZone = {},
+                clockMs = { nowMs },
+            ),
+        )
+        Shadows.shadowOf(webView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+
+        fun tap(x: Float, y: Float) {
+            val downAt = nowMs
+            val down = MotionEvent.obtain(downAt, downAt, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            webView.dispatchTouchEvent(down)
+            down.recycle()
+            nowMs += 60L
+            val up = MotionEvent.obtain(downAt, nowMs, MotionEvent.ACTION_UP, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            webView.dispatchTouchEvent(up)
+            up.recycle()
+        }
+
+        // Tap left edge, then detach via releaseToPool before 120ms elapses.
+        tap(150f, 1200f)
+        adapter.releaseToPool(webView)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
+        assertEquals("releaseToPool inside guard window must cancel prev page turn", 0, prevCount)
+
+        // Re-attach, tap right edge, then detach via releaseToPool before 120ms elapses.
+        val reacquired = adapter.acquireWebView(activity)
+        container.addView(reacquired, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        reacquired.left = 0
+        reacquired.top = 0
+        reacquired.right = 1080
+        reacquired.bottom = 2000
+        reacquired.setOnTouchListener(
+            ReaderTapZoneTouchListener(
+                tapSlopPx = tapSlop,
+                hasOverlayActive = { false },
+                onPrevPage = { prevCount++ },
+                onNextPage = { nextCount++ },
+                onTapCenterZone = {},
+                clockMs = { nowMs },
+            ),
+        )
+        Shadows.shadowOf(reacquired).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+        tap(950f, 1200f)
+        adapter.releaseToPool(reacquired)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
+        assertEquals("releaseToPool inside guard window must cancel next page turn", 0, nextCount)
+
+        adapter.destroyPooledWebView()
+    }
+
+    @Test
+    fun `hasOverlayActive becoming true inside guard window cancels pending page turn`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val filesRoot = tempFolder.newFolder("overlay_active_during_guard_files")
+        val adapter = FoliateWebAdapter(activity, filesRoot)
+        val tapSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+
+        var nowMs = 1_000L
+        var prevCount = 0
+        var overlayActive = false
+
+        val webView = adapter.acquireWebView(activity)
+        container.addView(webView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        webView.left = 0
+        webView.top = 0
+        webView.right = 1080
+        webView.bottom = 2000
+        webView.setOnTouchListener(
+            ReaderTapZoneTouchListener(
+                tapSlopPx = tapSlop,
+                hasOverlayActive = { overlayActive },
+                onPrevPage = { prevCount++ },
+                onNextPage = {},
+                onTapCenterZone = {},
+                clockMs = { nowMs },
+            ),
+        )
+        Shadows.shadowOf(webView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+
+        val downAt = nowMs
+        val down = MotionEvent.obtain(downAt, downAt, MotionEvent.ACTION_DOWN, 150f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        webView.dispatchTouchEvent(down)
+        down.recycle()
+        nowMs += 60L
+        val up = MotionEvent.obtain(downAt, nowMs, MotionEvent.ACTION_UP, 150f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        webView.dispatchTouchEvent(up)
+        up.recycle()
+
+        // Overlay opens (e.g. footnote popover, selection menu, or sheet) inside the 120ms guard window.
+        overlayActive = true
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
+        assertEquals("hasOverlayActive becoming true inside guard window must cancel page turn", 0, prevCount)
+
+        adapter.destroyPooledWebView()
+    }
+
+    @Test
+    fun `cancelPendingPageTurns with immediate pool reacquire within guard window cancels stale page turn`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val filesRoot = tempFolder.newFolder("cancel_and_reacquire_files")
+        val adapter = FoliateWebAdapter(activity, filesRoot)
+        val tapSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+
+        var nowMs = 1_000L
+        var oldPrevCount = 0
+
+        val webView = adapter.acquireWebView(activity)
+        container.addView(webView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        webView.left = 0
+        webView.top = 0
+        webView.right = 1080
+        webView.bottom = 2000
+        val oldListener = ReaderTapZoneTouchListener(
+            tapSlopPx = tapSlop,
+            hasOverlayActive = { false },
+            onPrevPage = { oldPrevCount++ },
+            onNextPage = {},
+            onTapCenterZone = {},
+            clockMs = { nowMs },
+        )
+        webView.setOnTouchListener(oldListener)
+        Shadows.shadowOf(webView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+
+        val downAt = nowMs
+        val down = MotionEvent.obtain(downAt, downAt, MotionEvent.ACTION_DOWN, 150f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        webView.dispatchTouchEvent(down)
+        down.recycle()
+        nowMs += 60L
+        val up = MotionEvent.obtain(downAt, nowMs, MotionEvent.ACTION_UP, 150f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        webView.dispatchTouchEvent(up)
+        up.recycle()
+
+        // Cancel pending turns, release to pool, and immediately re-acquire & re-attach within 120ms.
+        oldListener.cancelPendingPageTurns(webView)
+        adapter.releaseToPool(webView)
+        val reacquired = adapter.acquireWebView(activity)
+        assertSame(webView, reacquired)
+        container.addView(reacquired, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
+        assertEquals("stale page turn from old listener must stay cancelled after immediate re-attach", 0, oldPrevCount)
+
+        adapter.destroyPooledWebView()
+    }
 }

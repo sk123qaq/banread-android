@@ -183,6 +183,11 @@ fun ReflowReaderScreen(
                 overlayTouchedSince = { foliateWebAdapter.overlayTouchedSince(it) },
             )
         }
+        DisposableEffect(tapListener) {
+            onDispose {
+                readerWebViewRef.get()?.let(tapListener::cancelPendingPageTurns)
+            }
+        }
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -202,6 +207,7 @@ fun ReflowReaderScreen(
             },
             onRelease = {
                 readerWebViewRef.getAndSet(null)?.let { webView ->
+                    tapListener.cancelPendingPageTurns(webView)
                     foliateWebAdapter.releaseToPool(webView)
                 }
             },
@@ -822,6 +828,13 @@ internal class ReaderTapZoneTouchListener(
     private var downX = 0f
     private var downY = 0f
     private var downTimeMs = 0L
+    private val pendingPageTurns = mutableSetOf<Runnable>()
+
+    fun cancelPendingPageTurns(view: View) {
+        val pending = pendingPageTurns.toList()
+        pendingPageTurns.clear()
+        pending.forEach { view.removeCallbacks(it) }
+    }
 
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -860,9 +873,18 @@ internal class ReaderTapZoneTouchListener(
                     // 这期间上报了浮层触摸就作废本次翻页，避免 chip 点击既开伴读又翻页。
                     // 取快照：窗口内新的 ACTION_DOWN 会改写 downTimeMs，不能污染本次判定。
                     val downTimeAtUpMs = downTimeMs
-                    view.postDelayed({
-                        if (!overlayTouchedSince(downTimeAtUpMs)) pageTurn()
-                    }, overlayGuardMs)
+                    val runnable = object : Runnable {
+                        override fun run() {
+                            if (!pendingPageTurns.remove(this)) return
+                            if (!view.isAttachedToWindow) return
+                            if (hasOverlayActive()) return
+                            if (!overlayTouchedSince(downTimeAtUpMs)) pageTurn()
+                        }
+                    }
+                    pendingPageTurns.add(runnable)
+                    if (!view.postDelayed(runnable, overlayGuardMs)) {
+                        pendingPageTurns.remove(runnable)
+                    }
                 }
             }
         }
