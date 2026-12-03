@@ -35,13 +35,24 @@ internal object LocalBookInspector {
     private val KFX_MAGIC = byteArrayOf(0xEA.toByte(), 'D'.code.toByte(), 'R'.code.toByte(), 'M'.code.toByte(), 'I'.code.toByte(), 'O'.code.toByte(), 'N'.code.toByte(), 0xEE.toByte())
     private val PDF_MAGIC = "%PDF-".toByteArray(Charsets.US_ASCII)
 
-    fun safeUnpackZip(zipFile: File, destRoot: File) {
+    fun safeUnpackZip(
+        zipFile: File,
+        destRoot: File,
+        maxEntries: Int = MAX_ZIP_ENTRIES,
+        maxTotalUncompressedBytes: Long = MAX_ZIP_UNCOMPRESSED_BYTES,
+        maxSingleEntryBytes: Long = MAX_ZIP_SINGLE_ENTRY_BYTES,
+    ) {
         destRoot.mkdirs()
         val destCanonical = destRoot.canonicalFile.toPath()
+        var entryCount = 0
+        var totalBytes = 0L
         ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
             while (entry != null) {
                 val entryName = entry.name
+                if (++entryCount > maxEntries) {
+                    throw archiveLimitFailure("entry count exceeds $maxEntries")
+                }
                 if (entryName.startsWith("/") || entryName.startsWith("\\") || entryName.contains("..")) {
                     val candidate = File(destRoot, entryName).canonicalFile.toPath()
                     if (!candidate.startsWith(destCanonical) || candidate == destCanonical) {
@@ -61,8 +72,27 @@ internal object LocalBookInspector {
                     targetFile.mkdirs()
                 } else {
                     targetFile.parentFile?.mkdirs()
-                    targetFile.outputStream().buffered().use { out ->
-                        zis.copyTo(out)
+                    var entryBytes = 0L
+                    try {
+                        targetFile.outputStream().buffered().use { out ->
+                            val buffer = ByteArray(16 * 1024)
+                            while (true) {
+                                val read = zis.read(buffer)
+                                if (read <= 0) break
+                                entryBytes += read
+                                totalBytes += read
+                                if (entryBytes > maxSingleEntryBytes) {
+                                    throw archiveLimitFailure("entry size exceeds $maxSingleEntryBytes bytes ($entryName)")
+                                }
+                                if (totalBytes > maxTotalUncompressedBytes) {
+                                    throw archiveLimitFailure("total size exceeds $maxTotalUncompressedBytes bytes")
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                    } catch (ex: Throwable) {
+                        targetFile.delete()
+                        throw ex
                     }
                 }
                 zis.closeEntry()
@@ -122,9 +152,21 @@ internal object LocalBookInspector {
         val cover: ExtractedEpubCover? = null,
     )
 
-    fun parseEpub(epubFile: File): ParsedEpubBook {
+    fun parseEpub(
+        epubFile: File,
+        maxImageBytes: Long = MAX_EPUB_SINGLE_IMAGE_BYTES,
+        maxTotalImageBytes: Long = MAX_EPUB_TOTAL_IMAGE_BYTES,
+        maxImageCount: Int = MAX_EPUB_IMAGE_COUNT,
+    ): ParsedEpubBook {
         ZipFile(epubFile).use { zip ->
-            val entries = zip.entries().asSequence().toList()
+            val entries = mutableListOf<ZipEntry>()
+            val zipEntries = zip.entries()
+            while (zipEntries.hasMoreElements()) {
+                if (entries.size >= MAX_ZIP_ENTRIES) {
+                    throw archiveLimitFailure("entry count exceeds $MAX_ZIP_ENTRIES")
+                }
+                entries += zipEntries.nextElement()
+            }
             val entryMap = linkedMapOf<String, ZipEntry>()
             for (e in entries) {
                 val normalized = e.name.trimStart('/')
@@ -135,8 +177,9 @@ internal object LocalBookInspector {
             }
 
             entryMap["META-INF/encryption.xml"]?.let { encEntry ->
-                val encXml = zip.getInputStream(encEntry).readBytes().toString(Charsets.UTF_8)
-                checkEpubEncryptionXml(encXml)
+                val encBytes = readBoundedBytes(zip.getInputStream(encEntry), MAX_EPUB_METADATA_BYTES)
+                    ?: throw archiveLimitFailure("META-INF/encryption.xml")
+                checkEpubEncryptionXml(encBytes.toString(Charsets.UTF_8))
             }
             if ("META-INF/rights.xml" in entryMap) {
                 throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("EPUB contains DRM rights.xml"))
@@ -144,13 +187,17 @@ internal object LocalBookInspector {
 
             val containerEntry = entryMap["META-INF/container.xml"]
                 ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Invalid EPUB: missing META-INF/container.xml"))
-            val opfPath = parseContainerOpfPath(zip.getInputStream(containerEntry))
+            val containerBytes = readBoundedBytes(zip.getInputStream(containerEntry), MAX_EPUB_METADATA_BYTES)
+                ?: throw archiveLimitFailure("META-INF/container.xml")
+            val opfPath = parseContainerOpfPath(ByteArrayInputStream(containerBytes))
                 ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Invalid EPUB: missing OPF rootfile"))
 
             val opfEntry = entryMap[opfPath]
                 ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Invalid EPUB: missing OPF at $opfPath"))
             val opfDir = opfPath.substringBeforeLast('/', "")
-            val opf = parseOpf(zip.getInputStream(opfEntry))
+            val opfBytes = readBoundedBytes(zip.getInputStream(opfEntry), MAX_EPUB_METADATA_BYTES)
+                ?: throw archiveLimitFailure("OPF package document")
+            val opf = parseOpf(ByteArrayInputStream(opfBytes))
 
             val navHref = opf.manifestById.values.firstOrNull { item ->
                 item.properties.split(Regex("\\s+")).any { it == "nav" }
@@ -176,8 +223,22 @@ internal object LocalBookInspector {
             }
 
             val images = linkedMapOf<String, ByteArray>()
+            var totalImageBytes = 0L
             for ((path, entry) in entryMap) {
                 if (!entry.isDirectory && isImagePath(path)) {
+                    if (images.size >= maxImageCount) {
+                        throw archiveLimitFailure("image count exceeds $maxImageCount")
+                    }
+                    val remainingImageBudget = maxTotalImageBytes - totalImageBytes
+                    if (remainingImageBudget <= 0L) {
+                        throw archiveLimitFailure("total image size exceeds $maxTotalImageBytes bytes")
+                    }
+                    val imageBytes = readBoundedBytes(zip.getInputStream(entry), minOf(maxImageBytes, remainingImageBudget))
+                        ?: throw archiveLimitFailure("image size exceeds $maxImageBytes bytes ($path)")
+                    totalImageBytes += imageBytes.size
+                    if (totalImageBytes > maxTotalImageBytes) {
+                        throw archiveLimitFailure("total image size exceeds $maxTotalImageBytes bytes")
+                    }
                     val relName = if (opfDir.isNotEmpty() && path.startsWith("$opfDir/")) {
                         path.removePrefix("$opfDir/")
                     } else {
@@ -186,7 +247,7 @@ internal object LocalBookInspector {
                     val cleanRel = relName.trimStart('/').let {
                         if (it.startsWith("images/")) it else "images/$it"
                     }
-                    images[cleanRel] = zip.getInputStream(entry).readBytes()
+                    images[cleanRel] = imageBytes
                 }
             }
 
@@ -213,7 +274,8 @@ internal object LocalBookInspector {
             spineItems.forEach { item ->
                 val resolvedPath = resolveRelativePath(opfDir, item.href)
                 val entry = entryMap[resolvedPath] ?: entryMap[item.href] ?: return@forEach
-                val rawBytes = zip.getInputStream(entry).readBytes()
+                val rawBytes = readBoundedBytes(zip.getInputStream(entry), MAX_EPUB_CHAPTER_BYTES)
+                    ?: throw archiveLimitFailure("chapter size exceeds $MAX_EPUB_CHAPTER_BYTES bytes ($resolvedPath)")
                 val xhtml = rawBytes.toString(Charsets.UTF_8)
                 val extracted = extractBlocksFromXhtml(xhtml, resolvedPath)
                 val fileName = resolvedPath.substringAfterLast('/')
@@ -1079,31 +1141,42 @@ internal object LocalBookInspector {
 
         val r0Len = r0End - r0Start
         if (r0Len >= 132 && String(bytes, r0Start + 16, 4, Charsets.US_ASCII) == "MOBI") {
-            val mobiHeaderLen = r0.getInt(20)
+            val mobiHeaderLenL = r0.getInt(20).toLong()
             val textEncoding = r0.getInt(28)
             charset = if (textEncoding == 1252) Charset.forName("windows-1252") else Charsets.UTF_8
             val fileVersion = r0.getInt(36)
             if (fileVersion >= 8) formatName = "AZW3"
 
-            val fullNameOffset = r0.getInt(84)
-            val fullNameLen = r0.getInt(88)
-            if (fullNameOffset > 0 && fullNameLen > 0 && fullNameOffset + fullNameLen <= r0Len) {
-                val parsedName = String(bytes, r0Start + fullNameOffset, fullNameLen, charset).trim()
+            val fullNameOffsetL = r0.getInt(84).toLong()
+            val fullNameLenL = r0.getInt(88).toLong()
+            if (fullNameOffsetL > 0L && fullNameLenL > 0L && fullNameOffsetL + fullNameLenL <= r0Len.toLong()) {
+                val parsedName = String(
+                    bytes,
+                    r0Start + fullNameOffsetL.toInt(),
+                    fullNameLenL.toInt(),
+                    charset,
+                ).trim()
                 if (parsedName.isNotEmpty()) title = parsedName
             }
 
             val exthFlags = r0.getInt(128)
             if ((exthFlags and 0x40) != 0) {
-                val exthStart = 16 + mobiHeaderLen
-                if (exthStart + 12 <= r0Len && String(bytes, r0Start + exthStart, 4, Charsets.US_ASCII) == "EXTH") {
+                val exthStartL = 16L + mobiHeaderLenL
+                if (mobiHeaderLenL >= 0L &&
+                    exthStartL + 12L <= r0Len.toLong() &&
+                    String(bytes, r0Start + exthStartL.toInt(), 4, Charsets.US_ASCII) == "EXTH"
+                ) {
+                    val exthStart = exthStartL.toInt()
                     val exthCount = r0.getInt(exthStart + 8)
-                    var pos = r0Start + exthStart + 12
-                    repeat(exthCount.coerceIn(0, 128)) {
-                        if (pos + 8 > r0End) return@repeat
-                        val recType = buf.getInt(pos)
-                        val recLen = buf.getInt(pos + 4)
-                        if (recLen < 8 || pos + recLen > r0End) return@repeat
-                        val value = String(bytes, pos + 8, recLen - 8, charset).trim('\u0000').trim()
+                    val r0EndL = r0End.toLong()
+                    var pos = r0Start.toLong() + exthStartL + 12L
+                    for (i in 0 until exthCount.coerceIn(0, 128)) {
+                        if (pos + 8L > r0EndL) break
+                        val recType = buf.getInt(pos.toInt())
+                        val recLen = buf.getInt(pos.toInt() + 4).toLong()
+                        if (recLen < 8L || pos + recLen > r0EndL) break
+                        val value = String(bytes, pos.toInt() + 8, (recLen - 8L).toInt(), charset)
+                            .trim('\u0000').trim()
                         when (recType) {
                             100 -> if (value.isNotEmpty()) author = value
                             105 -> if (value.isNotEmpty()) subjects += value
@@ -1280,4 +1353,16 @@ internal object LocalBookInspector {
         val ext = path.substringAfterLast('.', "").lowercase()
         return ext in setOf("png", "jpg", "jpeg", "gif", "webp", "svg")
     }
+
+    private fun archiveLimitFailure(detail: String): AppFailureException =
+        AppFailureException(AppFailure.UnsupportedDrmOrFormat("Archive exceeds safety limits ($detail)"))
+
+    private const val MAX_ZIP_ENTRIES = 10_000
+    private const val MAX_ZIP_UNCOMPRESSED_BYTES = 256L * 1024L * 1024L
+    private const val MAX_ZIP_SINGLE_ENTRY_BYTES = 64L * 1024L * 1024L
+    private const val MAX_EPUB_METADATA_BYTES = 4L * 1024L * 1024L
+    private const val MAX_EPUB_CHAPTER_BYTES = 16L * 1024L * 1024L
+    private const val MAX_EPUB_SINGLE_IMAGE_BYTES = 16L * 1024L * 1024L
+    private const val MAX_EPUB_TOTAL_IMAGE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_EPUB_IMAGE_COUNT = 2_000
 }

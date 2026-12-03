@@ -12,6 +12,7 @@ import app.banread.model.BundleTransferState
 import app.banread.model.DeletedProviderSnapshot
 import app.banread.model.DesktopBookSummary
 import app.banread.model.DiscoveredModel
+import app.banread.model.EndpointUrlPolicy
 import app.banread.model.LibraryVault
 import app.banread.model.MaskedSecret
 import app.banread.model.OutboxTicket
@@ -1797,13 +1798,18 @@ class SettingsViewModel(
         internal fun validateByokEndpoint(endpoint: String): String? {
             val clean = endpoint.trim()
             if (clean.isEmpty()) return "Base URL 不能为空"
-            val parsed = runCatching { URI(clean) }.getOrNull()
-            val scheme = parsed?.scheme?.lowercase()
-            val host = parsed?.host
-            if ((scheme != "http" && scheme != "https") || host.isNullOrBlank()) {
-                return "Base URL 须以 http:// 或 https:// 开头"
+            return try {
+                EndpointUrlPolicy.normalizeHttpBaseUrl(clean)
+                null
+            } catch (ex: AppFailureException) {
+                val message = ex.message.orEmpty()
+                if (message.contains("Public endpoint must use https://")) {
+                    val host = runCatching { URI(clean).host }.getOrNull().orEmpty()
+                    "公网地址必须使用 https://（$host）"
+                } else {
+                    "Base URL 须以 http:// 或 https:// 开头"
+                }
             }
-            return null
         }
 
         fun presetsByGroup(): Map<ProviderPresetGroup, List<ProviderPreset>> = mapOf(

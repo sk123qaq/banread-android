@@ -1006,6 +1006,14 @@
         return openTask;
     }
 
+    function escapeCssValue(raw) {
+        var str = String(raw);
+        if (typeof CSS !== 'undefined' && CSS && typeof CSS.escape === 'function') {
+            return CSS.escape(str);
+        }
+        return str.replace(/([\0-\x1f\x7f"\\\[\]])/g, '\\$1');
+    }
+
     async function performGoToAnchor(anchorJson, highlightPulseMs) {
         if (!state.view || !state.viewReady) return;
         var anchor = typeof anchorJson === 'string' ? JSON.parse(anchorJson) : anchorJson;
@@ -1030,7 +1038,7 @@
                 await state.view.renderer.goTo({
                     index: resolved.index,
                     anchor: function (doc) {
-                        var el = doc.querySelector('[data-block-id="' + anchor.blockId + '"]')
+                        var el = doc.querySelector('[data-block-id="' + escapeCssValue(anchor.blockId) + '"]')
                             || doc.getElementById(anchor.blockId);
                         if (el && pulseMs > 0) {
                             setTimeout(function () { pulseBlockElement(doc, el, pulseMs); }, 60);

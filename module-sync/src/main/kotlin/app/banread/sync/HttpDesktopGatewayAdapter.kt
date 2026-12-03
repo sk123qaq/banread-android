@@ -72,12 +72,16 @@ object PairingUriParser {
     private fun parseQueryParams(rawQuery: String): Map<String, String> {
         if (rawQuery.isBlank()) return emptyMap()
         val result = linkedMapOf<String, String>()
-        for (pair in rawQuery.split('&')) {
-            if (pair.isEmpty()) continue
-            val idx = pair.indexOf('=')
-            val key = URLDecoder.decode(if (idx >= 0) pair.substring(0, idx) else pair, "UTF-8")
-            val value = if (idx >= 0) URLDecoder.decode(pair.substring(idx + 1), "UTF-8") else ""
-            result[key] = value
+        try {
+            for (pair in rawQuery.split('&')) {
+                if (pair.isEmpty()) continue
+                val idx = pair.indexOf('=')
+                val key = URLDecoder.decode(if (idx >= 0) pair.substring(0, idx) else pair, "UTF-8")
+                val value = if (idx >= 0) URLDecoder.decode(pair.substring(idx + 1), "UTF-8") else ""
+                result[key] = value
+            }
+        } catch (_: IllegalArgumentException) {
+            throw AppFailureException(AppFailure.NetworkOrSyncConflict("配对二维码包含无效的 URL 编码参数"))
         }
         return result
     }

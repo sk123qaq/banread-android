@@ -11,11 +11,14 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Ephemeral local HTTP/1.1 server for Channel 2 (LAN Direct Transfer).
@@ -30,6 +33,8 @@ internal class EphemeralLanHttpServer(
     bindHost: String = "0.0.0.0",
     preferredPort: Int = 0,
     ttlMinutes: Long = 15L,
+    private val maxFailedAuthAttempts: Int = DEFAULT_MAX_FAILED_AUTH_ATTEMPTS,
+    maxConcurrentConnections: Int = DEFAULT_MAX_CONCURRENT_CONNECTIONS,
 ) : Closeable {
 
     private val running = AtomicBoolean(true)
@@ -40,14 +45,25 @@ internal class EphemeralLanHttpServer(
     } catch (_: Exception) {
         ServerSocket(0, 16, InetAddress.getByName(bindHost))
     }
-    private val workers: ExecutorService = Executors.newCachedThreadPool()
+    private val expectedCodeBytes = normalizePairingCode(pairingCode).toByteArray(Charsets.UTF_8)
+    private val consecutiveAuthFailures = AtomicInteger(0)
+    private val locked = AtomicBoolean(false)
+    private val connectionPermits = Semaphore(maxConcurrentConnections.coerceAtLeast(1))
+    private val acceptExecutor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "banread-lan-accept").apply { isDaemon = true }
+        }
+    private val workers: ExecutorService =
+        Executors.newFixedThreadPool(maxConcurrentConnections.coerceAtLeast(1)) { runnable ->
+            Thread(runnable, "banread-lan-worker").apply { isDaemon = true }
+        }
     private val reaper: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     val port: Int get() = serverSocket.localPort
     val hostForShareUrl: String = if (bindHost == "127.0.0.1") "127.0.0.1" else detectLanIpv4()
 
     init {
-        workers.submit { acceptLoop() }
+        acceptExecutor.submit { acceptLoop() }
         reaper.schedule({ close() }, ttlMinutes, TimeUnit.MINUTES)
     }
 
@@ -58,10 +74,34 @@ internal class EphemeralLanHttpServer(
             } catch (_: Exception) {
                 break
             }
-            workers.submit {
-                socket.use { handleClient(it) }
+            if (!connectionPermits.tryAcquire()) {
+                rejectBusy(socket)
+                continue
+            }
+            val submitted = runCatching {
+                workers.submit {
+                    try {
+                        socket.use { handleClient(it) }
+                    } finally {
+                        connectionPermits.release()
+                    }
+                }
+            }.isSuccess
+            if (!submitted) {
+                connectionPermits.release()
+                runCatching { socket.close() }
             }
         }
+    }
+
+    private fun rejectBusy(socket: Socket) {
+        runCatching {
+            socket.soTimeout = 500
+            BufferedOutputStream(socket.getOutputStream()).use { out ->
+                writeJsonError(out, 503, "too_many_connections")
+            }
+        }
+        runCatching { socket.close() }
     }
 
     private fun handleClient(socket: Socket) {
@@ -69,7 +109,12 @@ internal class EphemeralLanHttpServer(
         val input = BufferedInputStream(socket.getInputStream())
         val out = BufferedOutputStream(socket.getOutputStream())
 
-        val headerLines = readHeaderLines(input) ?: return
+        val headerResult = readHeaderLines(input)
+        if (headerResult is HeaderReadResult.TooLarge) {
+            writeJsonError(out, 431, "request_header_fields_too_large")
+            return
+        }
+        val headerLines = (headerResult as? HeaderReadResult.Ok)?.lines ?: return
         if (headerLines.isEmpty()) return
         val requestLine = headerLines.first().split(' ')
         if (requestLine.size < 2) {
@@ -95,15 +140,32 @@ internal class EphemeralLanHttpServer(
         val qIdx = rawTarget.indexOf('?')
         val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
         val queryParams = parseQuery(if (qIdx >= 0) rawTarget.substring(qIdx + 1) else "")
+        if (queryParams == null) {
+            writeJsonError(out, 400, "invalid_query")
+            return
+        }
 
         val providedCode = headers["x-banread-code"]
             ?: headers["authorization"]?.removePrefix("Bearer ")?.trim()
             ?: queryParams["code"]
             ?: ""
-        if (normalizePairingCode(providedCode) != normalizePairingCode(pairingCode)) {
-            writeJsonError(out, 401, "unauthorized")
+        if (locked.get()) {
+            writeJsonError(out, 429, "session_locked")
             return
         }
+        if (!authMatches(providedCode)) {
+            val failures = consecutiveAuthFailures.incrementAndGet()
+            if (failures >= maxFailedAuthAttempts) {
+                locked.set(true)
+                writeJsonError(out, 429, "too_many_failed_attempts")
+                out.flush()
+                close()
+            } else {
+                writeJsonError(out, 401, "unauthorized")
+            }
+            return
+        }
+        consecutiveAuthFailures.set(0)
 
         val isHead = method == "HEAD"
         when (path) {
@@ -219,6 +281,10 @@ internal class EphemeralLanHttpServer(
             401 -> "Unauthorized"
             404 -> "Not Found"
             405 -> "Method Not Allowed"
+            416 -> "Range Not Satisfiable"
+            429 -> "Too Many Requests"
+            431 -> "Request Header Fields Too Large"
+            503 -> "Service Unavailable"
             else -> "Error"
         }
         val header = buildString {
@@ -232,36 +298,42 @@ internal class EphemeralLanHttpServer(
         out.flush()
     }
 
-    private fun readHeaderLines(input: BufferedInputStream): List<String>? {
+    private fun readHeaderLines(input: BufferedInputStream): HeaderReadResult {
         val lines = mutableListOf<String>()
         val sb = StringBuilder()
         var totalRead = 0
-        while (totalRead < 16 * 1024) {
+        while (totalRead < MAX_HEADER_BYTES) {
             val b = input.read()
-            if (b == -1) return if (lines.isEmpty()) null else lines
+            if (b == -1) {
+                return if (lines.isEmpty()) HeaderReadResult.Eof else HeaderReadResult.Ok(lines)
+            }
             totalRead++
             if (b == '\n'.code) {
                 val line = sb.toString().trimEnd('\r')
                 sb.setLength(0)
-                if (line.isEmpty()) break
+                if (line.isEmpty()) return HeaderReadResult.Ok(lines)
                 lines += line
             } else {
                 sb.append(b.toChar())
             }
         }
-        return lines
+        return HeaderReadResult.TooLarge
     }
 
-    private fun parseQuery(rawQuery: String): Map<String, String> {
+    private fun parseQuery(rawQuery: String): Map<String, String>? {
         if (rawQuery.isBlank()) return emptyMap()
         val out = linkedMapOf<String, String>()
-        for (pair in rawQuery.split('&')) {
-            val idx = pair.indexOf('=')
-            val k = URLDecoder.decode(if (idx >= 0) pair.substring(0, idx) else pair, "UTF-8")
-            val v = if (idx >= 0) URLDecoder.decode(pair.substring(idx + 1), "UTF-8") else ""
-            out[k] = v
+        return try {
+            for (pair in rawQuery.split('&')) {
+                val idx = pair.indexOf('=')
+                val k = URLDecoder.decode(if (idx >= 0) pair.substring(0, idx) else pair, "UTF-8")
+                val v = if (idx >= 0) URLDecoder.decode(pair.substring(idx + 1), "UTF-8") else ""
+                out[k] = v
+            }
+            out
+        } catch (_: IllegalArgumentException) {
+            null
         }
-        return out
     }
 
     private fun parseByteRange(headerVal: String, totalSize: Long): Pair<Long, Long>? {
@@ -288,10 +360,26 @@ internal class EphemeralLanHttpServer(
         if (!running.compareAndSet(true, false)) return
         runCatching { serverSocket.close() }
         runCatching { reaper.shutdownNow() }
+        runCatching { acceptExecutor.shutdownNow() }
         runCatching { workers.shutdownNow() }
     }
 
+    private sealed class HeaderReadResult {
+        class Ok(val lines: List<String>) : HeaderReadResult()
+        object TooLarge : HeaderReadResult()
+        object Eof : HeaderReadResult()
+    }
+
+    private fun authMatches(providedCode: String): Boolean =
+        MessageDigest.isEqual(
+            normalizePairingCode(providedCode).toByteArray(Charsets.UTF_8),
+            expectedCodeBytes,
+        )
+
     companion object {
+        private const val MAX_HEADER_BYTES = 16 * 1024
+        const val DEFAULT_MAX_FAILED_AUTH_ATTEMPTS = 8
+        const val DEFAULT_MAX_CONCURRENT_CONNECTIONS = 6
         fun normalizePairingCode(raw: String): String =
             raw.trim().replace("-", "").replace(" ", "")
 
