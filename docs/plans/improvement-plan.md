@@ -76,7 +76,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W1-1` | Wave 1 | P0 数据防丢与配置一致性修复（删原文件 / 双配置覆盖 / 备份崩溃 / 删书残留） | 无 | 2～3h | 无 | `[x] DONE (7667dab, 2026-12-03)` |
 | `W1-2` | Wave 1 | Room 数据库迁移安全加固（`exportSchema` / 去破坏性迁移 / 主键修复 / 级联删除） | 无 | 2～3h | 无 | `[x] DONE (f646769, 2026-12-03)` |
 | `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[x] DONE (c8abb4d, 2026-12-03)` |
-| `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[ ] TODO` |
+| `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[x] DONE (W14_PLACEHOLDER, 2026-12-03)` |
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[ ] TODO` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
 | `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[ ] TODO` |
@@ -313,25 +313,16 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W1-4` 全链路安全加固（BYOK 传输 / LAN 传书 / 解压与防 OOM / WebView 隔离）
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
+#### [x] `W1-4` 全链路安全加固（BYOK 传输 / LAN 传书 / 解压与防 OOM / WebView 隔离）
+- **状态**：`[x] DONE (W14_PLACEHOLDER, 2026-12-03)` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：3～4h
 - **要改的文件与内容**：
-  - [ ] **BYOK 强制 HTTPS**：`module-ai/src/main/kotlin/app/banread/ai/internal/HttpStreamingSupport.kt` 与 `app/src/main/kotlin/app/banread/app/ui/settings/SettingsViewModel.kt:1794-1804` 接入 `SyncEndpointUrlPolicy` 策略（仅放行本机/内网 Ollama 明文，公网强制 HTTPS 且禁用 HTTPS→HTTP 降级重定向）；`DefaultAiRuntime.kt:253-264` 内存删除快照加 10 秒过期清除。
-  - [ ] **LAN 传书服务抗爆破与抗 DoS**：`module-sync/src/main/kotlin/app/banread/sync/internal/EphemeralLanHttpServer.kt:37-104, 233-263`：
-    - `newCachedThreadPool` 改为有界固定线程池（如 6 线程）+ 并发连接上限；
-    - 校验 PIN 改用 `MessageDigest.isEqual`，连续错 N 次（如 8 次）锁定或销毁会话；
-    - 超 16KB 请求头直接回 `431 Request Header Fields Too Large`；`parseQuery` 与 `HttpDesktopGatewayAdapter.kt:78-79` 捕获 `URLDecoder.decode` 非法 `%` 转义异常。
-  - [ ] **Zip 炸弹与 HTTP/内存 OOM 防护**：
-    - `module-library/src/main/kotlin/app/banread/library/internal/LocalBookInspector.kt:38-72, 178-191, 1090-1115`：`safeUnpackZip` 增加最大条目数与解压总字节上限；`parseEpub` 图片读取加 `.use {}` 与上限；修复 MOBI/EXTH 32 位有符号整数加法溢出边界。
-    - `WebDavShardAdapter.kt:141`、`S3R2ShardAdapter.kt:178`、`ShareCoordinator.kt:578-580, 628`：改为带字节上限的流式读取，在内存缓冲超过 `ShardRedLineGuard`（2 MiB）前提前中止而非先 `.bytes()` 后校验。
-    - `ShareCoordinator.kt:483-509`：R2 分享专用 `OkHttpClient` 强制 `followRedirects(false)` + 公网 HTTPS 校验，阻断 302 跳转内网 SSRF。
-  - [ ] **WebView 纵深防御**：
-    - `module-reader/src/main/kotlin/app/banread/reader/FoliateWebAdapter.kt:243-262`：补全 `shouldOverrideUrlLoading` 拦截外链跳转、设置 `MIXED_CONTENT_NEVER_ALLOW`；
-    - `module-reader/src/main/assets/reader/reader_host.html:6` 收紧 CSP（移除 `'unsafe-inline'`）；`reader_bridge.js:1033` 使用 `CSS.escape(anchor.blockId)` 拼接选择器；
-    - `module-viz/src/main/assets/viz/mobile_viz_host.html` 补充 `<meta http-equiv="Content-Security-Policy">` 标签。
+  - [x] **BYOK 强制 HTTPS**：新建 `core-model/src/main/kotlin/app/banread/model/EndpointUrlPolicy.kt` 作为单一事实源（`:module-sync` 的 `SyncEndpointUrlPolicy` 委托它，保留 OkHttp `HttpUrl` 重载）；`HttpStreamingSupport.defaultClient()` 关闭 SSL 重定向并挂 `CleartextGuardProxySelector` 与 network interceptor，三条请求入口做传输校验；`DefaultAiRuntime.saveProviderConfig/listAvailableModels/testProviderConnection/streamCompletion` 统一 `normalizeHttpBaseUrl`，内存删除快照加 10 秒 TTL（守护线程定时清除 + 逻辑时钟可注入）。`SettingsViewModel.validateByokEndpoint` 接入同一策略。
+  - [x] **LAN 传书服务抗爆破与抗 DoS**：`EphemeralLanHttpServer` 改为独立 accept 线程 + 有界工作线程池 + `Semaphore` 并发上限（超限 503）；PIN 校验用 `MessageDigest.isEqual`，连续错 8 次锁定并销毁会话（401→429 + `isActive=false`）；请求头超 16KB 回 431；非法 `%` query 回 400；`PairingUriParser.parseQueryParams` 包装 `URLDecoder` 异常为用户可读失败。
+  - [x] **Zip 炸弹与 HTTP/内存 OOM 防护**：`safeUnpackZip` 增加条目数 / 单条目 / 总解压字节上限并按实际读取计数；`parseEpub` 复用 `readBoundedBytes` 限制元数据、章节、单图 / 总图 / 图片数；MOBI/EXTH 偏移与长度全部改 `Long` 运算并限次；`ShardRedLineGuard` 新增 `readBoundedBytes` / `copyStreamBounded`，接入 WebDAV / S3-R2 / `ShareCoordinator`（manifest 与 companion 2 MiB、R2 book 64 MiB、离线包 256 MiB）；R2 调用改走 `followRedirects(false)` 专用客户端并显式拒绝 3xx。
+  - [x] **WebView 纵深防御**：`FoliateWebAdapter` 设 `MIXED_CONTENT_NEVER_ALLOW`、禁 file/universal 访问，`shouldOverrideUrlLoading` 只放行 asset host，`shouldInterceptRequest` 对外部资源回 403、blob/data 放行；`reader_host.html` CSP 移除 `script-src 'unsafe-inline'` 并加 `object-src`/`base-uri`（保留 `style-src 'unsafe-inline'` 供 foliate 动态注入样式）；`reader_bridge.js` 用 `escapeCssValue`（`CSS.escape` + fallback）拼接选择器；`mobile_viz_host.html` 补离线 CSP。
 - **验收与测试**：
-  - [ ] 补齐安全单测：公网 HTTP BYOK 被拒、LAN 服务错 PIN 锁定与非法 query 返回 400、Zip 超限拦截、HTTP 超 2MiB 响应流提前截断、R2 重定向拦截。
-  - [ ] 跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - [x] 新增 `EndpointUrlPolicyTest`、`W14AiSecurityTest`、`W14SyncAndLanSecurityTest`、`W14ArchiveAndMobiSecurityTest`、`W14WebViewSecurityTest`、`W14VizCspSecurityTest`，并在 `SettingsViewModelTest` 追加 BYOK 端点用例：公网 HTTP 被拒、本机/内网明文放行、302 降级被拦、10 秒快照过期、LAN 错 PIN 锁定与 431/400/503、Zip/EPUB/MOBI 边界、2 MiB 流提前截断、R2 302 SSRF、WebView 外链与 CSP。
+  - [x] `JAVA_HOME=/home/shike/.local/share/jdks/temurin-21 ANDROID_HOME=/home/shike/Android/Sdk ./gradlew :core-model:test testDebugUnitTest --stacktrace` exit 0，332 tests / 0 failed / 0 skipped（含 `CommentHygieneGuardTest`）；`./gradlew :app:assembleDebug --stacktrace` exit 0。
 
 ---
 

@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 
@@ -271,20 +273,47 @@ class FoliateWebAdapter(
             allowContentAccess = false
             builtInZoomControls = false
             displayZoomControls = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
         }
 
         webView.addJavascriptInterface(NativeJsBridge(webView), "BanReadNative")
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): Boolean {
+                val url = request?.url ?: return true
+                return !(url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN)
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
-                val url = request?.url ?: return null
-                return assetLoader.shouldInterceptRequest(url)
+                val url = request?.url ?: return forbiddenResponse()
+                return when {
+                    url.scheme == "https" && url.host == WebViewAssetLoader.DEFAULT_DOMAIN ->
+                        assetLoader.shouldInterceptRequest(url) ?: forbiddenResponse()
+                    url.scheme == "blob" || url.scheme == "data" -> null
+                    else -> forbiddenResponse()
+                }
             }
         }
         webView.loadUrl(HOST_PAGE_URL)
     }
+
+    private fun forbiddenResponse(): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        403,
+        "Forbidden",
+        emptyMap(),
+        ByteArrayInputStream(ByteArray(0)),
+    )
 
     fun detachWebView() {
         val webView: WebView?

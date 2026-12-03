@@ -2,10 +2,14 @@ package app.banread.sync.internal
 
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
+import app.banread.model.EndpointUrlPolicy
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.ProtocolException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URI
 
 /**
@@ -15,6 +19,48 @@ import java.net.URI
  */
 internal object ShardRedLineGuard {
     const val MAX_SHARD_BYTES: Int = 2 * 1024 * 1024
+
+    fun readBoundedBytes(body: ResponseBody?, maxBytes: Int, label: String): ByteArray {
+        if (body == null) return ByteArray(0)
+        if (body.contentLength() > maxBytes.toLong()) {
+            runCatching { body.close() }
+            throw redLineError("$label exceeds $maxBytes bytes")
+        }
+        return body.byteStream().use { readBoundedBytes(it, maxBytes, label) }
+    }
+
+    fun readBoundedBytes(input: InputStream, maxBytes: Int, label: String): ByteArray {
+        val out = ByteArrayOutputStream(minOf(maxBytes, 16 * 1024).coerceAtLeast(64))
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > maxBytes) {
+                throw redLineError("$label exceeds $maxBytes bytes")
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    fun copyStreamBounded(input: InputStream, output: OutputStream, maxBytes: Long, label: String): Long {
+        val buf = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > maxBytes) {
+                throw redLineError("$label exceeds $maxBytes bytes")
+            }
+            output.write(buf, 0, read)
+        }
+        return total
+    }
 
     private val UID_REGEX = Regex("^[A-Za-z0-9_-]{1,128}$")
     private val DEVICE_ID_REGEX = Regex("^[A-Za-z0-9_.-]{1,128}$")
@@ -102,97 +148,24 @@ internal object ShardRedLineGuard {
 internal object SyncEndpointUrlPolicy {
     fun normalizeHttpBaseUrl(rawUrl: String, requireHttpsForPublicHosts: Boolean = true): String {
         val clean = rawUrl.trim().trimEnd('/')
-        val httpUrl = clean.toHttpUrlOrNull()
-            ?: throw AppFailureException(AppFailure.NetworkOrSyncConflict("URL must use http:// or https:// with host: $rawUrl"))
-        val uri = runCatching { URI(clean) }.getOrNull()
-            ?: throw AppFailureException(AppFailure.NetworkOrSyncConflict("Invalid URL: $rawUrl"))
-        val scheme = httpUrl.scheme.lowercase()
-        val host = httpUrl.host.lowercase()
-        if ((scheme != "http" && scheme != "https") || host.isBlank() || uri.host.isNullOrBlank()) {
-            throw AppFailureException(AppFailure.NetworkOrSyncConflict("URL must use http:// or https:// with host: $rawUrl"))
-        }
-        if (requireHttpsForPublicHosts && scheme == "http" && !isPrivateOrLoopbackHost(host)) {
-            throw AppFailureException(
-                AppFailure.NetworkOrSyncConflict("Public endpoint must use https:// ($host)"),
+        clean.toHttpUrlOrNull()
+            ?: throw AppFailureException(
+                AppFailure.NetworkOrSyncConflict("URL must use http:// or https:// with host: $rawUrl"),
             )
-        }
-        return clean
+        return EndpointUrlPolicy.normalizeHttpBaseUrl(rawUrl, requireHttpsForPublicHosts)
     }
 
     @Throws(IOException::class)
     fun checkTransportAllowed(httpUrl: HttpUrl) {
-        if (httpUrl.scheme.equals("http", ignoreCase = true) && !isPrivateOrLoopbackHost(httpUrl.host)) {
-            throw ProtocolException("Public endpoint must use https:// (${httpUrl.host})")
-        }
+        EndpointUrlPolicy.checkTransportAllowed(httpUrl.scheme, httpUrl.host)
     }
 
     @Throws(IOException::class)
     fun checkTransportAllowed(uri: URI) {
-        if (uri.scheme.equals("http", ignoreCase = true) && !isPrivateOrLoopbackHost(uri.host.orEmpty())) {
-            throw ProtocolException("Public endpoint must use https:// (${uri.host})")
-        }
+        EndpointUrlPolicy.checkTransportAllowed(uri)
     }
 
-    fun isTailscaleCgnatIpv4(host: String): Boolean {
-        val ipv4 = parseIpv4Octets(host.trim()) ?: return false
-        return ipv4[0] == 100 && ipv4[1] in 64..127
-    }
+    fun isTailscaleCgnatIpv4(host: String): Boolean = EndpointUrlPolicy.isTailscaleCgnatIpv4(host)
 
-    fun isPrivateOrLoopbackHost(host: String): Boolean {
-        val h = host.lowercase().trim('[', ']').trimEnd('.')
-        if (h.isEmpty()) return false
-        if (h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "10.0.2.2") return true
-        if ((h.endsWith(".local") && h.length > ".local".length) ||
-            (h.endsWith(".lan") && h.length > ".lan".length) ||
-            (h.endsWith(".home.arpa") && h.length > ".home.arpa".length)
-        ) {
-            return !h.startsWith(".") && !h.contains("..")
-        }
-        val ipv4 = parseIpv4Octets(h)
-        if (ipv4 != null) {
-            val a = ipv4[0]
-            val b = ipv4[1]
-            if (a == 10 || a == 127) return true
-            if (a == 192 && b == 168) return true
-            if (a == 172 && b in 16..31) return true
-            if (a == 100 && b in 64..127) return true // Tailscale CGNAT 100.64.0.0/10
-            return false
-        }
-        if (':' in h && isPrivateOrLoopbackIpv6(h)) return true
-        return false
-    }
-
-    private fun parseIpv4Octets(host: String): IntArray? {
-        val parts = host.split('.')
-        if (parts.size != 4) return null
-        val out = IntArray(4)
-        for (i in 0 until 4) {
-            val p = parts[i]
-            if (p.isEmpty() || !p.all(Char::isDigit)) return null
-            val v = p.toIntOrNull() ?: return null
-            if (v !in 0..255) return null
-            out[i] = v
-        }
-        return out
-    }
-
-    private fun isPrivateOrLoopbackIpv6(host: String): Boolean {
-        if ('.' in host || host.contains(":::")) return false
-        val raw = host.substringBefore('%')
-        if (raw.split("::").size > 2) return false
-        val parts = raw.split(':')
-        if (parts.size < 3 || parts.size > 8) return false
-        if (!parts.all { it.isEmpty() || (it.length <= 4 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' }) }) {
-            return false
-        }
-        if (raw == "::1") return true
-        val nonEmpty = parts.filter { it.isNotEmpty() }
-        if (nonEmpty.size == 1 && raw.startsWith("::") && nonEmpty[0].toInt(16) == 1) return true
-        if (parts.size == 8 && parts.take(7).all { it.isNotEmpty() && it.toInt(16) == 0 } && parts[7].toInt(16) == 1) {
-            return true
-        }
-        val firstSegment = parts.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return false
-        val firstHextet = firstSegment.toInt(16)
-        return firstHextet in 0xFC00..0xFDFF || firstHextet in 0xFE80..0xFEBF
-    }
+    fun isPrivateOrLoopbackHost(host: String): Boolean = EndpointUrlPolicy.isPrivateOrLoopbackHost(host)
 }

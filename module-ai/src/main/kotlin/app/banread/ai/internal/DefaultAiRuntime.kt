@@ -5,6 +5,7 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.DeletedProviderSnapshot
 import app.banread.model.DiscoveredModel
+import app.banread.model.EndpointUrlPolicy
 import app.banread.model.LlmPromptRequest
 import app.banread.model.LlmProviderPort
 import app.banread.model.LlmStreamEvent
@@ -34,6 +35,9 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 @Serializable
 internal data class StoredCapabilitiesDto(
@@ -70,6 +74,8 @@ internal class DefaultAiRuntime(
     private val configDir: File?,
     private val providerAdapters: Map<ProviderKind, LlmProviderPort>,
     private val customProviderAdapters: Map<String, LlmProviderPort>,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val undoSnapshotTtlMs: Long = UNDO_SNAPSHOT_TTL_MS,
 ) : AiRuntime {
 
     private data class InMemoryRestoreEntry(
@@ -78,6 +84,7 @@ internal class DefaultAiRuntime(
         val wasDefaultCompanion: Boolean,
         val wasDefaultVision: Boolean,
         val previousIndex: Int,
+        val expiresAtMs: Long,
     )
 
     private val mutex = Mutex()
@@ -92,6 +99,7 @@ internal class DefaultAiRuntime(
     private var defaultCompanionId: String? = null
     private var defaultVisionId: String? = null
     private val configs = linkedMapOf<String, ProviderConfig>()
+    private val undoSnapshotLock = Any()
     private val inMemoryDeletedSnapshots = linkedMapOf<String, InMemoryRestoreEntry>()
 
     override suspend fun saveProviderConfig(config: ProviderConfig, rawApiKey: String?) {
@@ -103,6 +111,7 @@ internal class DefaultAiRuntime(
                 "Provider ${config.id} cannot be default vision when supportsVision=false"
             }
         }
+        val storedConfig = config.copy(endpoint = EndpointUrlPolicy.normalizeHttpBaseUrl(config.endpoint))
 
         mutex.withLock {
             ensureLoadedLocked()
@@ -128,7 +137,7 @@ internal class DefaultAiRuntime(
             }
 
             try {
-                configs[config.id] = config
+                configs[storedConfig.id] = storedConfig
 
                 when {
                     config.isDefaultCompanion -> defaultCompanionId = config.id
@@ -251,17 +260,24 @@ internal class DefaultAiRuntime(
             persistLocked()
 
             val token = UUID.randomUUID().toString()
-            if (inMemoryDeletedSnapshots.size >= MAX_UNDO_SNAPSHOTS) {
-                val oldestKey = inMemoryDeletedSnapshots.keys.firstOrNull()
-                if (oldestKey != null) inMemoryDeletedSnapshots.remove(oldestKey)
+            val nowMs = clock()
+            val expiresAtMs = nowMs + undoSnapshotTtlMs
+            synchronized(undoSnapshotLock) {
+                purgeExpiredSnapshotsLocked(nowMs)
+                while (inMemoryDeletedSnapshots.size >= MAX_UNDO_SNAPSHOTS) {
+                    val oldestKey = inMemoryDeletedSnapshots.keys.firstOrNull() ?: break
+                    inMemoryDeletedSnapshots.remove(oldestKey)
+                }
+                inMemoryDeletedSnapshots[token] = InMemoryRestoreEntry(
+                    config = removed,
+                    plaintextSecret = secret,
+                    wasDefaultCompanion = wasDefaultCompanion,
+                    wasDefaultVision = wasDefaultVision,
+                    previousIndex = previousIndex,
+                    expiresAtMs = expiresAtMs,
+                )
             }
-            inMemoryDeletedSnapshots[token] = InMemoryRestoreEntry(
-                config = removed,
-                plaintextSecret = secret,
-                wasDefaultCompanion = wasDefaultCompanion,
-                wasDefaultVision = wasDefaultVision,
-                previousIndex = previousIndex,
-            )
+            scheduleUndoExpiry(token)
 
             DeletedProviderSnapshot(
                 restoreToken = token,
@@ -279,7 +295,11 @@ internal class DefaultAiRuntime(
     override suspend fun restoreDeletedProvider(snapshot: DeletedProviderSnapshot): Boolean {
         return mutex.withLock {
             ensureLoadedLocked()
-            val entry = inMemoryDeletedSnapshots.remove(snapshot.restoreToken) ?: return@withLock false
+            val nowMs = clock()
+            val entry = synchronized(undoSnapshotLock) {
+                purgeExpiredSnapshotsLocked(nowMs)
+                inMemoryDeletedSnapshots.remove(snapshot.restoreToken)
+            } ?: return@withLock false
             val existingList = configs.entries.filter { it.key != entry.config.id }.map { it.key to it.value }
             val targetIdx = entry.previousIndex.coerceIn(0, existingList.size)
             configs.clear()
@@ -330,6 +350,11 @@ internal class DefaultAiRuntime(
                 ),
             )
         }
+        val normalizedEndpoint = try {
+            EndpointUrlPolicy.normalizeHttpBaseUrl(cleanEndpoint)
+        } catch (ex: AppFailureException) {
+            return Result.failure(ex)
+        }
         val adapter = existingProviderId?.let { customProviderAdapters[it] } ?: providerAdapters[kind]
             ?: return Result.failure(
                 AppFailureException(
@@ -341,7 +366,7 @@ internal class DefaultAiRuntime(
                 ),
             )
         val effectiveKey = resolveQueryApiKey(rawApiKey, existingProviderId)
-        return adapter.listModels(cleanEndpoint, effectiveKey)
+        return adapter.listModels(normalizedEndpoint, effectiveKey)
     }
 
     override suspend fun listAvailableModels(providerId: String): Result<List<DiscoveredModel>> {
@@ -384,6 +409,11 @@ internal class DefaultAiRuntime(
                 ),
             )
         }
+        val normalizedEndpoint = try {
+            EndpointUrlPolicy.normalizeHttpBaseUrl(cleanEndpoint)
+        } catch (ex: AppFailureException) {
+            return Result.failure(ex)
+        }
         val adapter = existingProviderId?.let { customProviderAdapters[it] } ?: providerAdapters[kind]
             ?: return Result.failure(
                 AppFailureException(
@@ -395,7 +425,7 @@ internal class DefaultAiRuntime(
                 ),
             )
         val effectiveKey = resolveQueryApiKey(rawApiKey, existingProviderId)
-        return adapter.testConnection(cleanEndpoint, effectiveKey, modelId)
+        return adapter.testConnection(normalizedEndpoint, effectiveKey, modelId)
     }
 
     override suspend fun testProviderConnection(providerId: String): Result<ProviderConnectionStatus> {
@@ -447,6 +477,13 @@ internal class DefaultAiRuntime(
             return@flow
         }
 
+        val normalizedEndpoint = try {
+            EndpointUrlPolicy.normalizeHttpBaseUrl(config.endpoint)
+        } catch (ex: AppFailureException) {
+            emit(LlmStreamEvent.Failed(ex.failure))
+            return@flow
+        }
+
         val adapter = customProviderAdapters[config.id] ?: providerAdapters[config.kind]
         if (adapter == null) {
             emit(
@@ -474,7 +511,7 @@ internal class DefaultAiRuntime(
         )
 
         semaphore.withPermit {
-            val upstream = adapter.stream(config.endpoint, apiKey, effectiveRequest)
+            val upstream = adapter.stream(normalizedEndpoint, apiKey, effectiveRequest)
                 .flowOn(ResolvedModelContext(config.modelId))
                 .catch { ex ->
                     if (ex is CancellationException) throw ex
@@ -620,8 +657,28 @@ internal class DefaultAiRuntime(
 
     private fun secretAlias(providerId: String): String = "provider_api_key_$providerId"
 
+    private fun purgeExpiredSnapshotsLocked(nowMs: Long) {
+        val iterator = inMemoryDeletedSnapshots.iterator()
+        while (iterator.hasNext()) {
+            if (nowMs > iterator.next().value.expiresAtMs) iterator.remove()
+        }
+    }
+
+    private fun scheduleUndoExpiry(token: String) {
+        undoReaper.schedule(
+            { synchronized(undoSnapshotLock) { inMemoryDeletedSnapshots.remove(token) } },
+            undoSnapshotTtlMs.coerceAtLeast(0L),
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
     companion object {
         private const val MAX_CONCURRENT_PER_PROVIDER = 2
         private const val MAX_UNDO_SNAPSHOTS = 16
+        private const val UNDO_SNAPSHOT_TTL_MS = 10_000L
+        private val undoReaper: ScheduledExecutorService =
+            Executors.newSingleThreadScheduledExecutor { runnable ->
+                Thread(runnable, "banread-ai-undo-reaper").apply { isDaemon = true }
+            }
     }
 }

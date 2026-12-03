@@ -127,7 +127,9 @@ class S3R2ShardAdapter(
                         AppFailure.NetworkOrSyncConflict("S3/R2 请求限流 (HTTP 429)"),
                     )
                     in 200..299 -> {
-                        val xml = resp.body?.string().orEmpty()
+                        val xml = ShardRedLineGuard
+                            .readBoundedBytes(resp.body, LIST_XML_MAX_BYTES, "S3/R2 ListObjectsV2")
+                            .toString(Charsets.UTF_8)
                         parseListObjectsV2(xml, cleanPrefix)
                     }
                     else -> throw AppFailureException(
@@ -175,7 +177,11 @@ class S3R2ShardAdapter(
                         AppFailure.NetworkOrSyncConflict("S3/R2 请求限流 (HTTP 429)"),
                     )
                     in 200..299 -> {
-                        val bytes = resp.body?.bytes() ?: ByteArray(0)
+                        val bytes = ShardRedLineGuard.readBoundedBytes(
+                            resp.body,
+                            ShardRedLineGuard.MAX_SHARD_BYTES,
+                            cleanPath,
+                        )
                         ShardRedLineGuard.validatePayloadSize(cleanPath, bytes)
                         bytes
                     }
@@ -338,6 +344,7 @@ class S3R2ShardAdapter(
 
     companion object {
         private val EMPTY_BYTES = ByteArray(0)
+        private const val LIST_XML_MAX_BYTES = 2 * 1024 * 1024
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val NDJSON_MEDIA = "application/x-ndjson; charset=utf-8".toMediaType()
         private val AMZ_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")

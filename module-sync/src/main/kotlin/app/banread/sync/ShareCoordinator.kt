@@ -16,6 +16,7 @@ import app.banread.model.SharedCompanionPayload
 import app.banread.model.SharedQaTurn
 import app.banread.model.WorkId
 import app.banread.sync.internal.EphemeralLanHttpServer
+import app.banread.sync.internal.ShardRedLineGuard
 import app.banread.sync.internal.ShareAesGcmCrypto
 import app.banread.sync.internal.SyncConfigStore
 import app.banread.sync.internal.SyncEndpointUrlPolicy
@@ -90,6 +91,15 @@ class ShareCoordinator internal constructor(
         encodeDefaults = true
     }
     private val secureRandom = SecureRandom()
+
+    private val r2HttpClient: OkHttpClient = httpClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            SyncEndpointUrlPolicy.checkTransportAllowed(chain.request().url)
+            chain.proceed(chain.request())
+        }
+        .build()
 
     private val lanLock = Any()
 
@@ -517,11 +527,16 @@ class ShareCoordinator internal constructor(
             builder.header("Authorization", "Bearer $uploadToken")
         }
         val response = try {
-            httpClient.newCall(builder.build()).execute()
+            r2HttpClient.newCall(builder.build()).execute()
         } catch (ex: IOException) {
             throw AppFailureException(AppFailure.NetworkOrSyncConflict("R2 中转上传失败：${ex.message ?: "IO error"}"))
         }
         response.use { resp ->
+            if (resp.code in 300..399) {
+                throw AppFailureException(
+                    AppFailure.NetworkOrSyncConflict("禁止跟随 HTTP 重定向 (HTTP ${resp.code})"),
+                )
+            }
             if (!resp.isSuccessful) {
                 throw AppFailureException(
                     AppFailure.NetworkOrSyncConflict("R2 中转上传被拒绝 (HTTP ${resp.code}): ${resp.message}"),
@@ -532,7 +547,8 @@ class ShareCoordinator internal constructor(
 
     private fun fetchR2ManifestOnly(rawLink: String): ShareManifest {
         val parsed = ShareAesGcmCrypto.parseShareLink(rawLink)
-        val encManifest = httpGetBytes("${parsed.fetchBaseUrl}/manifest", headers = emptyMap())
+        val fetchBase = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(parsed.fetchBaseUrl)
+        val encManifest = httpGetBytes("$fetchBase/manifest", headers = emptyMap(), client = r2HttpClient)
         val plain = ShareAesGcmCrypto.decrypt(encManifest, parsed.keyBytes, parsed.shareId, "manifest")
         return json.decodeFromString(ShareManifest.serializer(), plain.toString(Charsets.UTF_8))
     }
@@ -544,13 +560,19 @@ class ShareCoordinator internal constructor(
         tempDir: File,
     ): Pair<ShareCompanionBundle, File?> {
         val parsed = ShareAesGcmCrypto.parseShareLink(rawLink)
-        val encCompanion = httpGetBytes("${parsed.fetchBaseUrl}/companion", headers = emptyMap())
+        val fetchBase = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(parsed.fetchBaseUrl)
+        val encCompanion = httpGetBytes("$fetchBase/companion", headers = emptyMap(), client = r2HttpClient)
         val plainCompanion = ShareAesGcmCrypto.decrypt(encCompanion, parsed.keyBytes, parsed.shareId, "companion")
         val bundle = json.decodeFromString(ShareCompanionBundle.serializer(), plainCompanion.toString(Charsets.UTF_8))
 
         var bookFile: File? = null
         if (!skipBook && manifest.includeBookFile) {
-            val encBook = httpGetBytes("${parsed.fetchBaseUrl}/book", headers = emptyMap())
+            val encBook = httpGetBytes(
+                "$fetchBase/book",
+                headers = emptyMap(),
+                maxBytes = MAX_R2_BOOK_BYTES,
+                client = r2HttpClient,
+            )
             val plainBook = ShareAesGcmCrypto.decrypt(encBook, parsed.keyBytes, parsed.shareId, "book")
             val safeName = sanitizeFileName(manifest.bookFileName.ifBlank { "${manifest.workId.raw}.bcbook" })
             bookFile = File(tempDir, safeName).apply { writeBytes(plainBook) }
@@ -604,7 +626,9 @@ class ShareCoordinator internal constructor(
             ZipFile(localZip).use { zf ->
                 val entry = zf.getEntry(ENTRY_MANIFEST)
                     ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("离线包缺少 $ENTRY_MANIFEST"))
-                val text = zf.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val text = zf.getInputStream(entry).use { input ->
+                    ShardRedLineGuard.readBoundedBytes(input, ShardRedLineGuard.MAX_SHARD_BYTES, ENTRY_MANIFEST)
+                }.toString(Charsets.UTF_8)
                 return json.decodeFromString(ShareManifest.serializer(), text)
             }
         } finally {
@@ -625,7 +649,9 @@ class ShareCoordinator internal constructor(
             ZipFile(localZip).use { zf ->
                 val compEntry = zf.getEntry(ENTRY_COMPANION)
                     ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("离线包缺少 $ENTRY_COMPANION"))
-                val compText = zf.getInputStream(compEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val compText = zf.getInputStream(compEntry).use { input ->
+                    ShardRedLineGuard.readBoundedBytes(input, ShardRedLineGuard.MAX_SHARD_BYTES, ENTRY_COMPANION)
+                }.toString(Charsets.UTF_8)
                 val bundle = json.decodeFromString(ShareCompanionBundle.serializer(), compText)
 
                 var bookFile: File? = null
@@ -636,8 +662,15 @@ class ShareCoordinator internal constructor(
                     if (bookEntry != null) {
                         val safeName = sanitizeFileName(File(bookEntry.name).name)
                         val dest = File(tempDir, safeName)
-                        zf.getInputStream(bookEntry).use { input ->
-                            FileOutputStream(dest).use { out -> input.copyTo(out) }
+                        try {
+                            zf.getInputStream(bookEntry).use { input ->
+                                FileOutputStream(dest).use { out ->
+                                    ShardRedLineGuard.copyStreamBounded(input, out, MAX_OFFLINE_BOOK_BYTES, bookEntry.name)
+                                }
+                            }
+                        } catch (ex: Throwable) {
+                            dest.delete()
+                            throw ex
                         }
                         bookFile = dest
                     }
@@ -658,7 +691,11 @@ class ShareCoordinator internal constructor(
             val stream = ctx.contentResolver.openInputStream(Uri.parse(uriOrPath))
                 ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("无法读取文件：$uriOrPath"))
             try {
-                stream.use { input -> FileOutputStream(tmp).use { out -> input.copyTo(out) } }
+                stream.use { input ->
+                    FileOutputStream(tmp).use { out ->
+                        ShardRedLineGuard.copyStreamBounded(input, out, MAX_OFFLINE_BOOK_BYTES, "offline package")
+                    }
+                }
             } catch (ex: Throwable) {
                 tmp.delete()
                 throw ex
@@ -679,25 +716,33 @@ class ShareCoordinator internal constructor(
         return file to false
     }
 
-    private fun httpGetBytes(url: String, headers: Map<String, String>): ByteArray {
+    private fun httpGetBytes(
+        url: String,
+        headers: Map<String, String>,
+        maxBytes: Int = ShardRedLineGuard.MAX_SHARD_BYTES,
+        client: OkHttpClient = httpClient,
+    ): ByteArray {
         val req = Request.Builder()
             .url(url)
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .get()
             .build()
         val response = try {
-            httpClient.newCall(req).execute()
+            client.newCall(req).execute()
         } catch (ex: IOException) {
             throw AppFailureException(AppFailure.NetworkOrSyncConflict("网络请求失败：${ex.message ?: "IO error"}"))
         }
         return response.use { resp ->
             when {
+                resp.code in 300..399 -> throw AppFailureException(
+                    AppFailure.NetworkOrSyncConflict("禁止跟随 HTTP 重定向 (HTTP ${resp.code})"),
+                )
                 resp.code == 401 -> throw AppFailureException(AppFailure.NetworkOrSyncConflict("配对码或权限校验失败 (401)"))
                 resp.code == 404 -> throw AppFailureException(AppFailure.NetworkOrSyncConflict("分享内容已过期或不存在 (404)"))
                 !resp.isSuccessful -> throw AppFailureException(
                     AppFailure.NetworkOrSyncConflict("获取分享内容失败 (HTTP ${resp.code})"),
                 )
-                else -> resp.body?.bytes() ?: ByteArray(0)
+                else -> ShardRedLineGuard.readBoundedBytes(resp.body, maxBytes, url)
             }
         }
     }
@@ -714,12 +759,17 @@ class ShareCoordinator internal constructor(
             throw AppFailureException(AppFailure.NetworkOrSyncConflict("局域网传输中断：${ex.message ?: "IO error"}"))
         }
         response.use { resp ->
+            if (resp.code in 300..399) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("禁止跟随 HTTP 重定向 (HTTP ${resp.code})"))
+            }
             if (!resp.isSuccessful) {
                 throw AppFailureException(AppFailure.NetworkOrSyncConflict("下载原书失败 (HTTP ${resp.code})"))
             }
             val body = resp.body ?: throw AppFailureException(AppFailure.NetworkOrSyncConflict("Empty book response"))
             body.byteStream().use { input ->
-                FileOutputStream(dest).use { out -> input.copyTo(out) }
+                FileOutputStream(dest).use { out ->
+                    ShardRedLineGuard.copyStreamBounded(input, out, MAX_OFFLINE_BOOK_BYTES, url)
+                }
             }
         }
     }
@@ -795,6 +845,8 @@ class ShareCoordinator internal constructor(
         const val LAN_SESSION_TTL_MS = 15L * 60L * 1000L
         private const val TEMP_EXPORT_MAX_AGE_MS = 5L * 60L * 1000L
         const val MAX_RETAINED_SHARE_EXPORTS = 20
+        private const val MAX_R2_BOOK_BYTES = 64 * 1024 * 1024
+        private const val MAX_OFFLINE_BOOK_BYTES = 256L * 1024L * 1024L
 
         fun pruneExpiredShareExports(
             filesRoot: File,

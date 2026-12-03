@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -183,5 +184,48 @@ class SettingsViewModelTest {
         assertEquals("Base URL 须以 http:// 或 https:// 开头", vm.uiState.value.editor.validationError)
         assertTrue(vm.uiState.value.editor.isOpen)
         assertTrue(runtime.listProviderProfiles().isEmpty())
+    }
+
+    @Test
+    fun `BYOK editor rejects public cleartext endpoints but allows local and private http`() = runTest {
+        var listCalls = 0
+        val permissiveAdapter = object : LlmProviderPort {
+            override val capabilities = ProviderCapabilities(true, false, 128_000)
+            override fun stream(endpoint: String, apiKey: String, payload: LlmPromptRequest): Flow<LlmStreamEvent> = emptyFlow()
+            override suspend fun listModels(endpoint: String, apiKey: String): Result<List<DiscoveredModel>> {
+                listCalls++
+                return Result.success(emptyList())
+            }
+        }
+        val runtime = AiRuntimeFactory.createInMemory(
+            providerAdapters = mapOf(
+                ProviderKind.OPENAI_COMPAT to permissiveAdapter,
+                ProviderKind.OLLAMA to permissiveAdapter,
+            ),
+        )
+        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore())
+
+        vm.openAddByokDialog()
+        vm.updateEditorApiKey("sk-test-key")
+        vm.updateEditorModelId("gpt-4.1")
+        vm.updateEditorEndpoint("http://api.openai.com/v1")
+
+        vm.fetchAvailableModels()
+        assertEquals("公网地址必须使用 https://（api.openai.com）", vm.uiState.value.editor.fetchErrorMessage)
+        vm.saveByokEditor()
+        assertEquals("公网地址必须使用 https://（api.openai.com）", vm.uiState.value.editor.validationError)
+        assertEquals(0, listCalls)
+        assertTrue(runtime.listProviderProfiles().isEmpty())
+
+        listOf(
+            "https://api.openai.com/v1",
+            "http://127.0.0.1:11434",
+            "http://192.168.1.8:11434",
+        ).forEach { endpoint ->
+            vm.updateEditorEndpoint(endpoint)
+            vm.fetchAvailableModels()
+            assertNull(vm.uiState.value.editor.fetchErrorMessage)
+        }
+        assertEquals(3, listCalls)
     }
 }

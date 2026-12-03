@@ -106,7 +106,9 @@ class WebDavShardAdapter(
                     401, 403 -> throw authFailure(resp.code)
                     429 -> throw rateLimitFailure(resp.header("Retry-After"))
                     200, 207 -> {
-                        val xml = resp.body?.string().orEmpty()
+                        val xml = ShardRedLineGuard
+                            .readBoundedBytes(resp.body, PROPFIND_XML_MAX_BYTES, "WebDAV PROPFIND")
+                            .toString(Charsets.UTF_8)
                         parsePropfindHrefs(xml, cleanPrefix)
                     }
                     else -> throw AppFailureException(
@@ -138,7 +140,11 @@ class WebDavShardAdapter(
                     401, 403 -> throw authFailure(resp.code)
                     429 -> throw rateLimitFailure(resp.header("Retry-After"))
                     in 200..299 -> {
-                        val bytes = resp.body?.bytes() ?: ByteArray(0)
+                        val bytes = ShardRedLineGuard.readBoundedBytes(
+                            resp.body,
+                            ShardRedLineGuard.MAX_SHARD_BYTES,
+                            cleanPath,
+                        )
                         ShardRedLineGuard.validatePayloadSize(cleanPath, bytes)
                         bytes
                     }
@@ -243,5 +249,6 @@ class WebDavShardAdapter(
         private val XML_MEDIA = "application/xml; charset=utf-8".toMediaType()
         private const val PROPFIND_BODY =
             """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
+        private const val PROPFIND_XML_MAX_BYTES = 2 * 1024 * 1024
     }
 }

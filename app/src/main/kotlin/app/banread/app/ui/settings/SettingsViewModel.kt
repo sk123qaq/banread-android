@@ -12,6 +12,7 @@ import app.banread.model.BundleTransferState
 import app.banread.model.DeletedProviderSnapshot
 import app.banread.model.DesktopBookSummary
 import app.banread.model.DiscoveredModel
+import app.banread.model.EndpointUrlPolicy
 import app.banread.model.LibraryVault
 import app.banread.model.MaskedSecret
 import app.banread.model.OutboxTicket
@@ -1800,8 +1801,14 @@ class SettingsViewModel(
             val parsed = runCatching { URI(clean) }.getOrNull()
             val scheme = parsed?.scheme?.lowercase()
             val host = parsed?.host
-            if ((scheme != "http" && scheme != "https") || host.isNullOrBlank()) {
+            if (parsed == null || (scheme != "http" && scheme != "https") || host.isNullOrBlank()) {
                 return "Base URL 须以 http:// 或 https:// 开头"
+            }
+            if (parsed.rawAuthority?.endsWith(":") == true || parsed.port > 65535) {
+                return "Base URL 须以 http:// 或 https:// 开头"
+            }
+            if (scheme == "http" && !EndpointUrlPolicy.isPrivateOrLoopbackHost(host)) {
+                return "公网地址必须使用 https://（$host）"
             }
             return null
         }

@@ -2,6 +2,7 @@ package app.banread.ai.internal
 
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
+import app.banread.model.EndpointUrlPolicy
 import app.banread.model.LlmPromptRequest
 import app.banread.model.LlmStreamEvent
 import kotlinx.coroutines.CancellationException
@@ -30,6 +31,9 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.io.IOException
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.URI
 import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -86,7 +90,40 @@ internal object HttpStreamingSupport {
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .followSslRedirects(false)
+            .proxySelector(CleartextGuardProxySelector)
+            .addNetworkInterceptor { chain ->
+                EndpointUrlPolicy.checkTransportAllowed(chain.request().url.scheme, chain.request().url.host)
+                chain.proceed(chain.request())
+            }
             .build()
+
+    private object CleartextGuardProxySelector : ProxySelector() {
+        override fun select(uri: URI?): List<Proxy> {
+            if (uri != null) {
+                EndpointUrlPolicy.checkTransportAllowed(uri)
+            }
+            return getDefault()?.select(uri) ?: listOf(Proxy.NO_PROXY)
+        }
+
+        override fun connectFailed(uri: URI?, sa: java.net.SocketAddress?, ioe: IOException?) {
+            getDefault()?.connectFailed(uri, sa, ioe)
+        }
+    }
+
+    private fun transportFailure(providerId: String, request: Request, apiKey: String): LlmStreamEvent.Failed? =
+        try {
+            EndpointUrlPolicy.checkTransportAllowed(request.url.scheme, request.url.host)
+            null
+        } catch (ex: IOException) {
+            LlmStreamEvent.Failed(
+                AppFailure.ProviderAuthOrQuota(
+                    providerId = providerId,
+                    httpCode = null,
+                    message = Redactor.redact(ex.message ?: "Transport blocked", apiKey),
+                ),
+            )
+        }
 
     fun parseRetryAfterMs(headerValue: String?): Long? {
         val raw = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -132,6 +169,10 @@ internal object HttpStreamingSupport {
         var attempt = 0
         while (true) {
             val request = buildRequest()
+            transportFailure(providerId, request, apiKey)?.let { failure ->
+                emit(failure)
+                return@flow
+            }
             var retryDelayMs: Long? = null
             var terminalFailure: LlmStreamEvent.Failed? = null
             var completedNormally = false
@@ -297,6 +338,10 @@ internal object HttpStreamingSupport {
         var attempt = 0
         while (true) {
             val request = buildRequest()
+            transportFailure(providerId, request, apiKey)?.let { failure ->
+                emit(failure)
+                return@flow
+            }
             val call = client.newCall(request)
             var emittedAny = false
             var retryDelayMs: Long? = null
@@ -411,7 +456,15 @@ internal object HttpStreamingSupport {
         providerId: String,
         apiKey: String,
         request: Request,
-    ): Result<JsonObject> = suspendCancellableCoroutine { cont ->
+    ): Result<JsonObject> {
+        val blocked = try {
+            EndpointUrlPolicy.checkTransportAllowed(request.url.scheme, request.url.host)
+            null
+        } catch (ex: IOException) {
+            AppFailureException(AppFailure.NetworkOrSyncConflict(ex.message ?: "Transport blocked"))
+        }
+        if (blocked != null) return Result.failure(blocked)
+        return suspendCancellableCoroutine { cont ->
         val effectiveClient = if (client.callTimeoutMillis == 0 || client.readTimeoutMillis == 0) {
             client.newBuilder()
                 .apply {
@@ -492,6 +545,7 @@ internal object HttpStreamingSupport {
                 }
             },
         )
+        }
     }
 
     private fun redactFailedEvent(event: LlmStreamEvent.Failed, apiKey: String): LlmStreamEvent.Failed {
