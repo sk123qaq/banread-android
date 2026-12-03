@@ -42,6 +42,8 @@ import app.banread.sync.SharePreview
 import app.banread.sync.ShareScopeSelection
 import app.banread.sync.SyncStatusSnapshot
 import app.banread.sync.WebDavConfig
+import app.banread.app.ui.common.userFacingErrorText
+import app.banread.app.ui.common.userFacingFailureText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -347,7 +349,7 @@ class SettingsViewModel(
                     _uiState.value = _uiState.value.copy(snackbarMessage = "已设为默认视觉 VLM 模型")
                 }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(snackbarMessage = err.message ?: "无法设为默认视觉模型")
+                    _uiState.value = _uiState.value.copy(snackbarMessage = userFacingErrorText(err, "无法设为默认视觉模型"))
                 }
         }
     }
@@ -599,7 +601,7 @@ class SettingsViewModel(
                     val msg = when (failure) {
                         is AppFailure.ProviderAuthOrQuota ->
                             "拉取失败${failure.httpCode?.let { " (HTTP $it)" }.orEmpty()}：${failure.message}"
-                        else -> "拉取失败：${err.message ?: "请检查网络或 Endpoint"}"
+                        else -> "拉取失败：${userFacingErrorText(err, "请检查网络或 Endpoint")}"
                     }
                     _uiState.value = _uiState.value.copy(
                         editor = _uiState.value.editor.copy(
@@ -672,7 +674,7 @@ class SettingsViewModel(
                 _uiState.value = _uiState.value.copy(
                     editor = _uiState.value.editor.copy(
                         isSaving = false,
-                        validationError = err.message ?: "保存配置失败",
+                        validationError = userFacingErrorText(err, "保存配置失败"),
                     ),
                 )
             }
@@ -708,7 +710,7 @@ class SettingsViewModel(
                 },
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(
-                        snackbarMessage = "字体导入失败：${err.message ?: "不支持的字体格式"}",
+                        snackbarMessage = "字体导入失败：${userFacingErrorText(err, "不支持的字体格式")}",
                     )
                 },
             )
@@ -852,7 +854,7 @@ class SettingsViewModel(
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(
                         desktopSync = _uiState.value.desktopSync.copy(isLoadingCatalog = false),
-                        snackbarMessage = "拉取桌面书目失败：${err.message ?: "请检查配对与网络"}",
+                        snackbarMessage = "拉取桌面书目失败：${userFacingErrorText(err, "请检查配对与网络")}",
                     )
                 },
             )
@@ -890,7 +892,7 @@ class SettingsViewModel(
                     _uiState.value = _uiState.value.copy(
                         desktopSync = _uiState.value.desktopSync.copy(
                             isPullingBundles = false,
-                            pullingStatusText = "拉取 Outbox 失败：${err.message ?: "离线"}",
+                            pullingStatusText = "拉取 Outbox 失败：${userFacingErrorText(err, "离线")}",
                         ),
                     )
                 },
@@ -951,7 +953,7 @@ class SettingsViewModel(
                 },
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(
-                        snackbarMessage = "刷新待拉取队列失败：${err.message ?: "网络不可达"}",
+                        snackbarMessage = "刷新待拉取队列失败：${userFacingErrorText(err, "网络不可达")}",
                     )
                 },
             )
@@ -998,7 +1000,7 @@ class SettingsViewModel(
                     )
                 }
                 is BundleTransferState.Failed -> {
-                    lastError = state.failure.toString()
+                    lastError = userFacingFailureText(state.failure, "同步失败")
                 }
             }
         }
@@ -1547,7 +1549,7 @@ class SettingsViewModel(
                     _uiState.value = _uiState.value.copy(
                         shareSend = _uiState.value.shareSend.copy(
                             isBusy = false,
-                            errorMessage = err.message ?: "无法启动局域网直连服务",
+                            errorMessage = userFacingErrorText(err, "无法启动局域网直连服务"),
                         ),
                     )
                 },
@@ -1607,7 +1609,7 @@ class SettingsViewModel(
                     },
                     onFailure = { err ->
                         failedTitles += titleById[workId] ?: workId.raw
-                        if (firstError == null) firstError = err.message ?: "导出离线包失败"
+                        if (firstError == null) firstError = userFacingErrorText(err, "导出离线包失败")
                     },
                 )
             }
@@ -1726,7 +1728,7 @@ class SettingsViewModel(
                         shareReceive = _uiState.value.shareReceive.copy(
                             isParsing = false,
                             preview = null,
-                            errorMessage = err.message ?: "解析分享内容失败",
+                            errorMessage = userFacingErrorText(err, "解析分享内容失败"),
                         ),
                     )
                 },
@@ -1763,7 +1765,7 @@ class SettingsViewModel(
                     _uiState.value = _uiState.value.copy(
                         shareReceive = _uiState.value.shareReceive.copy(
                             isImporting = false,
-                            errorMessage = err.message ?: "接收导入失败",
+                            errorMessage = userFacingErrorText(err, "接收导入失败"),
                         ),
                     )
                 },

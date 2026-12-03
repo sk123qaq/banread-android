@@ -98,6 +98,7 @@ interface ReaderEngine {
     suspend fun goTo(anchor: ReadingAnchor, highlightPulseMs: Long = 0L)
     suspend fun applyTypography(profile: TypographyProfile)
     suspend fun applyTheme(theme: ReaderTheme)
+    suspend fun applySystemFontScale(fontScale: Float) {}
     suspend fun applyAppearance(
         theme: ReaderTheme,
         profile: TypographyProfile,

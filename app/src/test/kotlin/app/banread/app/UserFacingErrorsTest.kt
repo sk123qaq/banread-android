@@ -1,5 +1,6 @@
 package app.banread.app
 
+import app.banread.app.ui.common.userFacingFailureText
 import app.banread.app.ui.settings.friendlyConflictText
 import app.banread.app.ui.settings.userFacingErrorText
 import app.banread.model.AppFailure
@@ -61,6 +62,21 @@ class UserFacingErrorsTest {
                 "网络不可达",
             ),
         )
+    }
+
+    @Test
+    fun `provider auth failures that really mean no model configured map to settings guidance`() {
+        val noModel = AppFailure.ProviderAuthOrQuota(
+            providerId = "deepseek",
+            httpCode = 400,
+            message = "No LLM provider configured",
+        )
+
+        val text = userFacingFailureText(noModel, "网络不可达")
+
+        assertEquals("尚未配置 AI 模型，请先前往「设置 → AI 模型」添加", text)
+        assertFalse(text.contains("No LLM provider configured"))
+        assertEquals(text, userFacingErrorText(AppFailureException(noModel), "网络不可达"))
     }
 
     @Test

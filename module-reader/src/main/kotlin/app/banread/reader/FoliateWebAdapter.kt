@@ -274,6 +274,7 @@ class FoliateWebAdapter(
             allowContentAccess = false
             builtInZoomControls = false
             displayZoomControls = false
+            textZoom = 100
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             @Suppress("DEPRECATION")
             allowFileAccessFromFileURLs = false

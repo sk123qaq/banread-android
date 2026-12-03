@@ -85,6 +85,7 @@ internal class DefaultReaderEngine(
     private var currentTheme = ReaderTheme.PAPER_LIGHT
     private var currentAlignment = TextAlignment.JUSTIFY
     private var currentPaginationMode: PaginationMode? = null
+    private var currentSystemFontScale: Float = 1f
     private var hasPushedInitialStyles = false
     private var cachedFonts: List<RegisteredFont>? = null
 
@@ -291,6 +292,15 @@ internal class DefaultReaderEngine(
             currentTypography = profile
             currentPaginationMode = effectiveMode
             pushStylesToRendererLocked()
+        }
+    }
+
+    override suspend fun applySystemFontScale(fontScale: Float) {
+        mutex.withLock {
+            val normalized = if (fontScale.isFinite()) fontScale.coerceIn(0.8f, 2.0f) else 1f
+            if (kotlin.math.abs(normalized - currentSystemFontScale) <= 0.005f) return@withLock
+            currentSystemFontScale = normalized
+            if (hasPushedInitialStyles) pushStylesToRendererLocked()
         }
     }
 
@@ -623,6 +633,7 @@ internal class DefaultReaderEngine(
             theme = currentTheme,
             alignment = currentAlignment,
             registeredFonts = registeredFonts,
+            systemFontScale = currentSystemFontScale,
         )
         if (rendererPort is app.banread.reader.FoliateWebAdapter) {
             rendererPort.setThemeContext(currentTheme)

@@ -19,6 +19,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -52,6 +53,10 @@ data class BanReadPalette(
     val indigo: Color,
     val danger: Color,
     val dangerSoft: Color,
+    val onAccent: Color,
+    val onPine: Color,
+    val onDanger: Color,
+    val onIndigo: Color,
     val isDark: Boolean,
     val isEink: Boolean,
     val animationDurationMs: Int,
@@ -84,6 +89,10 @@ object BanReadPalettes {
         indigo = Color(0xFF2C4056),
         danger = Color(0xFFB42318),
         dangerSoft = Color(0x1CB42318),
+        onAccent = Color.White,
+        onPine = Color.White,
+        onDanger = Color.White,
+        onIndigo = Color.White,
         isDark = false,
         isEink = false,
         animationDurationMs = 180,
@@ -113,6 +122,10 @@ object BanReadPalettes {
         indigo = Color(0xFF2C4056),
         danger = Color(0xFFB42318),
         dangerSoft = Color(0x1CB42318),
+        onAccent = Color.White,
+        onPine = Color.White,
+        onDanger = Color.White,
+        onIndigo = Color.White,
         isDark = false,
         isEink = false,
         animationDurationMs = 180,
@@ -142,6 +155,10 @@ object BanReadPalettes {
         indigo = Color(0xFF7EA5CE),
         danger = Color(0xFFF07167),
         dangerSoft = Color(0x2EF07167),
+        onAccent = Color(0xFF10141C),
+        onPine = Color(0xFF10141C),
+        onDanger = Color(0xFF10141C),
+        onIndigo = Color(0xFF10141C),
         isDark = true,
         isEink = false,
         animationDurationMs = 180,
@@ -171,6 +188,10 @@ object BanReadPalettes {
         indigo = Color(0xFF7EA5CE),
         danger = Color(0xFFF07167),
         dangerSoft = Color(0x2EF07167),
+        onAccent = Color(0xFF10141C),
+        onPine = Color(0xFF10141C),
+        onDanger = Color(0xFF10141C),
+        onIndigo = Color(0xFF10141C),
         isDark = true,
         isEink = false,
         animationDurationMs = 180,
@@ -200,6 +221,10 @@ object BanReadPalettes {
         indigo = Color(0xFF000000),
         danger = Color(0xFF000000),
         dangerSoft = Color(0x1A000000),
+        onAccent = Color.White,
+        onPine = Color.White,
+        onDanger = Color.White,
+        onIndigo = Color.White,
         isDark = false,
         isEink = true,
         animationDurationMs = 0,
@@ -272,9 +297,9 @@ fun BanReadTheme(
     val colorScheme = if (palette.isDark) {
         darkColorScheme(
             primary = palette.cinnabar,
-            onPrimary = Color(0xFF10141C),
+            onPrimary = palette.onAccent,
             secondary = palette.pine,
-            onSecondary = Color(0xFF10141C),
+            onSecondary = palette.onPine,
             background = palette.paper,
             onBackground = palette.ink,
             surface = palette.surface,
@@ -284,13 +309,14 @@ fun BanReadTheme(
             outline = palette.lineStrong,
             outlineVariant = palette.line,
             error = palette.danger,
+            onError = palette.onDanger,
         )
     } else {
         lightColorScheme(
             primary = palette.cinnabar,
-            onPrimary = Color.White,
+            onPrimary = palette.onAccent,
             secondary = palette.pine,
-            onSecondary = Color.White,
+            onSecondary = palette.onPine,
             background = palette.paper,
             onBackground = palette.ink,
             surface = palette.surface,
@@ -300,6 +326,7 @@ fun BanReadTheme(
             outline = palette.lineStrong,
             outlineVariant = palette.line,
             error = palette.danger,
+            onError = palette.onDanger,
         )
     }
 
@@ -342,6 +369,12 @@ object BanReadTheme {
         @Composable
         get() = LocalBanReadPalette.current
 }
+
+/**
+ * Picks a legible foreground (near-black or white) for an arbitrary background color.
+ */
+fun contrastOnColor(background: Color): Color =
+    if (background.luminance() > 0.45f) Color(0xFF10141C) else Color.White
 
 /**
  * Parses a `#RRGGBB` or `#AARRGGBB` hex string safely, falling back to a neutral cloth color.

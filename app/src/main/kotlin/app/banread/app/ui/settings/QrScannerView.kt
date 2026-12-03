@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -60,6 +62,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.app.ui.components.BanReadIcons
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -207,7 +210,7 @@ internal fun QrCameraScannerStage(
                 ) {
                     Text(
                         text = "授权相机",
-                        color = Color.White,
+                        color = palette.onAccent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
@@ -249,6 +252,7 @@ internal fun QrCameraScannerStage(
                 )
                 ScannerCircleAction(
                     glyph = "▣",
+                    icon = BanReadIcons.QrCode,
                     label = "相册",
                     active = false,
                     activeColor = palette.cinnabar,
@@ -256,6 +260,7 @@ internal fun QrCameraScannerStage(
                 )
                 ScannerCircleAction(
                     glyph = "↓",
+                    icon = BanReadIcons.Download,
                     label = "离线包",
                     active = false,
                     activeColor = palette.cinnabar,
@@ -263,6 +268,7 @@ internal fun QrCameraScannerStage(
                 )
                 ScannerCircleAction(
                     glyph = "⧉",
+                    icon = BanReadIcons.LinkArrow,
                     label = "粘贴链接",
                     active = false,
                     activeColor = palette.cinnabar,
@@ -276,11 +282,13 @@ internal fun QrCameraScannerStage(
 @Composable
 private fun ScannerCircleAction(
     glyph: String,
+    icon: ImageVector? = null,
     label: String,
     active: Boolean,
     activeColor: Color,
     onClick: () -> Unit,
 ) {
+    val palette = BanReadTheme.palette
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -293,12 +301,21 @@ private fun ScannerCircleAction(
                 .background(if (active) activeColor else Color.White.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = glyph,
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (active) palette.onAccent else Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Text(
+                    text = glyph,
+                    color = if (active) palette.onAccent else Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
         Text(
             text = label,

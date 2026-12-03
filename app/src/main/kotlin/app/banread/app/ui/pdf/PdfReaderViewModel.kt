@@ -18,6 +18,7 @@ import app.banread.model.SyncCoordinator
 import app.banread.model.WorkId
 import app.banread.reader.PdfViewportState
 import app.banread.reader.RenderedPdfPage
+import app.banread.app.ui.common.userFacingErrorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,7 +148,7 @@ class PdfReaderViewModel(
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "无法打开 PDF 页面",
+                    statusBanner = userFacingErrorText(e, "无法打开 PDF 页面"),
                 )
             }
         }
@@ -185,7 +186,7 @@ class PdfReaderViewModel(
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "无法恢复 PDF 页面",
+                    statusBanner = userFacingErrorText(e, "无法恢复 PDF 页面"),
                 )
             }
         }
@@ -254,7 +255,7 @@ class PdfReaderViewModel(
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "PDF 页面渲染失败",
+                    statusBanner = userFacingErrorText(e, "PDF 页面渲染失败"),
                 )
             }
         }
@@ -274,7 +275,7 @@ class PdfReaderViewModel(
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "PDF 页面渲染失败",
+                    statusBanner = userFacingErrorText(e, "PDF 页面渲染失败"),
                 )
             }
         }
@@ -306,7 +307,7 @@ class PdfReaderViewModel(
                 },
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(
-                        statusBanner = err.message ?: "该 PDF 尚未准备流式重排文本资产",
+                        statusBanner = userFacingErrorText(err, "该 PDF 尚未准备流式重排文本资产"),
                     )
                 },
             )

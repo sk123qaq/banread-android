@@ -22,6 +22,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,7 +100,7 @@ fun BookDetailScreen(
                 onBack = onBack,
                 actions = {
                     SingleLinePill(
-                        text = "$badgeText ▾",
+                        text = "$badgeText",
                         containerColor = palette.cinnabarSoft,
                         contentColor = palette.cinnabar,
                         borderColor = palette.cinnabar,
@@ -132,7 +137,7 @@ fun BookDetailScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .navigationBarsPadding(),
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -185,7 +190,7 @@ fun BookDetailScreen(
                                         )
                                     }
                                     SingleLinePill(
-                                        text = "$badgeText（6+1 视角 ▾）",
+                                        text = "$badgeText（6+1 视角）",
                                         containerColor = palette.cinnabarSoft,
                                         contentColor = palette.cinnabar,
                                         borderColor = palette.cinnabar,
@@ -336,7 +341,7 @@ private fun ChapterOutlineRow(
                 isCurrent -> SingleLinePill(
                     text = "在读",
                     containerColor = palette.cinnabar,
-                    contentColor = Color.White,
+                    contentColor = palette.onAccent,
                     borderColor = palette.cinnabar,
                 )
             }

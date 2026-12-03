@@ -22,6 +22,7 @@ import app.banread.model.VizHostEvent
 import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
+import app.banread.app.ui.common.userFacingFailureText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -716,14 +717,8 @@ class CompanionViewModel(
         CompanionScopeChoice.CHAPTER -> ToolScope.Chapter(state.currentChapterOrdinal)
     }
 
-    private fun formatFailureMessage(failure: AppFailure): String = when (failure) {
-        is AppFailure.DesktopConnectionRequired -> "需连接桌面伴读网关（${failure.featureName}）"
-        is AppFailure.ProviderAuthOrQuota -> failure.message
-        is AppFailure.CapacityPreflightBlocked -> "当前范围受上下文限制：${failure.reason}"
-        is AppFailure.UnsupportedDrmOrFormat -> failure.reason
-        is AppFailure.ScannedPdfNeedsOcr -> "扫描版 PDF 需先 OCR 后才能生成全章文本伴读"
-        is AppFailure.NetworkOrSyncConflict -> failure.message
-    }
+    private fun formatFailureMessage(failure: AppFailure): String =
+        userFacingFailureText(failure, "伴读生成未完成，请重试")
 
     companion object {
         private val INTERRUPTED_FAILURE = AppFailure.NetworkOrSyncConflict("伴读生成中断，请重试")

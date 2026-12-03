@@ -44,6 +44,22 @@ class ReaderCssGeneratorTest {
     }
 
     @Test
+    fun `system font scale multiplies base size and clamps to safe bounds`() {
+        fun css(scale: Float) = ReaderCssGenerator.generate(
+            typography,
+            ReaderTheme.PAPER_LIGHT,
+            systemFontScale = scale,
+        )
+
+        assertTrue(css(1f).contains("font-size: 18.0px !important"))
+        assertTrue(css(1.3f).contains("font-size: 23.4px !important"))
+        assertTrue(css(0.85f).contains("font-size: 15.3px !important"))
+        assertTrue(css(0.5f).contains("font-size: 14.4px !important"))
+        assertTrue(css(3f).contains("font-size: 36.0px !important"))
+        assertTrue(css(Float.NaN).contains("font-size: 18.0px !important"))
+    }
+
+    @Test
     fun `theme accent and eink motion rules follow the selected palette`() {
         val sepia = ReaderCssGenerator.generate(typography, ReaderTheme.SEPIA_WARM)
         assertTrue(sepia.contains("#A8442F"))

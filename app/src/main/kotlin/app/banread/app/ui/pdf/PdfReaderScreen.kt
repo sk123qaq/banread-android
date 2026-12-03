@@ -18,10 +18,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -80,6 +87,7 @@ import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.AppFailure
 import app.banread.model.NormalizedRect
+import app.banread.app.ui.common.userFacingFailureText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -140,7 +148,11 @@ fun PdfReaderScreen(
                 color = palette.surface,
                 shadowElevation = 0.dp,
             ) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
+                Column(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                ) {
                     HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                     Row(
                         modifier = Modifier
@@ -155,7 +167,7 @@ fun PdfReaderScreen(
                             onClick = viewModel::prevPage,
                         )
                         CompactActionButton(
-                            label = if (state.cropModeEnabled) "退出框选" else "✦ 框选图问",
+                            label = if (state.cropModeEnabled) "退出框选" else "框选图问",
                             primary = state.cropModeEnabled,
                             onClick = viewModel::toggleCropMode,
                         )
@@ -183,7 +195,7 @@ fun PdfReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 SingleLinePill(
-                    text = if (state.viewportState.autoCropEnabled) "✓ 自动裁白边" else "自动裁白边",
+                    text = if (state.viewportState.autoCropEnabled) "自动裁白边 · 已开启" else "自动裁白边",
                     containerColor = if (state.viewportState.autoCropEnabled) palette.pineSoft else palette.surface,
                     contentColor = if (state.viewportState.autoCropEnabled) palette.pine else palette.ink2,
                     borderColor = if (state.viewportState.autoCropEnabled) palette.pine else palette.lineStrong,
@@ -365,6 +377,7 @@ fun PdfReaderScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -379,7 +392,7 @@ fun PdfReaderScreen(
                         color = palette.ink,
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    IconButton(onClick = viewModel::dismissVlmResultSheet, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = viewModel::dismissVlmResultSheet, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "关闭", tint = palette.ink2)
                     }
                 }
@@ -423,10 +436,7 @@ fun PdfReaderScreen(
                             text = if (isVisionMissing) {
                                 "请在「设置中心」添加或将支持 Vision 的模型设为默认伴读模型后重试。"
                             } else {
-                                when (vlmErr) {
-                                    is AppFailure.ProviderAuthOrQuota -> vlmErr.message
-                                    else -> vlmErr.toString()
-                                }
+                                userFacingFailureText(vlmErr, "图问请求失败")
                             },
                             color = palette.ink2,
                             fontSize = 12.5.sp,
@@ -486,7 +496,10 @@ private fun ScannedCropPromptDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -516,10 +529,10 @@ private fun ScannedCropPromptDialog(
                 enabled = question.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.cinnabar,
-                    contentColor = Color.White,
+                    contentColor = palette.onAccent,
                 ),
             ) {
-                Text("✦ 发送图问")
+                Text("发送图问")
             }
         },
         dismissButton = {

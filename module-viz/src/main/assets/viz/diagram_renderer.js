@@ -160,7 +160,7 @@
     family: { stroke: 'var(--indigo)', dash: 'none', cls: 'edge-skip', marker: 'indigo', label: '血缘/姻亲' },
   };
 
-  const ACTOR_PALETTE = ['var(--cinnabar)', 'var(--pine)', 'var(--indigo)', 'var(--amber)', '#7c4d2b', '#2b6a7c'];
+  const ACTOR_PALETTE = ['var(--cinnabar)', 'var(--pine)', 'var(--indigo)', 'var(--amber)', 'var(--earth)', 'var(--teal)'];
 
   const DAG_BLUEPRINTS = new Set([
     'argument_map',
@@ -5099,7 +5099,7 @@
     const count = Math.max(1, xs.length);
     const xOf = (i) => padL + (count === 1 ? plotW / 2 : (plotW * i) / (count - 1));
     const xCenter = (i) => (mode === 'comparison' ? padL + (plotW / count) * (i + 0.5) : xOf(i));
-    const palette = ['var(--cinnabar)', 'var(--pine)', 'var(--indigo)', '#7c4d2b'];
+    const palette = ['var(--cinnabar)', 'var(--pine)', 'var(--indigo)', 'var(--earth)'];
     const ticks = 4;
     const grid = [];
     for (let t = 0; t <= ticks; t++) {

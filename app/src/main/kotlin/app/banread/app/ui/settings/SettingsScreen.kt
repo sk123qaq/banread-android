@@ -19,10 +19,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -68,6 +74,8 @@ import androidx.core.content.FileProvider
 import app.banread.app.ui.components.BanReadBottomNav
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
+import androidx.compose.ui.graphics.vector.ImageVector
+import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.IconAdd
 import app.banread.app.ui.components.MainTab
@@ -260,7 +268,7 @@ fun SettingsScreen(
                                         viewModel.checkDesktopHealth()
                                         viewModel.refreshDesktopOutboxPreview()
                                     },
-                                    modifier = Modifier.size(34.dp),
+                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Refresh,
@@ -283,7 +291,7 @@ fun SettingsScreen(
                                     catalogSearchOpen = !catalogSearchOpen
                                     if (!catalogSearchOpen) viewModel.updateDesktopCatalogQuery("")
                                 },
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Search,
@@ -302,7 +310,7 @@ fun SettingsScreen(
                         actions = {
                             IconButton(
                                 onClick = viewModel::refreshDesktopOutboxPreview,
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
@@ -572,7 +580,8 @@ private fun SettingsMainContent(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -583,25 +592,25 @@ private fun SettingsMainContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     QuickActionTile(
-                        glyph = "⊞",
+                        icon = BanReadIcons.QrScan,
                         label = "扫码",
                         onClick = onOpenScanReceive,
                         modifier = Modifier.weight(1f),
                     )
                     QuickActionTile(
-                        glyph = "▣",
+                        icon = BanReadIcons.QrCode,
                         label = "二维码",
                         onClick = onOpenQrShare,
                         modifier = Modifier.weight(1f),
                     )
                     QuickActionTile(
-                        glyph = "↗",
+                        icon = BanReadIcons.LinkArrow,
                         label = "链接",
                         onClick = onOpenLinkShare,
                         modifier = Modifier.weight(1f),
                     )
                     QuickActionTile(
-                        glyph = "↓",
+                        icon = BanReadIcons.Download,
                         label = "离线包",
                         onClick = onOpenOfflineShare,
                         modifier = Modifier.weight(1f),
@@ -692,7 +701,7 @@ private fun SettingsMainContent(
         item(key = "models_and_sync_card") {
             BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
                 SettingsNavRow(
-                    glyph = "✦",
+                    icon = BanReadIcons.Sparkles,
                     title = "AI 模型",
                     value = modelSummary,
                     statusDotColor = if (defaultModel != null) palette.pine else null,
@@ -700,7 +709,7 @@ private fun SettingsMainContent(
                 )
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 SettingsNavRow(
-                    glyph = "⌘",
+                    icon = BanReadIcons.DesktopTerminal,
                     title = "桌面连接",
                     value = desktopSummary,
                     statusDotColor = if (isPaired) palette.pine else palette.lineStrong,
@@ -708,7 +717,7 @@ private fun SettingsMainContent(
                 )
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 SettingsNavRow(
-                    glyph = "☁",
+                    icon = BanReadIcons.CloudSync,
                     title = "云端同步",
                     value = cloudSummary,
                     statusDotColor = if ((state.syncStatus?.cloudBackend ?: CloudSyncBackend.NONE) != CloudSyncBackend.NONE) {
@@ -725,7 +734,7 @@ private fun SettingsMainContent(
 
 @Composable
 private fun QuickActionTile(
-    glyph: String,
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -744,11 +753,11 @@ private fun QuickActionTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = glyph,
-                color = palette.ink,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.ink,
+                modifier = Modifier.size(18.dp),
             )
             Text(
                 text = label,
@@ -763,7 +772,7 @@ private fun QuickActionTile(
 }
 
 @Composable
-private fun SettingsRowIconBox(glyph: String) {
+private fun SettingsRowIconBox(glyph: String? = null, icon: ImageVector? = null) {
     val palette = BanReadTheme.palette
     Box(
         modifier = Modifier
@@ -772,18 +781,28 @@ private fun SettingsRowIconBox(glyph: String) {
             .background(palette.surfaceSubtle),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = glyph,
-            color = palette.ink2,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.ink2,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            Text(
+                text = glyph.orEmpty(),
+                color = palette.ink2,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
 @Composable
 private fun SettingsNavRow(
-    glyph: String,
+    icon: ImageVector? = null,
+    glyph: String? = null,
     title: String,
     value: String,
     statusDotColor: Color? = null,
@@ -802,7 +821,7 @@ private fun SettingsNavRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SettingsRowIconBox(glyph = glyph)
+            SettingsRowIconBox(glyph = glyph, icon = icon)
             Text(
                 text = title,
                 color = palette.ink,
@@ -829,11 +848,11 @@ private fun SettingsNavRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = "›",
-                color = palette.ink3,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+            Icon(
+                imageVector = BanReadIcons.ChevronRight,
+                contentDescription = null,
+                tint = palette.ink3,
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -855,7 +874,8 @@ private fun SettingsModelsSubpage(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

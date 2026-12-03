@@ -4,4 +4,10 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowBackground">#F4F1E8</item>
     </style>
+
+    <style name="Theme.BanRead.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#F4F1E8</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_seal</item>
+        <item name="postSplashScreenTheme">@style/Theme.BanRead</item>
+    </style>
 </resources>
