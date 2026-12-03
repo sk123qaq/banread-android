@@ -40,8 +40,8 @@ export JAVA_HOME=${JAVA_HOME:-$HOME/.local/share/jdks/temurin-21}
 AVD=${BANREAD_AVD:-banread-verify}
 SYSTEM_IMAGE=${BANREAD_SYSTEM_IMAGE:-system-images;android-35;default;x86_64}
 SERIAL=${SERIAL:-emulator-5554}
-APP_ID=app.banread.app
-ACTIVITY=$APP_ID/.MainActivity
+APP_ID=${BANREAD_APP_ID:-app.banread.app.debug}
+ACTIVITY=$APP_ID/app.banread.app.MainActivity
 APK=$ROOT/app/build/outputs/apk/debug/app-debug.apk
 ARTIFACTS=$ROOT/artifacts/verify-banread
 PY=$SKILL_DIR/bin/ui.py
@@ -109,6 +109,9 @@ cmd_doctor() {
   version=$(adb shell dumpsys package "$APP_ID" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -1 | tr -d '\r')
   local expected
   expected=$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' "$ROOT/app/build.gradle.kts" | head -1)
+  if [[ $APP_ID == *.debug && -n $expected ]]; then
+    expected="${expected}-debug"
+  fi
   if [[ -z $version ]]; then
     say "app: not installed — run 'banread-verify up'"
     bad=1

@@ -77,7 +77,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W1-2` | Wave 1 | Room 数据库迁移安全加固（`exportSchema` / 去破坏性迁移 / 主键修复 / 级联删除） | 无 | 2～3h | 无 | `[x] DONE (f646769, 2026-12-03)` |
 | `W1-3` | Wave 1 | 旋转重建防丢失与并发/生命周期 Bug 修复（路由保存 / VizHost 重绑 / VLM 路由 / 锁与泄漏） | 无 | 3～4h | `W1-1` 推荐先行 | `[x] DONE (c8abb4d, 2026-12-03)` |
 | `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[x] DONE (ba68730, 2026-12-03)` |
-| `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[ ] TODO` |
+| `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[x] DONE (051e31f, 2026-12-03)` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
 | `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[ ] TODO` |
 | `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[ ] TODO` |
@@ -326,7 +326,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W1-5` CI 门禁与构建基建纠偏
+#### [x] `W1-5` CI 门禁与构建基建纠偏
 - **状态**：`[ ] TODO` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：1～2h
 - **要改的文件与内容**：
   - [ ] 修复 CI 漏跑问题：`.github/workflows/ci.yml:54` 改为执行 `./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --stacktrace`（并一并清理既有 `:app:lintDebug` 基线 3 处错误：`AndroidManifest.xml:49 AppLinkUrlError`、`BookshelfScreen.kt:496` 与 `MainActivity.kt:223` 的 `ProduceStateDoesNotAssignValue`）；补充 `actions/setup-node` 与独立 TLA+ 校验 job（`formal/reader-session/run-tlc.sh` 下载增加 SHA-256 校验）。
