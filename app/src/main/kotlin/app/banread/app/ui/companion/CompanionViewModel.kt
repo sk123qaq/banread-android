@@ -23,6 +23,7 @@ import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,7 +114,7 @@ class CompanionViewModel(
     )
     val uiState: StateFlow<CompanionUiState> = _uiState.asStateFlow()
 
-    init {
+    fun bindVizHost() {
         vizHostController.attachWebView { event ->
             when (event) {
                 is VizHostEvent.JumpToBlock -> jumpToBlock(event.blockId)
@@ -390,7 +391,7 @@ class CompanionViewModel(
                 tasks.failed(key, INTERRUPTED_FAILURE)
                 publish()
             } finally {
-                tasks.finishOrMarkFailed(key, INTERRUPTED_FAILURE)
+                tasks.finishOrMarkFailed(key, INTERRUPTED_FAILURE, job = coroutineContext[Job] as? Job)
                 publish()
             }
         }

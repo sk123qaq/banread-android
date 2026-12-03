@@ -100,6 +100,11 @@ fun CompanionSheetOverlay(
         viewModel.setTheme(palette.readerTheme)
     }
 
+    DisposableEffect(viewModel, vizHostController) {
+        viewModel.bindVizHost()
+        onDispose {}
+    }
+
     if (state.detent == CompanionDetent.CLOSED) return
 
     BoxWithConstraints(

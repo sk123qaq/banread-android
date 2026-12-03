@@ -33,6 +33,8 @@ internal class EphemeralLanHttpServer(
 ) : Closeable {
 
     private val running = AtomicBoolean(true)
+
+    val isActive: Boolean get() = running.get() && !serverSocket.isClosed
     private val serverSocket: ServerSocket = try {
         ServerSocket(preferredPort, 16, InetAddress.getByName(bindHost))
     } catch (_: Exception) {

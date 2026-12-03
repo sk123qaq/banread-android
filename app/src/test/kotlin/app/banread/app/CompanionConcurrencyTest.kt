@@ -59,6 +59,7 @@ class CompanionConcurrencyTest {
         val engine = GatedCompanionEngine(registry)
         val viz = FakeVizHostController()
         val vm = CompanionViewModel(engine, vault, FakeReaderEngine(), registry, viz)
+        vm.bindVizHost()
         return Subject(vm, engine, viz)
     }
 

@@ -136,7 +136,12 @@ internal class CompanionTaskRegistry(private val maxSlots: Int = DEFAULT_MAX_SLO
     }
 
     @Synchronized
-    fun finishOrMarkFailed(key: CompanionTaskKey, fallbackFailure: AppFailure): Boolean {
+    fun finishOrMarkFailed(
+        key: CompanionTaskKey,
+        fallbackFailure: AppFailure,
+        job: Job? = null,
+    ): Boolean {
+        if (job != null && jobs[key] !== job) return false
         running.remove(key)
         jobs.remove(key)
         if (slots[key] is CompanionToolSlot.Running) {

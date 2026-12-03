@@ -310,6 +310,62 @@ class DefaultReaderEngineConcurrencyTest {
         assertEquals(w2, engine.activeState.value.workId)
     }
 
+    @Test
+    fun `saveAnnotation skips decorations for a non-active work and renders for the active one`() = runTest {
+        val w1 = ingestAndCache(buildBcBook(tempFolder.newFile("W301.bcbook"), chapterCount = 4))
+        val w2 = ingestAndCache(buildBcBook(tempFolder.newFile("W302.bcbook"), chapterCount = 4))
+        engine.open(w1, ReadingSurfaceMode.REFLOWABLE)
+        renderer.events.clear()
+
+        val inactiveAnchor = vault.resolveAnchor(w2, ChapterOrdinal(1), BlockId("B01"))
+        engine.saveAnnotation(w2, inactiveAnchor, "amber", "非活跃作品批注")
+
+        assertEquals(w1, engine.activeState.value.workId)
+        assertTrue(
+            "non-active work must not reach rendererPort.renderDecorations",
+            renderer.events.none { it.startsWith("decorations") },
+        )
+        assertEquals(1, engine.listNoteLogEntries(w2).size)
+
+        val activeAnchor = vault.resolveAnchor(w1, ChapterOrdinal(2), BlockId("B01"))
+        engine.saveAnnotation(w1, activeAnchor, "amber", "活跃作品批注")
+
+        assertEquals(1, renderer.events.count { it.startsWith("decorations") })
+        assertEquals(1, engine.listNoteLogEntries(w1).size)
+    }
+
+    @Test
+    fun `concurrent saveAnnotation calls all persist without deadlock`() = runTest {
+        val workId = ingestAndCache(buildBcBook(tempFolder.newFile("W303.bcbook"), chapterCount = 4))
+        engine.open(workId, ReadingSurfaceMode.REFLOWABLE)
+
+        val jobs = (0 until 16).map { index ->
+            async {
+                val anchor = vault.resolveAnchor(workId, ChapterOrdinal((index % 4) + 1), BlockId("B01"))
+                engine.saveAnnotation(workId, anchor, "amber", "并发批注-$index")
+            }
+        }
+        jobs.joinAll()
+
+        assertEquals(16, engine.listNoteLogEntries(workId).size)
+    }
+
+    @Test
+    fun `migrateWorkState moves progress and syncs the active session state`() = runTest {
+        val fromWork = ingestAndCache(buildBcBook(tempFolder.newFile("W304.bcbook"), chapterCount = 6))
+        val toWork = ingestAndCache(buildBcBook(tempFolder.newFile("W305.bcbook"), chapterCount = 6))
+        engine.open(fromWork, ReadingSurfaceMode.REFLOWABLE)
+        val cursor = vault.resolveAnchor(fromWork, ChapterOrdinal(4), BlockId("B01"))
+        engine.goTo(cursor)
+
+        engine.migrateWorkState(fromWork, toWork)
+
+        assertEquals(toWork, engine.activeState.value.workId)
+        assertEquals(ChapterOrdinal(4), engine.activeState.value.currentCursor?.ordinal)
+        assertTrue(engine.snapshotProgress(fromWork)?.cursor == null)
+        assertEquals(ChapterOrdinal(4), engine.snapshotProgress(toWork)?.cursor?.ordinal)
+    }
+
     private suspend fun ingestAndCache(file: File): WorkId {
         val workId = vault.ingestStudyPack(file.absolutePath).getOrThrow().workId
         vault.warmOutline(workId)

@@ -12,8 +12,10 @@ class VolumeKeyPager(
     private val onPrevPage: () -> Unit,
     private val onNextPage: () -> Unit,
 ) {
-    fun onKeyDown(keyCode: Int): Boolean {
+    fun onKeyDown(keyCode: Int, repeatCount: Int = 0): Boolean {
         if (!isReaderActive || !isEnabled) return false
+        if (!isVolumeKey(keyCode)) return false
+        if (repeatCount > 0) return true
         return when (keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 onPrevPage()
@@ -26,4 +28,12 @@ class VolumeKeyPager(
             else -> false
         }
     }
+
+    fun onKeyUp(keyCode: Int): Boolean {
+        if (!isReaderActive || !isEnabled) return false
+        return isVolumeKey(keyCode)
+    }
+
+    private fun isVolumeKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 }

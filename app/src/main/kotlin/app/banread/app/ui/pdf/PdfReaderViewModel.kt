@@ -18,6 +18,7 @@ import app.banread.model.SyncCoordinator
 import app.banread.model.WorkId
 import app.banread.reader.PdfViewportState
 import app.banread.reader.RenderedPdfPage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,7 +44,52 @@ data class PdfReaderUiState(
     val remoteCursorBanner: RemoteCursorBanner? = null,
     val statusBanner: String? = null,
     val shouldSwitchToReflowScreen: Boolean = false,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PdfReaderUiState) return false
+        return workId == other.workId &&
+            title == other.title &&
+            isScannedPdf == other.isScannedPdf &&
+            canReflow == other.canReflow &&
+            viewportState == other.viewportState &&
+            renderedPage == other.renderedPage &&
+            cropModeEnabled == other.cropModeEnabled &&
+            pendingCropRect == other.pendingCropRect &&
+            activeCropPngBytes.contentEquals(other.activeCropPngBytes) &&
+            showVlmPromptDialog == other.showVlmPromptDialog &&
+            isVlmStreaming == other.isVlmStreaming &&
+            vlmThinkingText == other.vlmThinkingText &&
+            vlmAnswerMarkdown == other.vlmAnswerMarkdown &&
+            vlmFailure == other.vlmFailure &&
+            showVlmResultSheet == other.showVlmResultSheet &&
+            remoteCursorBanner == other.remoteCursorBanner &&
+            statusBanner == other.statusBanner &&
+            shouldSwitchToReflowScreen == other.shouldSwitchToReflowScreen
+    }
+
+    override fun hashCode(): Int {
+        var result = workId.hashCode()
+        result = 31 * result + title.hashCode()
+        result = 31 * result + isScannedPdf.hashCode()
+        result = 31 * result + canReflow.hashCode()
+        result = 31 * result + viewportState.hashCode()
+        result = 31 * result + (renderedPage?.hashCode() ?: 0)
+        result = 31 * result + cropModeEnabled.hashCode()
+        result = 31 * result + (pendingCropRect?.hashCode() ?: 0)
+        result = 31 * result + (activeCropPngBytes?.contentHashCode() ?: 0)
+        result = 31 * result + showVlmPromptDialog.hashCode()
+        result = 31 * result + isVlmStreaming.hashCode()
+        result = 31 * result + vlmThinkingText.hashCode()
+        result = 31 * result + vlmAnswerMarkdown.hashCode()
+        result = 31 * result + (vlmFailure?.hashCode() ?: 0)
+        result = 31 * result + showVlmResultSheet.hashCode()
+        result = 31 * result + (remoteCursorBanner?.hashCode() ?: 0)
+        result = 31 * result + (statusBanner?.hashCode() ?: 0)
+        result = 31 * result + shouldSwitchToReflowScreen.hashCode()
+        return result
+    }
+}
 
 class PdfReaderViewModel(
     private val workId: WorkId,
@@ -57,6 +103,7 @@ class PdfReaderViewModel(
 
     private var lastTargetWidthPx: Int = 1080
     private var vlmJob: Job? = null
+    private var renderJob: Job? = null
 
     private val _uiState = MutableStateFlow(PdfReaderUiState(workId = workId))
     val uiState: StateFlow<PdfReaderUiState> = _uiState.asStateFlow()
@@ -81,17 +128,45 @@ class PdfReaderViewModel(
 
     private fun openSession() {
         viewModelScope.launch {
-            val summary = libraryVault.getWorkSummary(workId)
-            readerEngine.open(workId, ReadingSurfaceMode.PDF_FIXED)
-            readerEngine.applyTheme(appPreferences.state.value.theme)
-            val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
-            _uiState.value = _uiState.value.copy(
-                title = summary?.title ?: workId.raw,
-                isScannedPdf = summary?.isScannedPdf ?: false,
-                canReflow = summary != null && !summary.isScannedPdf,
-                renderedPage = page,
-            )
-            reconcileRemoteProgress()
+            try {
+                val summary = libraryVault.getWorkSummary(workId)
+                readerEngine.open(workId, ReadingSurfaceMode.PDF_FIXED)
+                readerEngine.applyTheme(appPreferences.state.value.theme)
+                val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                _uiState.value = _uiState.value.copy(
+                    title = summary?.title ?: workId.raw,
+                    isScannedPdf = summary?.isScannedPdf ?: false,
+                    canReflow = summary != null && !summary.isScannedPdf,
+                    renderedPage = page,
+                )
+                reconcileRemoteProgress()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    statusBanner = e.message ?: "无法打开 PDF 页面",
+                )
+            }
+        }
+    }
+
+    fun onSurfaceRecreated() {
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch {
+            try {
+                val active = readerEngine.activeState.value
+                if (active.workId == workId && active.mode == ReadingSurfaceMode.PDF_FIXED) {
+                    active.currentCursor?.let { cursor -> readerEngine.goTo(cursor) }
+                }
+                val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                _uiState.value = _uiState.value.copy(renderedPage = page)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    statusBanner = e.message ?: "无法恢复 PDF 页面",
+                )
+            }
         }
     }
 
@@ -129,31 +204,56 @@ class PdfReaderViewModel(
     }
 
     fun rerenderCurrentPage() {
-        viewModelScope.launch {
-            val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
-            _uiState.value = _uiState.value.copy(renderedPage = page)
+        launchRender {
+            pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
         }
     }
 
     fun nextPage() {
-        viewModelScope.launch {
+        launchPageTurn {
             pdfSurfaceController.nextPage()
-            val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
-            _uiState.value = _uiState.value.copy(
-                renderedPage = page,
-                pendingCropRect = null,
-            )
         }
     }
 
     fun prevPage() {
-        viewModelScope.launch {
+        launchPageTurn {
             pdfSurfaceController.prevPage()
-            val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
-            _uiState.value = _uiState.value.copy(
-                renderedPage = page,
-                pendingCropRect = null,
-            )
+        }
+    }
+
+    private fun launchRender(block: suspend () -> RenderedPdfPage?) {
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch {
+            try {
+                val page = block()
+                _uiState.value = _uiState.value.copy(renderedPage = page)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    statusBanner = e.message ?: "PDF 页面渲染失败",
+                )
+            }
+        }
+    }
+
+    private fun launchPageTurn(turn: suspend () -> Unit) {
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch {
+            try {
+                turn()
+                val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                _uiState.value = _uiState.value.copy(
+                    renderedPage = page,
+                    pendingCropRect = null,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    statusBanner = e.message ?: "PDF 页面渲染失败",
+                )
+            }
         }
     }
 

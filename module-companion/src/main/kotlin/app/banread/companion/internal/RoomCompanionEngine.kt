@@ -94,6 +94,8 @@ internal class RoomCompanionEngine(
         }
 
         val scopeKey = scopeKeyFor(request.scope)
+        // 损坏缓存被移除后仍需继承原置顶标记，否则自愈重建会把收藏项降级为可被 LRU 淘汰。
+        var evictedPinned = false
 
         if (!request.forceRefresh) {
             val exact = dao.getExactResult(
@@ -110,10 +112,23 @@ internal class RoomCompanionEngine(
                     promptVersion = PromptCatalog.PROMPT_VERSION,
                     nowMs = System.currentTimeMillis(),
                 )
-                val artifact = json.decodeFromString(AuditedArtifact.serializer(), exact.artifactJson)
-                val isStale = !isContentHashCompatible(exact.chapterContentSha256, ctx.chapterContentSha256)
-                emit(CompanionEvent.CachedHit(artifact = artifact, isStale = isStale))
-                return@flow
+                val artifact = runCatching {
+                    json.decodeFromString(AuditedArtifact.serializer(), exact.artifactJson)
+                }.getOrNull()
+                if (artifact != null) {
+                    val isStale = !isContentHashCompatible(exact.chapterContentSha256, ctx.chapterContentSha256)
+                    emit(CompanionEvent.CachedHit(artifact = artifact, isStale = isStale))
+                    return@flow
+                }
+                evictedPinned = exact.isPinned
+                runCatching {
+                    dao.deleteResult(
+                        workId = request.workId.raw,
+                        scopeKey = scopeKey,
+                        toolId = effectiveToolId,
+                        promptVersion = PromptCatalog.PROMPT_VERSION,
+                    )
+                }
             }
         }
 
@@ -210,6 +225,12 @@ internal class RoomCompanionEngine(
         val serialized = json.encodeToString(AuditedArtifact.serializer(), artifact)
         val now = System.currentTimeMillis()
         val approxTokens = ceil((builtPrompt.systemPrompt.length + builtPrompt.userPrompt.length + rawResponse.length) * 1.1).toLong()
+        val previousPin = evictedPinned || (dao.getExactResult(
+            workId = request.workId.raw,
+            scopeKey = scopeKey,
+            toolId = effectiveToolId,
+            promptVersion = PromptCatalog.PROMPT_VERSION,
+        )?.isPinned ?: false)
         dao.upsertAndEnforceLru(
             CompanionResultEntity(
                 workId = request.workId.raw,
@@ -221,7 +242,7 @@ internal class RoomCompanionEngine(
                 artifactJson = serialized,
                 tokenCost = approxTokens,
                 byteSize = serialized.toByteArray(Charsets.UTF_8).size.toLong(),
-                isPinned = false,
+                isPinned = previousPin,
                 createdAtMs = now,
                 lastAccessedAtMs = now,
             ),
@@ -344,17 +365,19 @@ internal class RoomCompanionEngine(
         question: String,
     ): Flow<CompanionEvent> = flow {
         val profiles = aiRuntime.listProviderProfiles()
-        val active = profiles.firstOrNull()
-        if (active == null || !active.capabilities.supportsVision) {
+        val active = profiles.firstOrNull { it.isDefaultVision && it.capabilities.supportsVision }
+            ?: profiles.firstOrNull { it.capabilities.supportsVision }
+        if (active == null) {
+            val fallback = profiles.firstOrNull()
             emit(
                 CompanionEvent.Failure(
                     AppFailure.ProviderAuthOrQuota(
-                        providerId = active?.id ?: "none",
+                        providerId = fallback?.id ?: "none",
                         httpCode = null,
-                        message = if (active == null) {
+                        message = if (fallback == null) {
                             "No active LLM provider configured for vision query"
                         } else {
-                            "Provider ${active.id} does not support vision (supportsVision=false)"
+                            "Provider ${fallback.id} does not support vision (supportsVision=false)"
                         },
                     ),
                 ),

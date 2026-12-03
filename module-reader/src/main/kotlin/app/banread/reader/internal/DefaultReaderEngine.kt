@@ -1,5 +1,6 @@
 package app.banread.reader.internal
 
+import androidx.room.withTransaction
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.BlockId
@@ -320,11 +321,15 @@ internal class DefaultReaderEngine(
             updatedAtMs = now,
             deletedAtMs = null,
         )
-        val notes = withContext(ioDispatcher) {
-            dao.upsertAnnotation(entity)
-            dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
+        mutex.withLock {
+            val loaded = withContext(ioDispatcher) {
+                dao.upsertAnnotation(entity)
+                dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
+            }
+            if (_activeState.value.workId == workId) {
+                rendererPort.renderDecorations(loaded)
+            }
         }
-        rendererPort.renderDecorations(notes)
     }
 
     override suspend fun snapshotProgress(workId: WorkId): DeviceProgressShard? = mutex.withLock {
@@ -435,27 +440,33 @@ internal class DefaultReaderEngine(
         mutex.withLock {
             flushPendingProgressInternal()
             withContext(ioDispatcher) {
-                val oldProgress = dao.findProgress(fromWorkId.raw)
-                val targetProgress = dao.findProgress(toWorkId.raw)
-                if (oldProgress != null) {
-                    val mergedProgress = if (targetProgress == null || oldProgress.updatedAtMs >= targetProgress.updatedAtMs) {
-                        oldProgress.copy(workId = toWorkId.raw)
-                    } else {
-                        targetProgress
+                db.withTransaction {
+                    val oldProgress = dao.findProgress(fromWorkId.raw)
+                    val targetProgress = dao.findProgress(toWorkId.raw)
+                    if (oldProgress != null) {
+                        val mergedProgress = if (targetProgress == null || oldProgress.updatedAtMs >= targetProgress.updatedAtMs) {
+                            oldProgress.copy(workId = toWorkId.raw)
+                        } else {
+                            targetProgress
+                        }
+                        dao.upsertProgress(mergedProgress)
+                        dao.deleteProgress(fromWorkId.raw)
                     }
-                    dao.upsertProgress(mergedProgress)
-                    dao.deleteProgress(fromWorkId.raw)
-                }
-                val oldNotes = dao.getAllAnnotations(fromWorkId.raw)
-                for (note in oldNotes) {
-                    val existingTarget = dao.findAnnotation(toWorkId.raw, note.noteId)
-                    if (existingTarget == null || note.updatedAtMs > existingTarget.updatedAtMs) {
-                        dao.upsertAnnotation(note.copy(workId = toWorkId.raw))
+                    val oldNotes = dao.getAllAnnotations(fromWorkId.raw)
+                    for (note in oldNotes) {
+                        val existingTarget = dao.findAnnotation(toWorkId.raw, note.noteId)
+                        if (existingTarget == null || note.updatedAtMs > existingTarget.updatedAtMs) {
+                            dao.upsertAnnotation(note.copy(workId = toWorkId.raw))
+                        }
+                    }
+                    if (oldNotes.isNotEmpty()) {
+                        dao.reassignAnnotationsWorkId(fromWorkId.raw, toWorkId.raw)
                     }
                 }
-                if (oldNotes.isNotEmpty()) {
-                    dao.reassignAnnotationsWorkId(fromWorkId.raw, toWorkId.raw)
-                }
+            }
+            val current = _activeState.value
+            if (current.workId == fromWorkId) {
+                _activeState.value = current.copy(workId = toWorkId)
             }
         }
     }
@@ -626,16 +637,18 @@ internal class DefaultReaderEngine(
         if (remaining.isNotEmpty()) {
             runCatching {
                 runBlocking {
-                    ioWriteMutex.withLock {
-                        for (item in remaining) {
-                            dao.upsertProgress(
-                                ReadingProgressEntity(
-                                    workId = item.workId.raw,
-                                    surfaceMode = item.mode.name,
-                                    cursorJson = encodeAnchor(item.anchor),
-                                    updatedAtMs = item.updatedAtMs,
-                                ),
-                            )
+                    withContext(ioDispatcher) {
+                        ioWriteMutex.withLock {
+                            for (item in remaining) {
+                                dao.upsertProgress(
+                                    ReadingProgressEntity(
+                                        workId = item.workId.raw,
+                                        surfaceMode = item.mode.name,
+                                        cursorJson = encodeAnchor(item.anchor),
+                                        updatedAtMs = item.updatedAtMs,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }

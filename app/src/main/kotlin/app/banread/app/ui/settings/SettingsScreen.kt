@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,8 +106,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val uiScope = rememberCoroutineScope()
-    var subPage by remember { mutableStateOf(SettingsSubPage.MAIN) }
-    var transferTab by remember { mutableStateOf(TransferHubTab.SCAN) }
+    var subPage by rememberSaveable { mutableStateOf(SettingsSubPage.MAIN) }
+    var transferTab by rememberSaveable { mutableStateOf(TransferHubTab.SCAN) }
     var catalogSearchOpen by remember { mutableStateOf(false) }
     var healthStartScan by remember { mutableStateOf(false) }
 
@@ -180,6 +181,7 @@ fun SettingsScreen(
                         }
                     } else {
                         putExtra(Intent.EXTRA_STREAM, uris.first())
+                        clipData = ClipData.newRawUri("banread_share", uris.first())
                     }
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }

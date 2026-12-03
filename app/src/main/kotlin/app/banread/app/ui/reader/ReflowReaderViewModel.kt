@@ -23,6 +23,7 @@ import app.banread.reader.FontManager
 import app.banread.reader.PaginationMode
 import app.banread.reader.RegisteredFont
 import app.banread.reader.TextSelectionEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -155,6 +156,10 @@ class ReflowReaderViewModel(
         }
     }
 
+    fun rehydrateSurface() {
+        reopenSurface()
+    }
+
     fun syncPreferencesAndOutline() {
         viewModelScope.launch {
             activeSessionJob?.join()
@@ -186,7 +191,17 @@ class ReflowReaderViewModel(
         val prefs = appPreferences.state.value
 
         if (callOpen) {
-            readerEngine.open(workId, ReadingSurfaceMode.REFLOWABLE)
+            try {
+                readerEngine.open(workId, ReadingSurfaceMode.REFLOWABLE)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    bookTitle = outline?.title.orEmpty(),
+                    statusBanner = e.message ?: "无法打开阅读界面",
+                )
+                return
+            }
         }
         readerEngine.applyAppearance(prefs.theme, prefs.typography, prefs.paginationMode)
         lastSyncedAppearance = Triple(prefs.theme, prefs.typography, prefs.paginationMode)

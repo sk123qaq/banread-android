@@ -189,23 +189,30 @@ class FoliateWebAdapter(
 
     fun releaseToPool(webView: WebView) {
         webView.setOnTouchListener(null)
-        if (isLive(webView) && pooledBridgeReady) {
-            runOnMain {
-                if (isLive(webView)) {
-                    webView.evaluateJavascript(
-                        "window.BanReadBridge && window.BanReadBridge.resetTransientState && window.BanReadBridge.resetTransientState();",
-                        null,
-                    )
+        try {
+            val resetScript =
+                "window.BanReadBridge && window.BanReadBridge.resetTransientState && window.BanReadBridge.resetTransientState();"
+            if (isLive(webView) && pooledBridgeReady) {
+                val reset = Runnable {
+                    if (pooledWebView === webView) {
+                        webView.evaluateJavascript(resetScript, null)
+                    }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    reset.run()
+                } else {
+                    mainHandler.post(reset)
                 }
             }
-        }
-        synchronized(stateLock) {
-            if ((rendererState as? RendererState.Attached)?.webView === webView) {
-                rendererState = RendererState.Detached()
+            synchronized(stateLock) {
+                if ((rendererState as? RendererState.Attached)?.webView === webView) {
+                    rendererState = RendererState.Detached()
+                }
             }
+            (webView.parent as? ViewGroup)?.removeView(webView)
+        } finally {
+            contextWrapper.baseContext = appContext
         }
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        contextWrapper.baseContext = appContext
     }
 
     fun destroyPooledWebView() {

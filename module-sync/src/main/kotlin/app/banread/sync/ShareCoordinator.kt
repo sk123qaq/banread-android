@@ -51,6 +51,20 @@ internal data class ShareCompanionBundle(
 )
 
 /**
+ * 会话 TTL 到期或底层服务已关闭时都必须失效，避免 UI 继续向已停止的端口发起互传。
+ */
+internal fun shouldExpireLanSession(
+    session: LanShareSession?,
+    server: EphemeralLanHttpServer?,
+    expiresAtMs: Long,
+    nowMs: Long,
+): Boolean {
+    if (session == null) return false
+    if (nowMs >= expiresAtMs) return true
+    return server?.isActive != true
+}
+
+/**
  * Unified SHA-256 Manifest 3-Channel Share Engine:
  * 1. Channel 1 — Cloudflare R2 / Worker 24h E2EE Relay (AES-256-GCM; key ONLY in `#k=` fragment).
  * 2. Channel 2 — LAN Direct Transfer (ephemeral local HTTP server with 6-digit pairing code).
@@ -77,11 +91,16 @@ class ShareCoordinator internal constructor(
     }
     private val secureRandom = SecureRandom()
 
+    private val lanLock = Any()
+
     @Volatile
     private var activeLanServer: EphemeralLanHttpServer? = null
 
     @Volatile
     private var activeLanSession: LanShareSession? = null
+
+    @Volatile
+    private var activeLanSessionExpiresAtMs: Long = 0L
 
     suspend fun configureR2Relay(relayBaseUrl: String, uploadToken: String? = null) {
         val cleanUrl = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(relayBaseUrl)
@@ -179,8 +198,8 @@ class ShareCoordinator internal constructor(
                 pairingCode = pairingCode,
                 bindHost = bindHost,
                 preferredPort = preferredPort,
+                ttlMinutes = LAN_SESSION_TTL_MS / 60_000L,
             )
-            activeLanServer = server
             val baseUrl = "http://${server.hostForShareUrl}:${server.port}"
             val session = LanShareSession(
                 shareId = shareId,
@@ -188,17 +207,42 @@ class ShareCoordinator internal constructor(
                 pairingCode = formattedCode,
                 manifest = prepared.manifest,
             )
-            activeLanSession = session
+            val superseded = synchronized(lanLock) {
+                val previous = activeLanServer
+                activeLanServer = server
+                activeLanSession = session
+                activeLanSessionExpiresAtMs = System.currentTimeMillis() + LAN_SESSION_TTL_MS
+                previous
+            }
+            runCatching { superseded?.close() }
             session
         }
     }
 
-    fun currentLanSession(): LanShareSession? = activeLanSession
+    fun currentLanSession(): LanShareSession? {
+        val nowMs = System.currentTimeMillis()
+        val expiredServer = synchronized(lanLock) {
+            val session = activeLanSession ?: return null
+            if (!shouldExpireLanSession(session, activeLanServer, activeLanSessionExpiresAtMs, nowMs)) return session
+            val server = activeLanServer
+            activeLanServer = null
+            activeLanSession = null
+            activeLanSessionExpiresAtMs = 0L
+            server
+        }
+        runCatching { expiredServer?.close() }
+        return null
+    }
 
     fun stopLanShareServer() {
-        activeLanServer?.close()
-        activeLanServer = null
-        activeLanSession = null
+        val server = synchronized(lanLock) {
+            val current = activeLanServer
+            activeLanServer = null
+            activeLanSession = null
+            activeLanSessionExpiresAtMs = 0L
+            current
+        }
+        runCatching { server?.close() }
     }
 
 
@@ -748,6 +792,7 @@ class ShareCoordinator internal constructor(
         private const val ENTRY_COMPANION = "companion.json"
         private val OCTET_MEDIA = "application/octet-stream".toMediaType()
         const val SHARE_EXPORT_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        const val LAN_SESSION_TTL_MS = 15L * 60L * 1000L
         private const val TEMP_EXPORT_MAX_AGE_MS = 5L * 60L * 1000L
         const val MAX_RETAINED_SHARE_EXPORTS = 20
 
