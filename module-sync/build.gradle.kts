@@ -33,7 +33,6 @@ dependencies {
     implementation(project(":module-reader"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.work.runtime.ktx)
-    implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
 
     testImplementation(project(":module-ai"))

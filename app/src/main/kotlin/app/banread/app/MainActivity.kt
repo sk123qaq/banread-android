@@ -22,7 +22,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,12 +50,10 @@ import app.banread.app.ui.settings.SettingsViewModel
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ChapterOrdinal
-import app.banread.model.LibraryVault
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.ToolId
 import app.banread.model.WorkId
-import app.banread.model.registry.ProfileRegistry
 import app.banread.reader.VolumeKeyPager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -295,12 +292,12 @@ private fun BanReadAppRoot(
         }
     }
 
-    val bookshelfDeps by produceState<Pair<LibraryVault, ProfileRegistry>?>(
-        initialValue = container.bookshelfDepsIfReady(),
-        container,
-    ) {
-        if (value == null) {
-            value = container.awaitBookshelfDeps()
+    var bookshelfDeps by remember(container) {
+        mutableStateOf(container.bookshelfDepsIfReady())
+    }
+    LaunchedEffect(container) {
+        if (bookshelfDeps == null) {
+            bookshelfDeps = container.awaitBookshelfDeps()
         }
     }
 
