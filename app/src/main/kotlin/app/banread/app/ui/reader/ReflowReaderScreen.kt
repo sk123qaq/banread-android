@@ -817,6 +817,7 @@ internal class ReaderTapZoneTouchListener(
     private val overlayTouchedSince: (Long) -> Boolean = { false },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val tapTimeoutMs: Long = 300L,
+    private val overlayGuardMs: Long = 120L,
 ) : View.OnTouchListener {
     private var downX = 0f
     private var downY = 0f
@@ -847,11 +848,21 @@ internal class ReaderTapZoneTouchListener(
                     if (overlayTouchedSince(downTimeMs)) return false
                     val nx = event.x / view.width.toFloat()
                     val ny = event.y / view.height.toFloat()
-                    when {
-                        nx < 0.30f || (ny > 0.66f && nx < 0.42f) -> onPrevPage()
-                        nx > 0.70f || (ny > 0.66f && nx > 0.58f) -> onNextPage()
-                        else -> onTapCenterZone()
+                    val pageTurn: () -> Unit = when {
+                        nx < 0.30f || (ny > 0.66f && nx < 0.42f) -> onPrevPage
+                        nx > 0.70f || (ny > 0.66f && nx > 0.58f) -> onNextPage
+                        else -> {
+                            onTapCenterZone()
+                            return false
+                        }
                     }
+                    // 翻页留一个很短的窗口：JS 的 touchstart 通常早于 ACTION_UP，但桥线程偶尔晚一步，
+                    // 这期间上报了浮层触摸就作废本次翻页，避免 chip 点击既开伴读又翻页。
+                    // 取快照：窗口内新的 ACTION_DOWN 会改写 downTimeMs，不能污染本次判定。
+                    val downTimeAtUpMs = downTimeMs
+                    view.postDelayed({
+                        if (!overlayTouchedSince(downTimeAtUpMs)) pageTurn()
+                    }, overlayGuardMs)
                 }
             }
         }

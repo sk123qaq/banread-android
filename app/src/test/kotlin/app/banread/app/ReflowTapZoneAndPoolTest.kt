@@ -93,6 +93,8 @@ class ReflowTapZoneAndPoolTest {
             }
             reusedWebView.dispatchTouchEvent(up)
             up.recycle()
+            // 翻页动作要等浮层守卫窗口过期才执行，所以这里顺便把延时任务跑完。
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
         }
 
         // Left edge -> prevPage
@@ -181,6 +183,11 @@ class ReflowTapZoneAndPoolTest {
             ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
         )
 
+        // 翻页动作要等浮层守卫窗口过期才会真正执行。
+        fun settle() {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
+        }
+
         fun tap(x: Float, y: Float) {
             val down = MotionEvent.obtain(nowMs, nowMs, MotionEvent.ACTION_DOWN, x, y, 0).apply {
                 source = InputDevice.SOURCE_TOUCHSCREEN
@@ -193,13 +200,14 @@ class ReflowTapZoneAndPoolTest {
             }
             webView.dispatchTouchEvent(up)
             up.recycle()
+            settle()
         }
 
         // 左边缘普通点击：照旧翻上一页
         tap(150f, 1200f)
         assertEquals(1, prevCount)
 
-        // 同一位置，但 JS 报过“落在钉住 chip 上”：不能再翻页
+        // 同一位置，但 JS 在 ACTION_UP 之前就报了“落在钉住 chip 上”：不能再翻页
         overlayGestureStartMs = nowMs
         tap(150f, 1200f)
         assertEquals("overlay tap must not page-turn", 1, prevCount)
@@ -210,6 +218,122 @@ class ReflowTapZoneAndPoolTest {
         overlayGestureStartMs = -1L
         tap(150f, 1200f)
         assertEquals(2, prevCount)
+
+        adapter.destroyPooledWebView()
+    }
+
+    @Test
+    fun `page turn waits out the overlay guard so a late chip report still cancels it`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val filesRoot = tempFolder.newFolder("overlay_race_files")
+        val adapter = FoliateWebAdapter(activity, filesRoot)
+        val tapSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+
+        var nowMs = 1_000L
+        var prevCount = 0
+        var reportedGestureStartMs = -1L
+
+        val webView = adapter.acquireWebView(activity)
+        container.addView(webView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        webView.left = 0
+        webView.top = 0
+        webView.right = 1080
+        webView.bottom = 2000
+        webView.setOnTouchListener(
+            ReaderTapZoneTouchListener(
+                tapSlopPx = tapSlop,
+                hasOverlayActive = { false },
+                onPrevPage = { prevCount++ },
+                onNextPage = {},
+                onTapCenterZone = {},
+                overlayTouchedSince = { since -> since == reportedGestureStartMs },
+                clockMs = { nowMs },
+            ),
+        )
+        Shadows.shadowOf(webView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+
+        val downAt = nowMs
+        val down = MotionEvent.obtain(downAt, downAt, MotionEvent.ACTION_DOWN, 150f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        webView.dispatchTouchEvent(down)
+        down.recycle()
+        nowMs += 60L
+        val up = MotionEvent.obtain(downAt, nowMs, MotionEvent.ACTION_UP, 150f, 1200f, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        webView.dispatchTouchEvent(up)
+        up.recycle()
+
+        // 桥线程慢一步：ACTION_UP 之后才上报这次触摸落在 chip 上。
+        reportedGestureStartMs = downAt
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
+        assertEquals("a late overlay report must still cancel the page turn", 0, prevCount)
+
+        adapter.destroyPooledWebView()
+    }
+
+    @Test
+    fun `a second ACTION_DOWN inside the guard window must not corrupt cancellation`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+        val filesRoot = tempFolder.newFolder("overlay_race_second_down_files")
+        val adapter = FoliateWebAdapter(activity, filesRoot)
+        val tapSlop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+
+        var nowMs = 1_000L
+        var prevCount = 0
+        var reportedGestureStartMs = -1L
+
+        val webView = adapter.acquireWebView(activity)
+        container.addView(webView, FrameLayout.LayoutParams(1080, 2000))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        webView.left = 0
+        webView.top = 0
+        webView.right = 1080
+        webView.bottom = 2000
+        webView.setOnTouchListener(
+            ReaderTapZoneTouchListener(
+                tapSlopPx = tapSlop,
+                hasOverlayActive = { false },
+                onPrevPage = { prevCount++ },
+                onNextPage = {},
+                onTapCenterZone = {},
+                overlayTouchedSince = { since -> since == reportedGestureStartMs },
+                clockMs = { nowMs },
+            ),
+        )
+        Shadows.shadowOf(webView).setHitTestResult(
+            ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null),
+        )
+
+        fun touch(action: Int, atMs: Long, x: Float, y: Float) {
+            val event = MotionEvent.obtain(atMs, atMs, action, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            webView.dispatchTouchEvent(event)
+            event.recycle()
+        }
+
+        // 第一次轻点左缘排定翻页；JS 报告这次触摸落在浮层上。
+        val downAt = nowMs
+        touch(MotionEvent.ACTION_DOWN, downAt, 150f, 1200f)
+        nowMs += 60L
+        touch(MotionEvent.ACTION_UP, nowMs, 150f, 1200f)
+        reportedGestureStartMs = downAt
+
+        // 守卫窗口内开始第二次触摸，不应污染第一次的取消判定。
+        nowMs += 30L
+        touch(MotionEvent.ACTION_DOWN, nowMs, 500f, 1000f)
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300L))
+        assertEquals("a later ACTION_DOWN must not corrupt cancellation", 0, prevCount)
 
         adapter.destroyPooledWebView()
     }
