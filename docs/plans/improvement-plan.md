@@ -327,13 +327,14 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 ---
 
 #### [x] `W1-5` CI 门禁与构建基建纠偏
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：1～2h
+- **状态**：`[x] DONE (051e31f, 2026-12-03)` ｜ **UI 原型门禁**：无 ｜ **建议耗时**：1～2h
 - **要改的文件与内容**：
-  - [ ] 修复 CI 漏跑问题：`.github/workflows/ci.yml:54` 改为执行 `./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --stacktrace`（并一并清理既有 `:app:lintDebug` 基线 3 处错误：`AndroidManifest.xml:49 AppLinkUrlError`、`BookshelfScreen.kt:496` 与 `MainActivity.kt:223` 的 `ProduceStateDoesNotAssignValue`）；补充 `actions/setup-node` 与独立 TLA+ 校验 job（`formal/reader-session/run-tlc.sh` 下载增加 SHA-256 校验）。
-  - [ ] 修复 Release 静默签名回退与版本隔离：`app/build.gradle.kts:5, 45-58` 移除未使用的 `kotlin.serialization` 插件，Release 未提供签名凭据时默认 fail-closed（仅在显式传 `-Pbanread.allowUnsignedRelease=true` 供 CI R8 验证时允许无正式签名构建）；`debug` buildType 增加 `applicationIdSuffix = ".debug"` 与 `versionNameSuffix = "-debug"` 支持真机双装。
-  - [ ] 开启构建加速与清理重复依赖：`gradle.properties` 开启 `org.gradle.caching=true`、`org.gradle.parallel=true`、`org.gradle.configuration-cache=true`；清理 `module-reader`/`module-sync`/`module-viz` 中冗余的 `kotlinx-serialization-json` 声明。
+  - [x] 修复 CI 漏跑问题：`.github/workflows/ci.yml:54` 改为执行 `./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --stacktrace`（并一并清理既有 `:app:lintDebug` 基线 3 处错误：`AndroidManifest.xml:49 AppLinkUrlError`、`BookshelfScreen.kt:496` 与 `MainActivity.kt:223` 的 `ProduceStateDoesNotAssignValue`）；补充 `actions/setup-node` 与独立 TLA+ 校验 job（`formal/reader-session/run-tlc.sh` 下载增加 SHA-256 校验）。
+  - [x] 修复 Release 静默签名回退与版本隔离：`app/build.gradle.kts:5, 45-58` 移除未使用的 `kotlin.serialization` 插件，Release 未提供签名凭据时默认 fail-closed（仅在显式传 `-Pbanread.allowUnsignedRelease=true` 供 CI R8 验证时允许无正式签名构建）；`debug` buildType 增加 `applicationIdSuffix = ".debug"` 与 `versionNameSuffix = "-debug"` 支持真机双装。
+  - [x] 开启构建加速与清理重复依赖：`gradle.properties` 开启 `org.gradle.caching=true`、`org.gradle.parallel=true`、`org.gradle.configuration-cache=true`；清理 `module-reader`/`module-sync`/`module-viz` 中冗余的 `kotlinx-serialization-json` 声明。
 - **验收与测试**：
-  - [ ] 本地运行 `JAVA_HOME=/home/shike/.local/share/jdks/temurin-21 ANDROID_HOME=/home/shike/Android/Sdk ./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleRelease -Pbanread.allowUnsignedRelease=true` 全通过，确认 R8 `proguard-rules.pro` 无误杀。
+  - [x] 本地运行 `JAVA_HOME=/home/shike/.local/share/jdks/temurin-21 ANDROID_HOME=/home/shike/Android/Sdk ./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleRelease -Pbanread.allowUnsignedRelease=true` 全通过，确认 R8 `proguard-rules.pro` 无误杀。
+  - [x] 实跑结果（2026-12-03）：fail-closed `:app:assembleRelease` 无签名时 exit 1（`verifyReleaseSigningConfig`）；`testDebugUnitTest`+`lintDebug`+`assembleDebug` exit 0（app 110 / core-model 23 / reader 47 / library 42 / sync 23 / viz 19 / companion 17 / ai 19 tests，0 failed / 0 skipped，`lint-results-debug.txt` 0 errors）；完整 CI 门禁带 `-Pbanread.allowUnsignedRelease=true` 连跑两次 exit 0（`Configuration cache entry stored` → `reused`）；debug `applicationId=app.banread.app.debug` / `versionName=0.1.0-debug`，release `app.banread.app` / `0.1.0` / `app-release-unsigned.apk` 且无 `META-INF/*.RSA|DSA|EC`；TLA+ `ReaderSessionCore.cfg`/`ReaderSession.cfg` exit 0、`ReaderSessionUnlocked.cfg` exit 12 `is violated`；篡改缓存 jar 被 SHA-256 拒绝（exit 1），删除后真实下载 v1.8.0 校验通过。
 
 ---
 
