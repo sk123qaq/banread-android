@@ -76,6 +76,52 @@ class W22ReflowReaderLoopTest {
     }
 
     @Test
+    fun `a bookmark without block id does not collide with other pages`() = runTest {
+        val bookmark = NoteLogEntry(
+            noteId = "note-bookmark-no-block",
+            workId = workId,
+            deviceId = app.banread.model.DeviceId("fake-android"),
+            anchor = ReadingAnchor.ReflowCfi(
+                ordinal = ChapterOrdinal(2),
+                href = "OEBPS/ch_02.xhtml",
+                progression = 0f,
+                totalProgression = 0f,
+                cfi = "",
+                textQuote = TextQuote("", "", ""),
+                blockId = null,
+            ),
+            colorToken = AnnotationTokens.BOOKMARK,
+            comment = "第 2 章",
+            updatedAtEpochMs = 1_500L,
+        )
+        val (vm, engine, _) = subject(notes = listOf(bookmark))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isCurrentLocationBookmarked)
+
+        engine.goTo(
+            ReadingAnchor.ReflowCfi(
+                ordinal = ChapterOrdinal(2),
+                href = "OEBPS/ch_02.xhtml",
+                progression = 0.5f,
+                totalProgression = 0.5f,
+                cfi = "",
+                textQuote = TextQuote("", "", ""),
+                blockId = null,
+            ),
+            0L,
+        )
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isCurrentLocationBookmarked)
+
+        vm.toggleBookmark()
+        advanceUntilIdle()
+
+        assertTrue(engine.deletedAnnotationIds.isEmpty())
+        assertEquals(2, vm.uiState.value.bookmarks.size)
+        assertTrue(vm.uiState.value.isCurrentLocationBookmarked)
+    }
+
+    @Test
     fun `highlight styles encode into the stored color token and editing rewrites it`() = runTest {
         val note = noteFor(AnnotationTokens.encode(HighlightStyle.BACKGROUND, "YELLOW"))
         val surface = FakeReflowSurfaceController()

@@ -1,6 +1,9 @@
 package app.banread.reader
 
 import android.content.Context
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
 import app.banread.library.LibraryVaultFactory
 import app.banread.model.AnnotationTokens
@@ -43,6 +46,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.Closeable
 import java.io.File
@@ -90,6 +94,40 @@ class W22ReaderEngineAndBridgeTest {
     fun tearDown() {
         (engine as? Closeable)?.close()
         (vault as? Closeable)?.close()
+    }
+
+    @Test
+    fun `chapter iframe blob navigation from app assets is allowed in subframes only`() {
+        assertFalse(urlDecision("blob:https://appassets.androidplatform.net/chapter-1", mainFrame = false))
+        assertTrue(urlDecision("blob:https://appassets.androidplatform.net/chapter-1", mainFrame = true))
+        assertFalse(urlDecision("https://appassets.androidplatform.net/assets/reader/reader_host.html", mainFrame = true))
+    }
+
+    @Test
+    fun `foreign blob data and external navigation stay blocked`() {
+        assertTrue(urlDecision("blob:https://evil.example.com/chapter-1", mainFrame = false))
+        assertTrue(urlDecision("blob:null/chapter-1", mainFrame = false))
+        assertTrue(urlDecision("data:text/html,<script>alert(1)</script>", mainFrame = false))
+        assertTrue(urlDecision("https://evil.example.com/chapter-1", mainFrame = false))
+    }
+
+    private var readerRootSeq = 0
+
+    private fun urlDecision(url: String, mainFrame: Boolean): Boolean {
+        readerRootSeq += 1
+        val adapter = FoliateWebAdapter(context, tempFolder.newFolder("w22_reader_root_$readerRootSeq"))
+        val webView = WebView(context)
+        adapter.attachWebView(webView)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val request = object : WebResourceRequest {
+            override fun getUrl(): Uri = Uri.parse(url)
+            override fun isForMainFrame(): Boolean = mainFrame
+            override fun isRedirect(): Boolean = false
+            override fun hasGesture(): Boolean = false
+            override fun getMethod(): String = "GET"
+            override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+        }
+        return requireNotNull(webView.webViewClient).shouldOverrideUrlLoading(webView, request)
     }
 
     private suspend fun openFixture(): WorkId {

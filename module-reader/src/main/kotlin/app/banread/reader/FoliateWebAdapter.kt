@@ -294,8 +294,11 @@ class FoliateWebAdapter(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): Boolean {
-                val url = request?.url ?: return true
-                return !isAllowedAppAssetUrl(url)
+                val req = request ?: return true
+                val url = req.url ?: return true
+                if (isAllowedAppAssetUrl(url)) return false
+                if (!req.isForMainFrame && isAllowedAppSubframeBlobUrl(url)) return false
+                return true
             }
 
             override fun shouldInterceptRequest(
@@ -319,6 +322,15 @@ class FoliateWebAdapter(
         url.scheme.equals("https", ignoreCase = true) &&
             url.host.equals(WebViewAssetLoader.DEFAULT_DOMAIN, ignoreCase = true) &&
             (url.port == -1 || url.port == 443)
+
+    private fun isAllowedAppSubframeBlobUrl(url: Uri): Boolean {
+        if (!url.scheme.equals("blob", ignoreCase = true)) return false
+        val inner = url.schemeSpecificPart
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?.let(Uri::parse)
+            ?: return false
+        return isAllowedAppAssetUrl(inner)
+    }
 
     private fun forbiddenResponse(): WebResourceResponse = WebResourceResponse(
         "text/plain",

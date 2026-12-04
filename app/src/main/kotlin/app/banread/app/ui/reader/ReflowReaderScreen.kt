@@ -57,6 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -550,7 +551,7 @@ fun ReflowReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 68.dp),
+                .padding(bottom = if (state.hudVisible) 118.dp else 44.dp),
         )
 
         companionOverlay()
@@ -794,53 +795,21 @@ private fun ReaderBottomHud(
     ) {
         Column {
             HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-            if (dragging) {
-                Text(
-                    text = "跳转到 ${chapterTitleForFraction(state, sliderFraction)} · ${(sliderFraction * 100).toInt()}%",
-                    color = palette.cinnabar,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "‹ 上一章",
-                    color = if (state.hasPreviousChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
-                    fontSize = 11.5.sp,
-                    modifier = Modifier
-                        .clickable(enabled = state.hasPreviousChapter, onClick = onPrevChapter)
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
-                )
-                Slider(
-                    value = sliderFraction,
-                    onValueChange = {
+            if (activeSheet == ReaderSheet.NONE) {
+                ProgressSeekRow(
+                    state = state,
+                    sliderFraction = sliderFraction,
+                    dragging = dragging,
+                    onDragChange = {
                         dragging = true
                         sliderFraction = it
                     },
-                    onValueChangeFinished = {
+                    onDragFinished = {
                         dragging = false
                         onSeekProgress(sliderFraction)
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                )
-                Text(
-                    text = "下一章 ›",
-                    color = if (state.hasNextChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
-                    fontSize = 11.5.sp,
-                    modifier = Modifier
-                        .clickable(enabled = state.hasNextChapter, onClick = onNextChapter)
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    onPrevChapter = onPrevChapter,
+                    onNextChapter = onNextChapter,
                 )
             }
             Row(
@@ -878,6 +847,67 @@ private fun ReaderBottomHud(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ProgressSeekRow(
+    state: ReflowReaderUiState,
+    sliderFraction: Float,
+    dragging: Boolean,
+    onDragChange: (Float) -> Unit,
+    onDragFinished: () -> Unit,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    if (dragging) {
+        Text(
+            text = "跳转到 ${chapterTitleForFraction(state, sliderFraction)} · ${(sliderFraction * 100).toInt()}%",
+            color = palette.cinnabar,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "‹ 上一章",
+            color = if (state.hasPreviousChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
+            fontSize = 11.5.sp,
+            modifier = Modifier
+                .clickable(enabled = state.hasPreviousChapter, onClick = onPrevChapter)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+        )
+        Slider(
+            value = sliderFraction,
+            onValueChange = onDragChange,
+            onValueChangeFinished = onDragFinished,
+            colors = SliderDefaults.colors(
+                thumbColor = palette.cinnabar,
+                activeTrackColor = palette.cinnabar,
+                inactiveTrackColor = palette.line,
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp),
+        )
+        Text(
+            text = "下一章 ›",
+            color = if (state.hasNextChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
+            fontSize = 11.5.sp,
+            modifier = Modifier
+                .clickable(enabled = state.hasNextChapter, onClick = onNextChapter)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -937,7 +967,7 @@ private fun SelectionFloatingActionBar(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "取消划词",
@@ -1051,7 +1081,7 @@ private fun FootnotePopoverCard(
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.5.sp,
             )
-            IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "关闭脚注",

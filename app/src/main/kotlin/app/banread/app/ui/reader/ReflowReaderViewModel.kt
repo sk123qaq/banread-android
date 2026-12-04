@@ -381,11 +381,10 @@ class ReflowReaderViewModel(
         if (a == null || a.ordinal != b.ordinal) return false
         return when {
             a is ReadingAnchor.ReflowCfi && b is ReadingAnchor.ReflowCfi ->
-                if (a.blockId != null && b.blockId != null) {
-                    a.blockId == b.blockId
-                } else {
-                    a.blockId == b.blockId ||
-                        kotlin.math.abs(a.progression - b.progression) <= 0.05f
+                when {
+                    a.blockId != null && b.blockId != null -> a.blockId == b.blockId
+                    a.cfi.isNotBlank() && b.cfi.isNotBlank() && a.cfi == b.cfi -> true
+                    else -> kotlin.math.abs(a.progression - b.progression) <= 0.05f
                 }
             a is ReadingAnchor.BlockOffset && b is ReadingAnchor.BlockOffset -> a.blockId == b.blockId
             a is ReadingAnchor.PdfPage && b is ReadingAnchor.PdfPage -> a.pageIndex == b.pageIndex

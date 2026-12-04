@@ -10,14 +10,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -374,9 +378,9 @@ fun ReaderSearchOverlay(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.62f)
-            .navigationBarsPadding()
-            .padding(horizontal = 6.dp),
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            .padding(horizontal = 6.dp)
+            .fillMaxHeight(0.62f),
         color = palette.surface,
         shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
@@ -405,9 +409,7 @@ fun ReaderSearchOverlay(
                     } else {
                         null
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .imePadding(),
+                    modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                     Icon(
