@@ -1,6 +1,7 @@
 package app.banread.app
 
 import app.banread.app.ui.pdf.PdfReaderUiState
+import app.banread.app.ui.pdf.PdfVlmMessage
 import app.banread.model.WorkId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -33,5 +34,30 @@ class PdfReaderUiStateEqualityTest {
             base.copy(activeCropPngBytes = byteArrayOf(1, 2, 3)),
             base.copy(activeCropPngBytes = null),
         )
+    }
+
+    @Test
+    fun `w2-3 interaction fields participate in equality and hashing`() {
+        val base = PdfReaderUiState(workId = workId, title = "扫描版", isScannedPdf = true)
+
+        val hudState = base.copy(hudVisible = true)
+        assertNotEquals(base, hudState)
+        assertNotEquals(base.hashCode(), hudState.hashCode())
+
+        val bookmarked = base.copy(bookmarkedPages = setOf(1, 2), isCurrentPageBookmarked = true)
+        assertNotEquals(base, bookmarked)
+        assertNotEquals(base.hashCode(), bookmarked.hashCode())
+
+        val turns = listOf(PdfVlmMessage(id = "vlm_1", question = "这页讲了什么？", answer = "解析结论"))
+        val withTurns = base.copy(vlmTurns = turns, vlmAnswerMarkdown = "解析结论")
+        assertNotEquals(base, withTurns)
+        assertNotEquals(withTurns, withTurns.copy(vlmTurns = turns + PdfVlmMessage(id = "vlm_2", question = "继续")))
+        assertEquals(withTurns, withTurns.copy())
+        assertEquals(withTurns.hashCode(), withTurns.copy().hashCode())
+
+        val failed = base.copy(renderErrorMessage = "无法读取 PDF 文件，请检查文件是否损坏")
+        assertNotEquals(base, failed)
+        assertNotEquals(base.hashCode(), failed.hashCode())
+        assertNotEquals(failed, failed.copy(renderErrorMessage = null))
     }
 }

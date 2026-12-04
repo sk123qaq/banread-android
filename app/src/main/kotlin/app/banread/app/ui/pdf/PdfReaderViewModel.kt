@@ -6,12 +6,16 @@ import androidx.lifecycle.viewModelScope
 import app.banread.app.data.AppPreferencesPort
 import app.banread.app.reader.PdfSurfaceController
 import app.banread.model.AppFailure
+import app.banread.model.AppFailureException
 import app.banread.model.AuditedArtifact
+import app.banread.model.ChapterOrdinal
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
 import app.banread.model.LibraryVault
 import app.banread.model.NormalizedRect
 import app.banread.model.ReaderEngine
+import app.banread.model.ReaderTheme
+import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.RemoteCursorBanner
 import app.banread.model.SyncCoordinator
@@ -20,10 +24,19 @@ import app.banread.reader.PdfViewportState
 import app.banread.reader.RenderedPdfPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+data class PdfVlmMessage(
+    val id: String,
+    val question: String,
+    val thinking: String = "",
+    val answer: String = "",
+)
 
 data class PdfReaderUiState(
     val workId: WorkId,
@@ -44,6 +57,18 @@ data class PdfReaderUiState(
     val remoteCursorBanner: RemoteCursorBanner? = null,
     val statusBanner: String? = null,
     val shouldSwitchToReflowScreen: Boolean = false,
+    val isLoading: Boolean = true,
+    val renderErrorMessage: String? = null,
+    val hudVisible: Boolean = false,
+    val showPageJumpDialog: Boolean = false,
+    val showThemeSheet: Boolean = false,
+    val currentTheme: ReaderTheme = ReaderTheme.SEPIA_WARM,
+    val bookmarkedPages: Set<Int> = emptySet(),
+    val isCurrentPageBookmarked: Boolean = false,
+    val vlmTurns: List<PdfVlmMessage> = emptyList(),
+    val activeVlmQuestion: String = "",
+    val vlmFollowUpInput: String = "",
+    val lastSubmittedCropRect: NormalizedRect? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -65,7 +90,19 @@ data class PdfReaderUiState(
             showVlmResultSheet == other.showVlmResultSheet &&
             remoteCursorBanner == other.remoteCursorBanner &&
             statusBanner == other.statusBanner &&
-            shouldSwitchToReflowScreen == other.shouldSwitchToReflowScreen
+            shouldSwitchToReflowScreen == other.shouldSwitchToReflowScreen &&
+            isLoading == other.isLoading &&
+            renderErrorMessage == other.renderErrorMessage &&
+            hudVisible == other.hudVisible &&
+            showPageJumpDialog == other.showPageJumpDialog &&
+            showThemeSheet == other.showThemeSheet &&
+            currentTheme == other.currentTheme &&
+            bookmarkedPages == other.bookmarkedPages &&
+            isCurrentPageBookmarked == other.isCurrentPageBookmarked &&
+            vlmTurns == other.vlmTurns &&
+            activeVlmQuestion == other.activeVlmQuestion &&
+            vlmFollowUpInput == other.vlmFollowUpInput &&
+            lastSubmittedCropRect == other.lastSubmittedCropRect
     }
 
     override fun hashCode(): Int {
@@ -87,6 +124,18 @@ data class PdfReaderUiState(
         result = 31 * result + (remoteCursorBanner?.hashCode() ?: 0)
         result = 31 * result + (statusBanner?.hashCode() ?: 0)
         result = 31 * result + shouldSwitchToReflowScreen.hashCode()
+        result = 31 * result + isLoading.hashCode()
+        result = 31 * result + (renderErrorMessage?.hashCode() ?: 0)
+        result = 31 * result + hudVisible.hashCode()
+        result = 31 * result + showPageJumpDialog.hashCode()
+        result = 31 * result + showThemeSheet.hashCode()
+        result = 31 * result + currentTheme.hashCode()
+        result = 31 * result + bookmarkedPages.hashCode()
+        result = 31 * result + isCurrentPageBookmarked.hashCode()
+        result = 31 * result + vlmTurns.hashCode()
+        result = 31 * result + activeVlmQuestion.hashCode()
+        result = 31 * result + vlmFollowUpInput.hashCode()
+        result = 31 * result + (lastSubmittedCropRect?.hashCode() ?: 0)
         return result
     }
 }
@@ -102,11 +151,16 @@ class PdfReaderViewModel(
 ) : ViewModel() {
 
     private var lastTargetWidthPx: Int = 1080
+    private var lastRenderedPixelWidth: Int = 0
     private var vlmJob: Job? = null
     private var renderJob: Job? = null
     private var openJob: Job? = null
+    private var bookmarkJob: Job? = null
+    private var zoomRenderJob: Job? = null
     private var needsSurfaceRehydrate = false
     private var surfaceRehydrateJob: Job? = null
+    private var vlmMessageSeq = 0
+    private val bookmarkNoteIds = mutableMapOf<Int, String>()
 
     private val _uiState = MutableStateFlow(PdfReaderUiState(workId = workId))
     val uiState: StateFlow<PdfReaderUiState> = _uiState.asStateFlow()
@@ -119,38 +173,87 @@ class PdfReaderViewModel(
     private fun observeViewport() {
         viewModelScope.launch {
             pdfSurfaceController.viewportState.collect { vp ->
-                _uiState.value = _uiState.value.copy(viewportState = vp)
+                val current = _uiState.value
+                _uiState.value = current.copy(
+                    viewportState = vp,
+                    isCurrentPageBookmarked = current.bookmarkedPages.contains(vp.pageIndex),
+                )
             }
         }
         viewModelScope.launch {
             appPreferences.state.collect { prefs ->
                 readerEngine.applyTheme(prefs.theme)
+                _uiState.value = _uiState.value.copy(currentTheme = prefs.theme)
             }
         }
     }
 
     private fun openSession() {
+        openJob?.cancel()
         openJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, renderErrorMessage = null)
             try {
                 val summary = libraryVault.getWorkSummary(workId)
                 readerEngine.open(workId, ReadingSurfaceMode.PDF_FIXED)
                 readerEngine.applyTheme(appPreferences.state.value.theme)
                 val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                page?.let { lastRenderedPixelWidth = it.bitmap.width }
+                val bookmarks = loadBookmarkNoteIds()
+                bookmarkNoteIds.clear()
+                bookmarkNoteIds.putAll(bookmarks)
+                val pageIndex = page?.pageIndex ?: pdfSurfaceController.viewportState.value.pageIndex
+                val pageCount = pdfSurfaceController.viewportState.value.pageCount
                 _uiState.value = _uiState.value.copy(
                     title = summary?.title ?: workId.raw,
                     isScannedPdf = summary?.isScannedPdf ?: false,
-                    canReflow = summary != null && !summary.isScannedPdf,
+                    canReflow = summary != null && ReadingSurfaceMode.REFLOWABLE in summary.supportedModes,
                     renderedPage = page,
+                    isLoading = false,
+                    renderErrorMessage = if (page == null && pageCount <= 0) {
+                        "无法解析或渲染该 PDF 页面，请检查文件是否损坏"
+                    } else {
+                        null
+                    },
+                    bookmarkedPages = bookmarks.keys.toSet(),
+                    isCurrentPageBookmarked = bookmarks.containsKey(pageIndex),
                 )
                 reconcileRemoteProgress()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "无法打开 PDF 页面",
+                    isLoading = false,
+                    renderErrorMessage = readableRenderError(e),
                 )
             }
         }
+    }
+
+    fun retryLoadOrRender() {
+        _uiState.value = _uiState.value.copy(renderErrorMessage = null, isLoading = true)
+        openSession()
+    }
+
+    private suspend fun loadBookmarkNoteIds(): Map<Int, String> {
+        val entries = runCatching {
+            readerEngine.listNoteLogEntries(workId, includeDeleted = false)
+        }.getOrElse { emptyList() }
+        return buildMap {
+            entries.forEach { entry ->
+                if (entry.colorToken != BOOKMARK_COLOR_TOKEN) return@forEach
+                val anchor = entry.anchor as? ReadingAnchor.PdfPage ?: return@forEach
+                put(anchor.pageIndex, entry.noteId)
+            }
+        }
+    }
+
+    private fun readableRenderError(e: Exception): String = when (e) {
+        is AppFailureException -> when (e.failure) {
+            is AppFailure.ScannedPdfNeedsOcr -> "该 PDF 为扫描版，暂无可重排的文字层"
+            is AppFailure.UnsupportedDrmOrFormat -> "无法读取该 PDF，文件可能已损坏或受保护"
+            else -> "无法读取 PDF 文件，请重试"
+        }
+        else -> "无法读取 PDF 文件，请检查文件是否损坏"
     }
 
     fun onSurfaceAttached() {
@@ -169,9 +272,9 @@ class PdfReaderViewModel(
     }
 
     fun onSurfaceRecreated() {
-        // Recomposition of the same surface must not stack a second re-hydrate on the render job.
         if (surfaceRehydrateJob?.isActive == true) return
         renderJob?.cancel()
+        zoomRenderJob?.cancel()
         val job = viewModelScope.launch {
             try {
                 openJob?.join()
@@ -180,12 +283,14 @@ class PdfReaderViewModel(
                     active.currentCursor?.let { cursor -> readerEngine.goTo(cursor) }
                 }
                 val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                page?.let { lastRenderedPixelWidth = it.bitmap.width }
                 _uiState.value = _uiState.value.copy(renderedPage = page)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "无法恢复 PDF 页面",
+                    isLoading = false,
+                    renderErrorMessage = readableRenderError(e),
                 )
             }
         }
@@ -210,6 +315,7 @@ class PdfReaderViewModel(
             _uiState.value = _uiState.value.copy(remoteCursorBanner = null)
             readerEngine.goTo(banner.remoteCursor, highlightPulseMs = 1_500L)
             val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+            page?.let { lastRenderedPixelWidth = it.bitmap.width }
             _uiState.value = _uiState.value.copy(renderedPage = page)
         }
     }
@@ -220,7 +326,7 @@ class PdfReaderViewModel(
 
     fun onRenderViewportWidth(widthPx: Int) {
         val clamped = widthPx.coerceAtLeast(320)
-        if (kotlin.math.abs(clamped - lastTargetWidthPx) >= 48 || _uiState.value.renderedPage == null) {
+        if (abs(clamped - lastTargetWidthPx) >= 48 || _uiState.value.renderedPage == null) {
             lastTargetWidthPx = clamped
             rerenderCurrentPage()
         }
@@ -233,48 +339,71 @@ class PdfReaderViewModel(
     }
 
     fun nextPage() {
-        launchPageTurn {
+        launchPageTurn(resetZoom = true) {
             pdfSurfaceController.nextPage()
         }
     }
 
     fun prevPage() {
-        launchPageTurn {
+        launchPageTurn(resetZoom = true) {
             pdfSurfaceController.prevPage()
+        }
+    }
+
+    fun jumpToPage(targetPageIndex: Int) {
+        val pageCount = _uiState.value.viewportState.pageCount
+        if (pageCount <= 0) {
+            _uiState.value = _uiState.value.copy(statusBanner = "PDF 页数尚未加载完成")
+            return
+        }
+        val clamped = targetPageIndex.coerceIn(0, pageCount - 1)
+        launchPageTurn(resetZoom = true) {
+            pdfSurfaceController.goToPage(clamped)
         }
     }
 
     private fun launchRender(block: suspend () -> RenderedPdfPage?) {
         renderJob?.cancel()
+        zoomRenderJob?.cancel()
         renderJob = viewModelScope.launch {
             try {
                 val page = block()
-                _uiState.value = _uiState.value.copy(renderedPage = page)
+                page?.let { lastRenderedPixelWidth = it.bitmap.width }
+                _uiState.value = _uiState.value.copy(renderedPage = page, isLoading = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "PDF 页面渲染失败",
+                    isLoading = false,
+                    renderErrorMessage = readableRenderError(e),
                 )
             }
         }
     }
 
-    private fun launchPageTurn(turn: suspend () -> Unit) {
+    private fun launchPageTurn(resetZoom: Boolean, turn: suspend () -> Unit) {
         renderJob?.cancel()
+        zoomRenderJob?.cancel()
         renderJob = viewModelScope.launch {
             try {
+                if (resetZoom) pdfSurfaceController.setZoomAndPan(1f, 0f, 0f)
                 turn()
                 val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                page?.let { lastRenderedPixelWidth = it.bitmap.width }
+                val pageIndex = page?.pageIndex ?: pdfSurfaceController.viewportState.value.pageIndex
                 _uiState.value = _uiState.value.copy(
                     renderedPage = page,
                     pendingCropRect = null,
+                    isLoading = false,
+                    renderErrorMessage = null,
+                    isCurrentPageBookmarked = _uiState.value.bookmarkedPages.contains(pageIndex),
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    statusBanner = e.message ?: "PDF 页面渲染失败",
+                    isLoading = false,
+                    renderErrorMessage = readableRenderError(e),
                 )
             }
         }
@@ -288,28 +417,134 @@ class PdfReaderViewModel(
 
     fun setZoomAndPan(scale: Float, panX: Float, panY: Float) {
         pdfSurfaceController.setZoomAndPan(scale, panX, panY)
+        scheduleHighResolutionRender(scale)
+    }
+
+    private fun scheduleHighResolutionRender(scale: Float) {
+        val state = _uiState.value
+        val box = effectiveContentBox(state.viewportState.contentBox, state.viewportState.autoCropEnabled)
+        val targetWidthPx = if (scale <= 1.02f) {
+            lastTargetWidthPx.coerceIn(320, 2880)
+        } else {
+            computeRenderTargetWidthPx(lastTargetWidthPx, scale, box)
+        }
+        val baseline = if (lastRenderedPixelWidth <= 0) lastTargetWidthPx else lastRenderedPixelWidth
+        val diff = abs(targetWidthPx - baseline)
+        if (diff < baseline * 0.25) return
+        zoomRenderJob?.cancel()
+        zoomRenderJob = viewModelScope.launch {
+            delay(180)
+            val page = runCatching { pdfSurfaceController.renderCurrentPage(targetWidthPx) }.getOrNull()
+            if (page != null && page.pageIndex == _uiState.value.viewportState.pageIndex) {
+                lastRenderedPixelWidth = page.bitmap.width
+                _uiState.value = _uiState.value.copy(renderedPage = page)
+            }
+        }
+    }
+
+    fun toggleHud() {
+        _uiState.value = _uiState.value.copy(hudVisible = !_uiState.value.hudVisible)
+    }
+
+    fun setHudVisible(visible: Boolean) {
+        _uiState.value = _uiState.value.copy(hudVisible = visible)
+    }
+
+    fun openPageJumpDialog() {
+        _uiState.value = _uiState.value.copy(showPageJumpDialog = true)
+    }
+
+    fun dismissPageJumpDialog() {
+        _uiState.value = _uiState.value.copy(showPageJumpDialog = false)
+    }
+
+    fun openThemeSheet() {
+        _uiState.value = _uiState.value.copy(showThemeSheet = true)
+    }
+
+    fun dismissThemeSheet() {
+        _uiState.value = _uiState.value.copy(showThemeSheet = false)
+    }
+
+    fun toggleInvertColors() {
+        val next = !_uiState.value.viewportState.invertColors
+        pdfSurfaceController.setInvertColors(next)
+        _uiState.value = _uiState.value.copy(
+            viewportState = _uiState.value.viewportState.copy(invertColors = next),
+        )
+    }
+
+    fun applyTheme(theme: ReaderTheme) {
+        appPreferences.setTheme(theme)
+    }
+
+    fun toggleCurrentPageBookmark() {
+        if (bookmarkJob?.isActive == true) return
+        val pageIndex = _uiState.value.viewportState.pageIndex
+        val existingNoteId = bookmarkNoteIds[pageIndex]
+        bookmarkJob = viewModelScope.launch {
+            if (existingNoteId != null) {
+                runCatching { readerEngine.deleteAnnotation(workId, existingNoteId) }
+                bookmarkNoteIds.remove(pageIndex)
+                _uiState.value = _uiState.value.copy(
+                    bookmarkedPages = bookmarkNoteIds.keys.toSet(),
+                    isCurrentPageBookmarked = false,
+                    statusBanner = "已取消第 ${pageIndex + 1} 页书签",
+                )
+            } else {
+                val anchor = ReadingAnchor.PdfPage(ChapterOrdinal(pageIndex + 1), pageIndex, emptyList())
+                val result = runCatching {
+                    readerEngine.saveAnnotation(
+                        workId = workId,
+                        anchor = anchor,
+                        colorToken = BOOKMARK_COLOR_TOKEN,
+                        comment = "第 ${pageIndex + 1} 页书签",
+                    )
+                }
+                if (result.isSuccess) {
+                    val reloaded = loadBookmarkNoteIds()
+                    bookmarkNoteIds.clear()
+                    bookmarkNoteIds.putAll(reloaded)
+                    _uiState.value = _uiState.value.copy(
+                        bookmarkedPages = bookmarkNoteIds.keys.toSet(),
+                        isCurrentPageBookmarked = bookmarkNoteIds.containsKey(pageIndex),
+                        statusBanner = "已添加第 ${pageIndex + 1} 页书签",
+                    )
+                } else {
+                    _uiState.value = _uiState.value.copy(statusBanner = "书签保存失败，请重试")
+                }
+            }
+        }
     }
 
     fun switchToTextReflowMode() {
         val state = _uiState.value
-        if (state.isScannedPdf) {
+        if (!state.canReflow) {
             _uiState.value = state.copy(
-                statusBanner = "扫描版 PDF 暂不支持流式重排，可使用上方「框选图问 (VLM)」直接识图问答",
+                statusBanner = "该 PDF 暂无可重排的文字资产，可使用「框选图问 (VLM)」直接识图问答",
             )
             return
         }
         viewModelScope.launch {
-            libraryVault.prepareTextPdfReflow(workId).collect { }
-            readerEngine.switchPdfSurface(workId, ReadingSurfaceMode.REFLOWABLE).fold(
-                onSuccess = {
-                    _uiState.value = _uiState.value.copy(shouldSwitchToReflowScreen = true)
-                },
-                onFailure = { err ->
-                    _uiState.value = _uiState.value.copy(
-                        statusBanner = err.message ?: "该 PDF 尚未准备流式重排文本资产",
-                    )
-                },
-            )
+            try {
+                libraryVault.prepareTextPdfReflow(workId).collect { }
+                readerEngine.switchPdfSurface(workId, ReadingSurfaceMode.REFLOWABLE).fold(
+                    onSuccess = {
+                        _uiState.value = _uiState.value.copy(shouldSwitchToReflowScreen = true)
+                    },
+                    onFailure = { err ->
+                        _uiState.value = _uiState.value.copy(
+                            statusBanner = err.message ?: "该 PDF 尚未准备流式重排文本资产",
+                        )
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    statusBanner = "流式重排准备失败，请稍后重试",
+                )
+            }
         }
     }
 
@@ -321,6 +556,7 @@ class PdfReaderViewModel(
         val next = !_uiState.value.cropModeEnabled
         _uiState.value = _uiState.value.copy(
             cropModeEnabled = next,
+            hudVisible = if (next) false else _uiState.value.hudVisible,
             pendingCropRect = if (!next) null else _uiState.value.pendingCropRect,
         )
     }
@@ -356,13 +592,12 @@ class PdfReaderViewModel(
         val cleanQuestion = question.trim()
         val png = pngBytesOverride ?: _uiState.value.activeCropPngBytes
         if (cleanQuestion.isEmpty() || png == null || png.isEmpty()) {
-            _uiState.value = _uiState.value.copy(
-                statusBanner = "请先框选区域并输入问题",
-            )
+            _uiState.value = _uiState.value.copy(statusBanner = "请先框选区域并输入问题")
             return
         }
 
         val pageIndex = _uiState.value.viewportState.pageIndex
+        val submittedCrop = if (pngBytesOverride != null) null else _uiState.value.pendingCropRect
         _uiState.value = _uiState.value.copy(
             showVlmPromptDialog = false,
             showVlmResultSheet = true,
@@ -370,51 +605,214 @@ class PdfReaderViewModel(
             vlmThinkingText = "",
             vlmAnswerMarkdown = "",
             vlmFailure = null,
+            vlmTurns = emptyList(),
+            activeVlmQuestion = cleanQuestion,
+            vlmFollowUpInput = "",
+            lastSubmittedCropRect = submittedCrop,
         )
 
         vlmJob?.cancel()
         vlmJob = viewModelScope.launch {
             val thinkingBuf = StringBuilder()
             val answerBuf = StringBuilder()
-            companionEngine.askScannedRegion(
-                workId = workId,
-                pageIndex = pageIndex,
-                pngBytes = png,
-                question = cleanQuestion,
-            ).collect { event ->
-                when (event) {
-                    is CompanionEvent.StreamingDelta -> {
-                        if (event.isThinking) thinkingBuf.append(event.delta) else answerBuf.append(event.delta)
-                        _uiState.value = _uiState.value.copy(
-                            vlmThinkingText = thinkingBuf.toString(),
-                            vlmAnswerMarkdown = answerBuf.toString(),
-                        )
+            try {
+                companionEngine.askScannedRegion(
+                    workId = workId,
+                    pageIndex = pageIndex,
+                    pngBytes = png,
+                    question = cleanQuestion,
+                ).collect { event ->
+                    when (event) {
+                        is CompanionEvent.StreamingDelta -> {
+                            if (event.isThinking) thinkingBuf.append(event.delta) else answerBuf.append(event.delta)
+                            _uiState.value = _uiState.value.copy(
+                                vlmThinkingText = thinkingBuf.toString(),
+                                vlmAnswerMarkdown = answerBuf.toString(),
+                            )
+                        }
+                        is CompanionEvent.Done -> {
+                            val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
+                                ?: answerBuf.toString()
+                            completeVlmTurn(cleanQuestion, thinkingBuf.toString(), md)
+                        }
+                        is CompanionEvent.CachedHit -> {
+                            val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
+                                ?: event.artifact.summary
+                            completeVlmTurn(cleanQuestion, thinkingBuf.toString(), md)
+                        }
+                        is CompanionEvent.Failure -> {
+                            _uiState.value = _uiState.value.copy(
+                                isVlmStreaming = false,
+                                vlmFailure = event.error,
+                            )
+                        }
                     }
-                    is CompanionEvent.Done -> {
-                        val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
-                            ?: answerBuf.toString()
-                        _uiState.value = _uiState.value.copy(
-                            isVlmStreaming = false,
-                            vlmAnswerMarkdown = md,
-                        )
+                }
+                if (_uiState.value.isVlmStreaming) {
+                    _uiState.value = _uiState.value.copy(isVlmStreaming = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isVlmStreaming = false,
+                    statusBanner = "图问请求异常中断，请重试",
+                )
+            }
+        }
+    }
+
+    private fun completeVlmTurn(question: String, thinking: String, answer: String) {
+        val message = PdfVlmMessage(
+            id = "vlm_${++vlmMessageSeq}",
+            question = question,
+            thinking = thinking,
+            answer = answer,
+        )
+        _uiState.value = _uiState.value.copy(
+            isVlmStreaming = false,
+            vlmThinkingText = thinking,
+            vlmAnswerMarkdown = answer,
+            vlmTurns = _uiState.value.vlmTurns + message,
+        )
+    }
+
+    fun updateVlmFollowUpInput(text: String) {
+        _uiState.value = _uiState.value.copy(vlmFollowUpInput = text)
+    }
+
+    fun submitVlmFollowUp(question: String = _uiState.value.vlmFollowUpInput) {
+        val cleanQuestion = question.trim()
+        val state = _uiState.value
+        val png = state.activeCropPngBytes
+        if (cleanQuestion.isEmpty() || png == null || png.isEmpty()) {
+            _uiState.value = state.copy(statusBanner = "请先框选区域并输入追问")
+            return
+        }
+        if (state.isVlmStreaming) return
+
+        val pageIndex = state.viewportState.pageIndex
+        val contextualPrompt = buildString {
+            val priorTurns = state.vlmTurns.takeLast(MAX_VLM_CONTEXT_TURNS)
+            if (priorTurns.isNotEmpty()) {
+                appendLine("以下是同一框选区域之前的问答：")
+                priorTurns.forEach { turn ->
+                    appendLine("问：${turn.question}")
+                    appendLine("答：${turn.answer}")
+                }
+                appendLine()
+            }
+            append("当前追问：").append(cleanQuestion)
+        }
+
+        _uiState.value = state.copy(
+            isVlmStreaming = true,
+            vlmThinkingText = "",
+            vlmAnswerMarkdown = "",
+            vlmFailure = null,
+            activeVlmQuestion = cleanQuestion,
+            vlmFollowUpInput = "",
+        )
+
+        vlmJob?.cancel()
+        vlmJob = viewModelScope.launch {
+            val thinkingBuf = StringBuilder()
+            val answerBuf = StringBuilder()
+            try {
+                companionEngine.askScannedRegion(
+                    workId = workId,
+                    pageIndex = pageIndex,
+                    pngBytes = png,
+                    question = contextualPrompt,
+                ).collect { event ->
+                    when (event) {
+                        is CompanionEvent.StreamingDelta -> {
+                            if (event.isThinking) thinkingBuf.append(event.delta) else answerBuf.append(event.delta)
+                            _uiState.value = _uiState.value.copy(
+                                vlmThinkingText = thinkingBuf.toString(),
+                                vlmAnswerMarkdown = answerBuf.toString(),
+                            )
+                        }
+                        is CompanionEvent.Done -> {
+                            val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
+                                ?: answerBuf.toString()
+                            completeVlmTurn(cleanQuestion, thinkingBuf.toString(), md)
+                        }
+                        is CompanionEvent.CachedHit -> {
+                            val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
+                                ?: event.artifact.summary
+                            completeVlmTurn(cleanQuestion, thinkingBuf.toString(), md)
+                        }
+                        is CompanionEvent.Failure -> {
+                            _uiState.value = _uiState.value.copy(
+                                isVlmStreaming = false,
+                                vlmFailure = event.error,
+                            )
+                        }
                     }
-                    is CompanionEvent.CachedHit -> {
-                        val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
-                            ?: event.artifact.summary
-                        _uiState.value = _uiState.value.copy(
-                            isVlmStreaming = false,
-                            vlmAnswerMarkdown = md,
-                        )
-                    }
-                    is CompanionEvent.Failure -> {
-                        _uiState.value = _uiState.value.copy(
-                            isVlmStreaming = false,
-                            vlmFailure = event.error,
-                        )
-                    }
+                }
+                if (_uiState.value.isVlmStreaming) {
+                    _uiState.value = _uiState.value.copy(isVlmStreaming = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isVlmStreaming = false,
+                    statusBanner = "图问追问异常中断，请重试",
+                )
+            }
+        }
+    }
+
+    fun saveVlmAnswerAsBookNote() {
+        val state = _uiState.value
+        val turns = state.vlmTurns
+        val fallbackAnswer = state.vlmAnswerMarkdown
+        if (turns.isEmpty() && fallbackAnswer.isBlank()) {
+            _uiState.value = state.copy(statusBanner = "暂无可保存的图问解析")
+            return
+        }
+        val formattedNote = buildString {
+            if (turns.isEmpty()) {
+                appendLine("问：${state.activeVlmQuestion}")
+                append("答：$fallbackAnswer")
+            } else {
+                turns.forEachIndexed { index, turn ->
+                    appendLine("问：${turn.question}")
+                    if (index == turns.lastIndex) append("答：${turn.answer}") else appendLine("答：${turn.answer}")
                 }
             }
         }
+        val pageIndex = state.viewportState.pageIndex
+        val anchor = ReadingAnchor.PdfPage(
+            ChapterOrdinal(pageIndex + 1),
+            pageIndex,
+            listOfNotNull(state.lastSubmittedCropRect),
+        )
+        viewModelScope.launch {
+            val result = runCatching {
+                readerEngine.saveAnnotation(workId, anchor, "YELLOW", formattedNote)
+            }
+            if (result.isSuccess) {
+                val overlays = pdfSurfaceController.annotationsForPage(pageIndex)
+                val rendered = _uiState.value.renderedPage
+                _uiState.value = _uiState.value.copy(
+                    renderedPage = if (rendered != null && rendered.pageIndex == pageIndex) {
+                        rendered.copy(overlays = overlays)
+                    } else {
+                        rendered
+                    },
+                    statusBanner = "已存入本书第 ${pageIndex + 1} 页笔记",
+                )
+            } else {
+                _uiState.value = _uiState.value.copy(statusBanner = "笔记保存失败，请重试")
+            }
+        }
+    }
+
+    fun notifyCopiedVlmAnswer() {
+        _uiState.value = _uiState.value.copy(statusBanner = "已复制图问解析全文")
     }
 
     fun dismissVlmResultSheet() {
@@ -426,6 +824,9 @@ class PdfReaderViewModel(
     }
 
     companion object {
+        private const val BOOKMARK_COLOR_TOKEN = "BOOKMARK"
+        private const val MAX_VLM_CONTEXT_TURNS = 6
+
         fun factory(
             workId: WorkId,
             libraryVault: LibraryVault,

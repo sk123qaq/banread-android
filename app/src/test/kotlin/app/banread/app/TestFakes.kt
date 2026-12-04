@@ -79,20 +79,29 @@ internal class FakeLibraryVault : LibraryVault {
     var importLocalHandler: suspend (String) -> Result<ImportedWork> = {
         Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("Not configured")))
     }
+    var prepareTextPdfReflowCalls = 0
     var ingestPackHandler: suspend (String) -> Result<ImportedWork> = {
         Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("Not configured")))
     }
     val deletedWorkIds = mutableListOf<WorkId>()
     val overriddenProfiles = mutableListOf<Triple<WorkId, ReadProfileId, String?>>()
+    var lastImportDisplayName: String? = null
 
     override suspend fun importLocalBook(sourceUri: String): Result<ImportedWork> =
         importLocalHandler(sourceUri)
 
+    override suspend fun importLocalBook(sourceUri: String, displayName: String?): Result<ImportedWork> {
+        lastImportDisplayName = displayName
+        return importLocalHandler(sourceUri)
+    }
+
     override suspend fun ingestStudyPack(zipUriOrFile: String): Result<ImportedWork> =
         ingestPackHandler(zipUriOrFile)
 
-    override suspend fun prepareTextPdfReflow(workId: WorkId): Flow<ReflowPrepProgress> =
-        flowOf(ReflowPrepProgress(workId, 1, 1, completed = true))
+    override suspend fun prepareTextPdfReflow(workId: WorkId): Flow<ReflowPrepProgress> {
+        prepareTextPdfReflowCalls++
+        return flowOf(ReflowPrepProgress(workId, 1, 1, completed = true))
+    }
 
     override suspend fun getWorkOutline(workId: WorkId): WorkOutline =
         outlines[workId.raw] ?: WorkOutline(
@@ -179,6 +188,7 @@ internal class FakeReaderEngine : ReaderEngine {
     val persistedProgressByWork = mutableMapOf<String, DeviceProgressShard>()
     val goToCalls = mutableListOf<Pair<ReadingAnchor, Long>>()
     val savedAnnotations = mutableListOf<Triple<WorkId, ReadingAnchor, Pair<String, String>>>()
+    var onSaveAnnotation: ((WorkId, ReadingAnchor, String, String) -> Unit)? = null
 
     override suspend fun open(workId: WorkId, modePreference: ReadingSurfaceMode): ReaderSessionHandle {
         openCalls++
@@ -229,6 +239,9 @@ internal class FakeReaderEngine : ReaderEngine {
         appliedPaginationModes += paginationMode
     }
 
+    var annotationSeq = 0
+    val deletedNoteIds = mutableListOf<String>()
+
     override suspend fun saveAnnotation(
         workId: WorkId,
         anchor: ReadingAnchor,
@@ -236,6 +249,23 @@ internal class FakeReaderEngine : ReaderEngine {
         comment: String,
     ) {
         savedAnnotations += Triple(workId, anchor, colorToken to comment)
+        mergedRemoteNotes += NoteLogEntry(
+            noteId = "note_${++annotationSeq}",
+            workId = workId,
+            deviceId = DeviceId("fake-android"),
+            anchor = anchor,
+            colorToken = colorToken,
+            comment = comment,
+            updatedAtEpochMs = 1_000L,
+            deletedAtEpochMs = null,
+        )
+        onSaveAnnotation?.invoke(workId, anchor, colorToken, comment)
+    }
+
+    override suspend fun deleteAnnotation(workId: WorkId, noteId: String) {
+        deletedNoteIds += noteId
+        val index = mergedRemoteNotes.indexOfFirst { it.noteId == noteId }
+        if (index >= 0) mergedRemoteNotes[index] = mergedRemoteNotes[index].copy(deletedAtEpochMs = 2_000L)
     }
 
     val mergedRemoteNotes = mutableListOf<NoteLogEntry>()
@@ -298,6 +328,15 @@ internal class FakePdfSurfaceController : PdfSurfaceController {
     override val viewportState: StateFlow<PdfViewportState> = _viewport.asStateFlow()
 
     var renderCalls = 0
+    var lastGoToPage: Int? = null
+    var lastInvertColors: Boolean? = null
+    var lastRenderTargetWidthPx: Int? = null
+    var renderHandler: suspend (Int) -> RenderedPdfPage? = { null }
+    val overlaysByPage = mutableMapOf<Int, List<PdfAnnotationOverlay>>()
+
+    fun setPageCount(count: Int) {
+        _viewport.value = _viewport.value.copy(pageCount = count)
+    }
 
     override fun setZoomAndPan(scale: Float, panX: Float, panY: Float) {
         _viewport.value = _viewport.value.copy(zoomScale = scale, panX = panX, panY = panY)
@@ -305,6 +344,17 @@ internal class FakePdfSurfaceController : PdfSurfaceController {
 
     override fun setAutoCrop(enabled: Boolean) {
         _viewport.value = _viewport.value.copy(autoCropEnabled = enabled)
+    }
+
+    override fun setInvertColors(enabled: Boolean) {
+        lastInvertColors = enabled
+        _viewport.value = _viewport.value.copy(invertColors = enabled)
+    }
+
+    override suspend fun goToPage(pageIndex: Int) {
+        lastGoToPage = pageIndex
+        val clamped = pageIndex.coerceIn(0, (_viewport.value.pageCount - 1).coerceAtLeast(0))
+        _viewport.value = _viewport.value.copy(pageIndex = clamped)
     }
 
     override suspend fun nextPage() {
@@ -319,10 +369,12 @@ internal class FakePdfSurfaceController : PdfSurfaceController {
 
     override suspend fun renderCurrentPage(targetWidthPx: Int): RenderedPdfPage? {
         renderCalls++
-        return null
+        lastRenderTargetWidthPx = targetWidthPx
+        return renderHandler(targetWidthPx)
     }
 
-    override fun annotationsForPage(pageIndex: Int): List<PdfAnnotationOverlay> = emptyList()
+    override fun annotationsForPage(pageIndex: Int): List<PdfAnnotationOverlay> =
+        overlaysByPage[pageIndex].orEmpty()
 }
 
 internal class FakeVizHostController : VizHostController {
@@ -360,6 +412,7 @@ internal class FakeCompanionEngine(
 
     var llmTokenCalls = 0
     val runToolRequests = mutableListOf<CompanionRequest>()
+    val scannedRegionQuestions = mutableListOf<String>()
     var scannedRegionHandler: (WorkId, Int, ByteArray, String) -> Flow<CompanionEvent> = { _, pageIdx, _, _ ->
         flow {
             emit(CompanionEvent.StreamingDelta("Thinking...", isThinking = true))
@@ -426,7 +479,10 @@ internal class FakeCompanionEngine(
         pageIndex: Int,
         pngBytes: ByteArray,
         question: String,
-    ): Flow<CompanionEvent> = scannedRegionHandler(workId, pageIndex, pngBytes, question)
+    ): Flow<CompanionEvent> {
+        scannedRegionQuestions += question
+        return scannedRegionHandler(workId, pageIndex, pngBytes, question)
+    }
 
     override suspend fun estimateTokenCost(request: CompanionRequest): TokenEstimate =
         TokenEstimate(100L, 100L, true)

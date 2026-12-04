@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.sqrt
 import java.io.Closeable
 import java.io.File
 
@@ -154,6 +155,10 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
         _viewportState.value = _viewportState.value.copy(autoCropEnabled = enabled)
     }
 
+    fun setInvertColors(enabled: Boolean) {
+        _viewportState.value = _viewportState.value.copy(invertColors = enabled)
+    }
+
     suspend fun nextPage() {
         mutex.withLock {
             val current = _viewportState.value
@@ -180,11 +185,11 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
             val renderer = pdfRenderer ?: return@withLock null
             if (renderer.pageCount <= 0) return@withLock null
             val pageIdx = _viewportState.value.pageIndex.coerceIn(0, renderer.pageCount - 1)
-            val safeWidth = targetWidthPx.coerceAtLeast(64)
+            val clampedWidth = targetWidthPx.coerceIn(64, 2880)
 
             renderer.openPage(pageIdx).use { page ->
                 val aspect = page.height.toFloat() / maxOf(1, page.width).toFloat()
-                val outHeight = maxOf(64, (safeWidth * aspect).toInt())
+                val (safeWidth, outHeight) = clampedRenderPixels(clampedWidth, aspect)
                 val bitmap = Bitmap.createBitmap(safeWidth, outHeight, Bitmap.Config.ARGB_8888)
                 Canvas(bitmap).drawColor(Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -220,6 +225,21 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
     }
 
     companion object {
+        private const val MAX_RENDER_PIXELS = 10_000_000L
+
+        fun clampedRenderPixels(targetWidthPx: Int, pageAspect: Float): Pair<Int, Int> {
+            val safeWidth = targetWidthPx.coerceIn(64, 2880)
+            var outWidth = safeWidth
+            var outHeight = maxOf(64, (safeWidth * pageAspect).toInt())
+            val totalPixels = outWidth.toLong() * outHeight.toLong()
+            if (totalPixels > MAX_RENDER_PIXELS) {
+                val shrink = sqrt(MAX_RENDER_PIXELS.toDouble() / totalPixels.toDouble())
+                outWidth = maxOf(64, (outWidth * shrink).toInt())
+                outHeight = maxOf(64, (outHeight * shrink).toInt())
+            }
+            return outWidth to outHeight
+        }
+
         fun detectContentBoundingBox(
             bitmap: Bitmap,
             backgroundLumaThreshold: Int = 245,
@@ -235,15 +255,14 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
             var maxX = -1
             var maxY = -1
 
-            val pixels = IntArray(w * h)
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val rowPixels = IntArray(w)
 
             var y = 0
             while (y < h) {
-                val rowOffset = y * w
+                bitmap.getPixels(rowPixels, 0, w, 0, y, w, 1)
                 var x = 0
                 while (x < w) {
-                    val px = pixels[rowOffset + x]
+                    val px = rowPixels[x]
                     val r = (px shr 16) and 0xFF
                     val g = (px shr 8) and 0xFF
                     val b = px and 0xFF
