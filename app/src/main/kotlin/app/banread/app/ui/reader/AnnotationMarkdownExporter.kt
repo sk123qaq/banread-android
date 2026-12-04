@@ -27,37 +27,46 @@ fun formatAnnotationsAsMarkdown(
         return builder.toString()
     }
     val ordered = annotations.sortedWith(
-        compareBy({ it.anchor.ordinal.value }, { it.updatedAtEpochMs }),
+        compareBy<NoteLogEntry>(
+            { it.anchor.ordinal.value },
+            { (it.anchor as? ReadingAnchor.PdfPage)?.pageIndex ?: -1 },
+            { it.updatedAtEpochMs },
+        ),
     )
-    ordered.groupBy { it.anchor.ordinal }.forEach { (ordinal, entries) ->
-        val pdfPage = entries.firstOrNull()?.anchor as? ReadingAnchor.PdfPage
-        val chapterTitle = if (pdfPage != null) {
-            "第 ${pdfPage.pageIndex + 1} 页"
-        } else {
-            chapterTitles[ordinal].orEmpty().ifBlank { "第 ${ordinal.value} 章" }
-        }
-        builder.append("\n## ").append(chapterTitle).append('\n')
-        entries.forEach { entry ->
-            builder.append('\n')
-            val snippet = anchorSnippet(entry.anchor)
-            if (AnnotationTokens.isBookmark(entry.colorToken)) {
-                builder.append("- **书签**")
-                if (snippet.isNotBlank()) {
-                    builder.append("：").append(snippet)
-                }
+    ordered.groupBy { it.anchor.ordinal to (it.anchor as? ReadingAnchor.PdfPage)?.pageIndex }
+        .forEach { (groupKey, entries) ->
+            val (ordinal, pdfPageIndex) = groupKey
+            val chapterTitle = if (pdfPageIndex != null) {
+                "第 ${pdfPageIndex + 1} 页"
             } else {
-                builder.append("- **").append(styleLabel(entry.colorToken)).append("**")
-                if (snippet.isNotBlank()) {
-                    builder.append("：「").append(snippet).append("」")
+                chapterTitles[ordinal].orEmpty().ifBlank { "第 ${ordinal.value} 章" }
+            }
+            builder.append("\n## ").append(chapterTitle).append('\n')
+            entries.forEach { entry ->
+                builder.append('\n')
+                val snippet = anchorSnippet(entry.anchor)
+                if (AnnotationTokens.isBookmark(entry.colorToken)) {
+                    builder.append("- **书签**")
+                    if (snippet.isNotBlank()) {
+                        builder.append("：").append(snippet)
+                    }
+                } else {
+                    builder.append("- **").append(styleLabel(entry.colorToken)).append("**")
+                    if (snippet.isNotBlank()) {
+                        builder.append("：「").append(snippet).append("」")
+                    }
+                }
+                builder.append('\n')
+                if (entry.comment.isNotBlank()) {
+                    val comment = entry.comment
+                        .replace("\r\n", "\n")
+                        .replace('\r', '\n')
+                        .trim()
+                        .replace("\n", "\n    ")
+                    builder.append("  - 笔记：").append(comment).append('\n')
                 }
             }
-            builder.append('\n')
-            if (entry.comment.isNotBlank()) {
-                val comment = entry.comment.trim().replace("\n", "\n    ")
-                builder.append("  - 笔记：").append(comment).append('\n')
-            }
         }
-    }
     return builder.toString()
 }
 

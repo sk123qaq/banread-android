@@ -202,6 +202,66 @@ class W25ReaderProgressListTest {
         assertTrue(shard.updatedAtEpochMs >= 1_000L)
     }
 
+    @Test
+    fun `observeAllProgress merges multiple books with pendingProgressByWork and sorts newest first`() = runTest {
+        val dao = db.readerDao()
+        val a1 = ReadingAnchor.ReflowCfi(
+            ordinal = ChapterOrdinal(1),
+            href = "OEBPS/ch_01.xhtml",
+            progression = 0.2f,
+            totalProgression = 0.2f,
+            cfi = "epubcfi(/6/2)",
+            textQuote = TextQuote("", "书一", ""),
+        )
+        val a2 = ReadingAnchor.ReflowCfi(
+            ordinal = ChapterOrdinal(2),
+            href = "OEBPS/ch_02.xhtml",
+            progression = 0.5f,
+            totalProgression = 0.5f,
+            cfi = "epubcfi(/6/4)",
+            textQuote = TextQuote("", "书二旧", ""),
+        )
+        dao.upsertProgress(
+            ReadingProgressEntity(
+                workId = "work_1",
+                surfaceMode = "reflowable",
+                cursorJson = json.encodeToString(ReadingAnchor.serializer(), a1),
+                updatedAtMs = 10_000L,
+            ),
+        )
+        dao.upsertProgress(
+            ReadingProgressEntity(
+                workId = "work_2",
+                surfaceMode = "reflowable",
+                cursorJson = json.encodeToString(ReadingAnchor.serializer(), a2),
+                updatedAtMs = 5_000L,
+            ),
+        )
+
+        val pendingNewer = ReadingAnchor.BlockOffset(
+            ordinal = ChapterOrdinal(3),
+            blockId = app.banread.model.BlockId("B05"),
+            charStart = 0,
+            charEnd = 4,
+            snippet = "书二最新",
+        )
+        val persist = DefaultReaderEngine::class.java.declaredMethods.single {
+            it.name.startsWith("scheduleDebouncedProgressPersist")
+        }
+        persist.isAccessible = true
+        persist.invoke(
+            engine,
+            "work_2",
+            app.banread.model.ReadingSurfaceMode.REFLOWABLE,
+            pendingNewer,
+        )
+
+        val observed = engine.observeAllProgress().first()
+        assertEquals(listOf("work_2", "work_1"), observed.map { it.workId.raw })
+        assertEquals(pendingNewer, observed.first().cursor)
+        assertTrue(observed[0].updatedAtEpochMs >= observed[1].updatedAtEpochMs)
+    }
+
     private class StubRenderer : BookRendererPort {
         private val events = MutableSharedFlow<ReadingAnchor>(extraBufferCapacity = 8)
         override val locationEvents: Flow<ReadingAnchor> = events.asSharedFlow()

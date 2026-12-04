@@ -59,14 +59,14 @@ fun computeWorkReadingProgress(
         is ReadingAnchor.BlockOffset -> ordinalPercent(anchor.ordinal, totalChapters) ?: 0
         is ReadingAnchor.PdfPage -> {
             if (totalPdfPages > 0) {
-                (((anchor.pageIndex + 1).toDouble() / totalPdfPages.toDouble()) * 100.0).roundToInt()
-                    .coerceAtLeast(if (anchor.pageIndex + 1 < totalPdfPages) 1 else 100)
+                val raw = (((anchor.pageIndex + 1).toDouble() / totalPdfPages.toDouble()) * 100.0).roundToInt()
+                if (anchor.pageIndex + 1 < totalPdfPages) raw.coerceIn(1, 99) else 100
             } else {
                 1
             }
         }
-    }.coerceIn(0, 100)
-    val finalPercent = percent.coerceIn(if (shard != null) 1 else 0, 100)
+    }
+    val finalPercent = percent.coerceIn(1, 100)
     val status = when {
         finalPercent >= 100 -> ReadingStatus.FINISHED
         finalPercent > 0 -> ReadingStatus.READING

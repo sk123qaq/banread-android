@@ -12,19 +12,26 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -64,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -72,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.bookshelf.AdaptiveBookCover
+import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
@@ -84,8 +93,10 @@ import app.banread.model.AnnotationTokens
 import app.banread.model.ChapterOutlineItem
 import app.banread.model.CompanionArchiveItem
 import app.banread.model.NoteLogEntry
+import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.WorkId
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -168,12 +179,16 @@ fun BookDetailScreen(
                 notesIndex >= 0 -> TOC_BODY_START_INDEX + current.bodyChapters.size +
                     (if (current.notesChapters.isNotEmpty()) 1 else 0) + notesIndex
                 frontBackIndex >= 0 -> TOC_BODY_START_INDEX + current.bodyChapters.size +
-                    (if (current.notesChapters.isNotEmpty()) 1 + current.notesChapters.size else 0) +
-                    (if (current.frontBackChapters.isNotEmpty()) 1 else 0) + frontBackIndex
+                    (if (current.notesChapters.isNotEmpty()) 1 + current.notesChapters.size else 0)
                 else -> -1
             }
             if (target >= 0) {
-                runCatching { listState.scrollToItem(target) }
+                try {
+                    listState.scrollToItem(target)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                }
                 didAutoScroll = true
             }
         }
@@ -265,14 +280,27 @@ fun BookDetailScreen(
             }
 
             else -> {
-                LazyColumn(
-                    state = listState,
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(innerPadding)
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                        ),
                 ) {
+                    val extraSide = ((this.maxWidth - 640.dp) / 2).coerceAtLeast(0.dp)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 12.dp + extraSide,
+                            end = 12.dp + extraSide,
+                            top = 12.dp,
+                            bottom = 28.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                     item(key = "hero") {
                         DetailHeroCard(
                             state = state,
@@ -375,12 +403,22 @@ fun BookDetailScreen(
                                     state.archiveItems,
                                     key = { "archive_${it.scopeKey}_${it.toolId.raw}_${it.promptVersion}" },
                                 ) { item ->
+                                    val canJump = item.ordinal != null &&
+                                        state.summary?.supportedModes?.contains(ReadingSurfaceMode.REFLOWABLE) == true
+                                    val chapterLabel = item.ordinal?.let { ord ->
+                                        val chapterName = (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
+                                            .firstOrNull { it.ordinal == ord }
+                                            ?.title
+                                        if (!chapterName.isNullOrBlank()) {
+                                            "第 ${ord.value} 章 · $chapterName"
+                                        } else {
+                                            "第 ${ord.value} 章"
+                                        }
+                                    }
                                     ArchiveCard(
                                         item = item,
-                                        chapterLabel = item.ordinal?.let { label ->
-                                            outline.title.takeIf { label.value == 1 }?.let { "第 ${label.value} 章" }
-                                                ?: "第 ${label.value} 章"
-                                        },
+                                        chapterLabel = chapterLabel,
+                                        canJump = canJump,
                                         busy = state.isCompanionBusy,
                                         onJump = { viewModel.jumpToArchiveItem(item) },
                                         onTogglePin = { viewModel.toggleArchivePin(item) },
@@ -390,6 +428,7 @@ fun BookDetailScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -449,6 +488,7 @@ fun BookDetailScreen(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            containerColor = palette.surface,
             title = { Text("移出书架") },
             text = { Text("将《${outline?.title ?: summary?.title ?: "这本书"}》及其阅读进度移出本机？") },
             confirmButton = {
@@ -561,12 +601,21 @@ private fun DetailHeroCard(
                     trackColor = palette.surfaceSubtle,
                 )
                 Text(
-                    text = "已读 $progress% · 正文 ${state.totalBodyChapters} 章",
+                    text = if (isPdf) {
+                        if (state.totalPdfPages > 0) "已读 $progress% · 共 ${state.totalPdfPages} 页" else "已读 $progress% · PDF 文档"
+                    } else {
+                        "已读 $progress% · 正文 ${state.totalBodyChapters} 章"
+                    },
                     color = palette.ink3,
                     fontSize = 11.5.sp,
                 )
                 Text(
-                    text = "预计剩余 ${state.remainingMinutes} 分钟 / 总 ${state.totalMinutes} 分钟",
+                    text = when {
+                        progress >= 100 && !isPdf -> "已通读 · 总 ${state.totalMinutes} 分钟"
+                        progress >= 100 && isPdf -> "已通读 · 共 ${state.totalPdfPages.coerceAtLeast(1)} 页"
+                        isPdf && state.totalPdfPages > 0 -> "第 ${(state.currentPageIndex ?: 0) + 1} / ${state.totalPdfPages} 页"
+                        else -> "预计剩余 ${state.remainingMinutes} 分钟 / 总 ${state.totalMinutes} 分钟"
+                    },
                     color = palette.ink3,
                     fontSize = 11.5.sp,
                 )
@@ -605,6 +654,7 @@ private fun DetailTabBar(
             Surface(
                 modifier = Modifier
                     .weight(1f)
+                    .defaultMinSize(minHeight = 44.dp)
                     .selectable(
                         selected = selected,
                         onClick = { onSelect(tab) },
@@ -664,6 +714,8 @@ private fun AnnotationFilterRow(
                     containerColor = if (filter == selected) palette.cinnabarSoft else palette.surface,
                     contentColor = if (filter == selected) palette.cinnabar else palette.ink2,
                     borderColor = if (filter == selected) palette.cinnabar else palette.line,
+                    selected = filter == selected,
+                    role = Role.Tab,
                     onClick = { onSelect(filter) },
                 )
             }
@@ -671,6 +723,7 @@ private fun AnnotationFilterRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AnnotationCard(
     entry: NoteLogEntry,
@@ -685,7 +738,12 @@ private fun AnnotationCard(
     val isBookmark = AnnotationTokens.isBookmark(entry.colorToken)
     val colorKey = AnnotationTokens.parseColorKey(entry.colorToken)
     val snippet = anchorSnippet(entry)
-    val chipColor = annotationColor(colorKey, palette.isEink)
+    val chipColor = if (isBookmark) palette.cinnabar else annotationColor(colorKey, palette.isEink)
+    val locationText = if (entry.anchor is ReadingAnchor.PdfPage) {
+        ordinalLabel
+    } else {
+        "$ordinalLabel · $chapterLabel"
+    }
     BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -693,19 +751,28 @@ private fun AnnotationCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .background(chipColor, RoundedCornerShape(999.dp)),
-                )
+                if (isBookmark) {
+                    SingleLinePill(
+                        text = "书签",
+                        containerColor = palette.cinnabarSoft,
+                        contentColor = palette.cinnabar,
+                        borderColor = palette.cinnabar,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .background(chipColor, RoundedCornerShape(999.dp)),
+                    )
+                    Text(
+                        text = colorLabelOf(colorKey),
+                        color = palette.ink2,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 Text(
-                    text = if (isBookmark) "书签" else colorLabelOf(colorKey),
-                    color = palette.ink2,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "$ordinalLabel · $chapterLabel",
+                    text = locationText,
                     color = palette.ink3,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -731,10 +798,10 @@ private fun AnnotationCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 SmallAction("直跳原文", onJump)
                 if (!isBookmark) SmallAction("换色", onCycleColor)
@@ -745,10 +812,12 @@ private fun AnnotationCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveCard(
     item: CompanionArchiveItem,
     chapterLabel: String?,
+    canJump: Boolean,
     busy: Boolean,
     onJump: () -> Unit,
     onTogglePin: () -> Unit,
@@ -778,6 +847,8 @@ private fun ArchiveCard(
                         text = chapterLabel,
                         color = palette.ink3,
                         fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -789,6 +860,7 @@ private fun ArchiveCard(
                         containerColor = palette.cinnabarSoft,
                         contentColor = palette.cinnabar,
                         borderColor = palette.cinnabar,
+                        leadingIcon = BanReadIcons.Pin,
                     )
                 }
             }
@@ -810,16 +882,17 @@ private fun ArchiveCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                SmallAction("直达查看", onJump)
+                SmallAction("直达查看", onJump, enabled = canJump && !busy)
                 SmallAction(
-                    if (item.isPinned) "已置顶防清理" else "置顶防清理",
-                    onTogglePin,
+                    label = if (item.isPinned) "已置顶防清理" else "置顶防清理",
+                    onClick = onTogglePin,
                     enabled = !busy,
+                    leadingIcon = BanReadIcons.Pin,
                 )
                 SmallAction("删除", onDelete, danger = true, enabled = !busy)
             }
@@ -833,16 +906,27 @@ private fun SmallAction(
     onClick: () -> Unit,
     danger: Boolean = false,
     enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
 ) {
     val palette = BanReadTheme.palette
+    val contentColor = when {
+        !enabled -> palette.ink3
+        danger -> palette.danger
+        else -> palette.cinnabar
+    }
     TextButton(onClick = onClick, enabled = enabled) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+        }
         Text(
             text = label,
-            color = when {
-                !enabled -> palette.ink3
-                danger -> palette.danger
-                else -> palette.cinnabar
-            },
+            color = contentColor,
             fontSize = 12.sp,
             maxLines = 1,
         )
@@ -907,9 +991,11 @@ private fun NoteEditorDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
+    val palette = BanReadTheme.palette
     var text by remember(initialComment) { mutableStateOf(initialComment) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = palette.surface,
         title = { Text("编辑笔记") },
         text = {
             OutlinedTextField(
@@ -1073,6 +1159,10 @@ private fun FrontBackCollapsibleSection(
 }
 
 private fun ordinalLabel(outline: app.banread.model.WorkOutline, entry: NoteLogEntry): String {
+    val pdfAnchor = entry.anchor as? ReadingAnchor.PdfPage
+    if (pdfAnchor != null) {
+        return "第 ${pdfAnchor.pageIndex + 1} 页"
+    }
     val ordinal = entry.anchor.ordinal
     val all = outline.bodyChapters + outline.notesChapters + outline.frontBackChapters
     return when {
@@ -1085,6 +1175,9 @@ private fun ordinalLabel(outline: app.banread.model.WorkOutline, entry: NoteLogE
 }
 
 private fun chapterTitle(outline: app.banread.model.WorkOutline, entry: NoteLogEntry): String {
+    if (entry.anchor is ReadingAnchor.PdfPage) {
+        return outline.title
+    }
     val ordinal = entry.anchor.ordinal
     return (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
         .firstOrNull { it.ordinal == ordinal }

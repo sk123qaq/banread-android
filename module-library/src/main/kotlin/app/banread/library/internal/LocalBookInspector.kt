@@ -40,9 +40,10 @@ internal object LocalBookInspector {
     )
 
     private val OPAQUE_SAF_IDENTIFIER = Regex(
-        "^(?:msf|raw|document|primary|home|content|file):.*$",
+        "^(?:msf|raw|document|primary|home):.*$",
         RegexOption.IGNORE_CASE,
     )
+    private val TEXT_EXTENSIONS = setOf("txt", "text", "md", "markdown")
     private val KFX_MAGIC = byteArrayOf(0xEA.toByte(), 'D'.code.toByte(), 'R'.code.toByte(), 'M'.code.toByte(), 'I'.code.toByte(), 'O'.code.toByte(), 'N'.code.toByte(), 0xEE.toByte())
     private val PDF_MAGIC = "%PDF-".toByteArray(Charsets.US_ASCII)
 
@@ -117,6 +118,7 @@ internal object LocalBookInspector {
         val read = file.inputStream().use { it.read(header) }
         if (read <= 0) return DetectedFormat.UNKNOWN
         val slice = header.copyOf(read)
+        val truncated = file.length() > slice.size.toLong()
 
         if (containsBytes(slice, KFX_MAGIC, maxOffset = 64) ||
             (slice.size >= 4 && slice[0] == 'C'.code.toByte() && slice[1] == 'O'.code.toByte() && slice[2] == 'N'.code.toByte() && slice[3] == 'T'.code.toByte())
@@ -143,11 +145,11 @@ internal object LocalBookInspector {
         }
 
         // Opaque SAF URIs (content://.../msf%3A123) carry no usable extension in the path, so check
-        // each candidate source independently instead of concatenating them.
-        val extension = sequenceOf(displayName, file.name, sourceUri)
+        // each candidate source independently and pick the first known text/markdown extension.
+        val extension = sequenceOf(displayName, sourceUri, file.name)
             .mapNotNull { extensionOf(it) }
-            .firstOrNull()
-        val textual = extension == "txt" || extension == "text" || extension == "md" || extension == "markdown"
+            .firstOrNull { it in TEXT_EXTENSIONS }
+        val textual = extension != null
         if (textual) {
             if (file.length() <= 0L) return DetectedFormat.UNKNOWN
             if (file.length() > TextBookParser.MAX_TEXT_BOOK_BYTES) return DetectedFormat.UNKNOWN
@@ -157,7 +159,7 @@ internal object LocalBookInspector {
         }
 
         if (file.length() in 1..TextBookParser.MAX_TEXT_BOOK_BYTES &&
-            (hasTextBom(slice) || looksLikeUtf8Text(slice))
+            (hasTextBom(slice) || looksLikeUtf8Text(slice, truncated))
         ) {
             return DetectedFormat.TXT
         }
@@ -165,25 +167,45 @@ internal object LocalBookInspector {
         return DetectedFormat.UNKNOWN
     }
 
-    private fun looksLikeUtf8Text(slice: ByteArray): Boolean {
+    private fun looksLikeUtf8Text(slice: ByteArray, truncated: Boolean = false): Boolean {
         if (slice.any { it == 0.toByte() }) return false
+        val effectiveEnd = if (truncated) trimTrailingIncompleteUtf8(slice) else slice.size
+        if (effectiveEnd <= 0) return false
         val text = runCatching {
             Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(slice))
+                .decode(ByteBuffer.wrap(slice, 0, effectiveEnd))
                 .toString()
         }.getOrNull() ?: return false
         return text.none { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' }
+    }
+
+    private fun trimTrailingIncompleteUtf8(slice: ByteArray): Int {
+        var contCount = 0
+        var idx = slice.size - 1
+        while (idx >= 0 && contCount < 3 && (slice[idx].toInt() and 0xC0) == 0x80) {
+            contCount++
+            idx--
+        }
+        if (idx < 0) return slice.size
+        val lead = slice[idx].toInt() and 0xFF
+        val expectedLen = when {
+            (lead and 0x80) == 0 -> 1
+            (lead and 0xE0) == 0xC0 -> 2
+            (lead and 0xF0) == 0xE0 -> 3
+            (lead and 0xF8) == 0xF0 -> 4
+            else -> return slice.size
+        }
+        val actualLen = contCount + 1
+        return if (actualLen < expectedLen) idx else slice.size
     }
 
     fun cleanImportedBookTitle(raw: String?, fallback: String): String {
         val value = raw.orEmpty().trim()
         if (value.isEmpty()) return fallback
         val withoutQuery = value.substringBefore('?').substringBefore('#')
-        val decoded = decodePercentOnly(withoutQuery).trim()
-        if (OPAQUE_SAF_IDENTIFIER.matches(decoded)) return fallback
-        var candidate = decoded
+        var candidate = decodePercentOnly(withoutQuery).trim()
         if (candidate.contains("://") || candidate.contains('/') || candidate.contains('\\')) {
             candidate = candidate.substringAfterLast('/').substringAfterLast('\\')
         }

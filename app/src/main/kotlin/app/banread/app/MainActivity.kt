@@ -428,22 +428,6 @@ private fun BanReadAppRoot(
     val emptyCompanionFlow = remember { MutableStateFlow(CompanionUiState()) }
     val companionState by (companionVm?.uiState ?: emptyCompanionFlow).collectAsState()
 
-    LaunchedEffect(companionVm, pendingCompanionOpen) {
-        val vm = companionVm ?: return@LaunchedEffect
-        val req = pendingCompanionOpen ?: return@LaunchedEffect
-        pendingCompanionOpen = null
-        vm.openSheet(
-            workId = req.workId,
-            currentOrdinal = req.ordinal,
-            detent = CompanionDetent.HALF,
-            selectionAnchor = req.selectionAnchor,
-            selectedText = req.selectedText,
-            initialToolId = req.toolId,
-            selectedBlockIds = req.selectedBlockIds,
-            onJumpedToReader = req.onJumpedToReader,
-        )
-    }
-
     fun navigateTo(route: BanReadRoute) {
         if (backStack.lastOrNull() == route) return
         if (!navigationDedupe.shouldNavigate(route, SystemClock.elapsedRealtime())) {
@@ -640,10 +624,8 @@ private fun BanReadAppRoot(
                             ordinal = jump.ordinal,
                             selectionAnchor = null,
                             selectedText = "",
-                            toolId = jump.toolId.takeIf { jump.scopeKey.startsWith("chapter:") },
-                            onJumpedToReader = {
-                                companionVm?.syncReaderChapter(route.workId, jump.ordinal)
-                            },
+                            toolId = jump.toolId.takeIf { !jump.isDesktopNote && jump.scopeKey.startsWith("chapter:") },
+                            onJumpedToReader = {},
                         )
                         navigateTo(BanReadRoute.ReflowReader(route.workId))
                     },
@@ -706,9 +688,27 @@ private fun BanReadAppRoot(
                 readerVm.setActiveHighlightBlock(companionHighlightBlockId)
             }
 
+            LaunchedEffect(companionVm, pendingCompanionOpen, route.workId) {
+                val vm = companionVm ?: return@LaunchedEffect
+                val req = pendingCompanionOpen ?: return@LaunchedEffect
+                if (req.workId != route.workId) return@LaunchedEffect
+                pendingCompanionOpen = null
+                vm.openSheet(
+                    workId = req.workId,
+                    currentOrdinal = req.ordinal,
+                    detent = CompanionDetent.HALF,
+                    selectionAnchor = req.selectionAnchor,
+                    selectedText = req.selectedText,
+                    initialToolId = req.toolId,
+                    selectedBlockIds = req.selectedBlockIds,
+                    onJumpedToReader = { readerVm.markJumpedFromCompanion() },
+                )
+            }
+
             val readerUiState by readerVm.uiState.collectAsState()
             val activeReaderOrdinal = readerUiState.sessionState.currentCursor?.ordinal
             LaunchedEffect(route.workId, activeReaderOrdinal) {
+                if (pendingCompanionOpen?.workId == route.workId) return@LaunchedEffect
                 val ordinal = activeReaderOrdinal ?: return@LaunchedEffect
                 companionVm?.syncReaderChapter(route.workId, ordinal)
             }

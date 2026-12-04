@@ -150,7 +150,8 @@ internal object TextBookParser {
                 .filterNot { META_LINE_RE.matches(it.trim()) }
                 .joinToString("\n")
                 .trim()
-            if (preface.isNotBlank() && TextSanitizer.nonSpaceCount(preface) > 0 && !subtitleFromH1) {
+            val hasPrefaceChapter = preface.isNotBlank() && TextSanitizer.nonSpaceCount(preface) > 0 && !subtitleFromH1
+            if (hasPrefaceChapter) {
                 chapters += buildChapter(
                     title = "序言",
                     content = preface,
@@ -158,6 +159,7 @@ internal object TextBookParser {
                     bookTitle = bookTitle,
                 )
             }
+            val singleNonEmptyHeading = !hasPrefaceChapter && headingIndexes.size == 1
             for ((position, start) in headingIndexes.withIndex()) {
                 val end = headingIndexes.getOrNull(position + 1) ?: lines.size
                 var content = lines.subList(start, end).joinToString("\n").trim()
@@ -166,7 +168,13 @@ internal object TextBookParser {
                 }
                 if (content.isBlank()) continue
                 val title = headingText(lines[start]).ifBlank { "第 ${position + 1} 节" }
-                chapters += buildChapter(title, content, chapters.size + 1, bookTitle)
+                chapters += buildChapter(
+                    title = title,
+                    content = content,
+                    index = chapters.size + 1,
+                    bookTitle = bookTitle,
+                    isOnlyChapter = singleNonEmptyHeading,
+                )
             }
         }
 
@@ -176,6 +184,7 @@ internal object TextBookParser {
                 content = body.trim(),
                 index = 1,
                 bookTitle = bookTitle,
+                isOnlyChapter = true,
             )
         }
 
@@ -222,9 +231,11 @@ internal object TextBookParser {
             val prefaceMergesIntoFirst = preface.isNotBlank() &&
                 isSpecialSectionTitle(firstTitle) &&
                 PREFACE_TITLE_RE.matches(firstTitle)
-            if (preface.isNotBlank() && !prefaceMergesIntoFirst) {
+            val hasPrefaceChapter = preface.isNotBlank() && !prefaceMergesIntoFirst
+            if (hasPrefaceChapter) {
                 chapters += buildChapter("序言", normalizeTextBody(preface), chapters.size + 1, bookTitle)
             }
+            val singleChapter = !hasPrefaceChapter && chapterLines.size == 1
             for ((position, start) in chapterLines.withIndex()) {
                 val end = chapterLines.getOrNull(position + 1) ?: lines.size
                 val bodyLines = lines.subList(start + 1, end)
@@ -235,10 +246,22 @@ internal object TextBookParser {
                     bodyLines.joinToString("\n").trim()
                 }
                 if (content.isBlank()) {
-                    chapters += buildChapter(title, normalizeTextBody(content.ifBlank { title }), chapters.size + 1, bookTitle)
+                    chapters += buildChapter(
+                        title = title,
+                        content = normalizeTextBody(content.ifBlank { title }),
+                        index = chapters.size + 1,
+                        bookTitle = bookTitle,
+                        isOnlyChapter = singleChapter,
+                    )
                     continue
                 }
-                chapters += buildChapter(title, normalizeTextBody(content), chapters.size + 1, bookTitle)
+                chapters += buildChapter(
+                    title = title,
+                    content = normalizeTextBody(content),
+                    index = chapters.size + 1,
+                    bookTitle = bookTitle,
+                    isOnlyChapter = singleChapter,
+                )
             }
         }
 

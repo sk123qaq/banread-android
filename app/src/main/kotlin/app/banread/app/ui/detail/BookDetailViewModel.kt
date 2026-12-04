@@ -76,6 +76,7 @@ data class BookDetailUiState(
     val totalMinutes: Int = 0,
     val remainingMinutes: Int = 0,
     val totalBodyChapters: Int = 0,
+    val totalPdfPages: Int = 0,
     val notes: List<NoteLogEntry> = emptyList(),
     val archiveItems: List<CompanionArchiveItem> = emptyList(),
     val selectedTab: BookDetailTab = BookDetailTab.TOC,
@@ -147,21 +148,43 @@ class BookDetailViewModel(
                 }
                 val mode = resolveReaderMode(summary)
                 val progressEngine = activeEngineFor(mode)
-                val snapshot = runCatching { progressEngine.snapshotProgress(workId) }.getOrNull()
+                val snapshot = try {
+                    progressEngine.snapshotProgress(workId)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
                 val totalChapters = outline.bodyChapters.size
                 val pageCount = if (mode == ReadingSurfaceMode.PDF_FIXED) {
-                    runCatching { pdfPageCountResolver(workId) }.getOrDefault(0)
+                    try {
+                        pdfPageCountResolver(workId)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        0
+                    }
                 } else {
                     0
                 }
                 val progress = computeWorkReadingProgress(snapshot, totalChapters, pageCount)
                 val totalMinutes = outline.bodyChapters.sumOf { it.estimatedMinutes }.coerceAtLeast(1)
                 val remaining = ((100 - progress.percent) / 100.0 * totalMinutes).roundToInt()
-                val notes = runCatching {
+                val notes = try {
                     progressEngine.listNoteLogEntries(workId, includeDeleted = false)
-                }.getOrDefault(emptyList())
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
                 val archive = companionEngine?.let { engine ->
-                    runCatching { engine.listArchiveItems(workId) }.getOrDefault(emptyList())
+                    try {
+                        engine.listArchiveItems(workId)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
                 }.orEmpty()
                 val currentOrdinal = progressEngine.activeState.value
                     .takeIf { it.workId == workId }
@@ -181,6 +204,7 @@ class BookDetailViewModel(
                     totalMinutes = totalMinutes,
                     remainingMinutes = remaining.coerceAtLeast(0),
                     totalBodyChapters = totalChapters,
+                    totalPdfPages = pageCount,
                     notes = notes,
                     archiveItems = archive,
                     errorMessage = null,
@@ -206,18 +230,32 @@ class BookDetailViewModel(
     fun refreshArchive() {
         val engine = companionEngine ?: return
         viewModelScope.launch {
-            val items = runCatching { engine.listArchiveItems(workId) }.getOrDefault(emptyList())
-            _uiState.value = _uiState.value.copy(archiveItems = items)
+            try {
+                val items = engine.listArchiveItems(workId)
+                _uiState.value = _uiState.value.copy(archiveItems = items)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "加载伴读归档失败"),
+                )
+            }
         }
     }
 
     private fun refreshAnnotations() {
         viewModelScope.launch {
-            val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
-            val notes = runCatching {
-                engine.listNoteLogEntries(workId, includeDeleted = false)
-            }.getOrDefault(emptyList())
-            _uiState.value = _uiState.value.copy(notes = notes)
+            try {
+                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
+                val notes = engine.listNoteLogEntries(workId, includeDeleted = false)
+                _uiState.value = _uiState.value.copy(notes = notes)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "加载批注失败"),
+                )
+            }
         }
     }
 
@@ -239,17 +277,26 @@ class BookDetailViewModel(
 
     fun selectPerspective(profileId: ReadProfileId, literatureSubKind: String?) {
         viewModelScope.launch {
-            val cleanSub = if (profileId.raw == "literature") literatureSubKind?.takeIf { it.isNotBlank() } else null
-            libraryVault.overrideProfile(workId, profileId, cleanSub)
-            val outline = libraryVault.getWorkOutline(workId)
-            val summary = libraryVault.getWorkSummary(workId)
-            _uiState.value = _uiState.value.copy(
-                summary = summary ?: _uiState.value.summary,
-                outline = outline,
-                activeProfile = profileRegistry.profileById(profileId),
-                showPerspectivePicker = false,
-                snackbarMessage = "已切换阅读视角",
-            )
+            try {
+                val cleanSub = if (profileId.raw == "literature") literatureSubKind?.takeIf { it.isNotBlank() } else null
+                libraryVault.overrideProfile(workId, profileId, cleanSub)
+                val outline = libraryVault.getWorkOutline(workId)
+                val summary = libraryVault.getWorkSummary(workId)
+                _uiState.value = _uiState.value.copy(
+                    summary = summary ?: _uiState.value.summary,
+                    outline = outline,
+                    activeProfile = profileRegistry.profileById(profileId),
+                    showPerspectivePicker = false,
+                    snackbarMessage = "已切换阅读视角",
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    showPerspectivePicker = false,
+                    snackbarMessage = userFacingErrorText(failure, "切换阅读视角失败"),
+                )
+            }
         }
     }
 
@@ -263,7 +310,12 @@ class BookDetailViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Throwable) {
-                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(failure, "无法打开阅读界面"))
+                val message = userFacingErrorText(failure, "无法打开阅读界面")
+                _uiState.value = if (_uiState.value.outline != null) {
+                    _uiState.value.copy(snackbarMessage = message)
+                } else {
+                    _uiState.value.copy(errorMessage = message)
+                }
             }
         }
     }
@@ -288,7 +340,12 @@ class BookDetailViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Throwable) {
-                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(failure, "无法打开阅读界面"))
+                val message = userFacingErrorText(failure, "无法打开阅读界面")
+                _uiState.value = if (_uiState.value.outline != null) {
+                    _uiState.value.copy(snackbarMessage = message)
+                } else {
+                    _uiState.value.copy(errorMessage = message)
+                }
             }
         }
     }
@@ -324,7 +381,6 @@ class BookDetailViewModel(
                 engine.flushPendingProgress()
                 _uiState.value = _uiState.value.copy(
                     currentOrdinal = ordinal,
-                    pendingNavigationMode = mode,
                     pendingCompanionOpen = PendingArchiveJump(
                         ordinal = ordinal,
                         toolId = item.toolId,
@@ -357,9 +413,7 @@ class BookDetailViewModel(
                 val current = keys.indexOf(AnnotationTokens.parseColorKey(entry.colorToken))
                 val next = keys[(current + 1).coerceAtLeast(0) % keys.size]
                 val token = AnnotationTokens.encode(style, next)
-                val updated = runCatching {
-                    engine.updateAnnotation(workId, entry.noteId, token, entry.comment)
-                }.getOrDefault(false)
+                val updated = engine.updateAnnotation(workId, entry.noteId, token, entry.comment)
                 _uiState.value = _uiState.value.copy(
                     snackbarMessage = if (updated) "已换为${colorLabel(next)}高亮" else "换色失败",
                     notes = if (updated) {
@@ -393,9 +447,7 @@ class BookDetailViewModel(
         viewModelScope.launch {
             try {
                 val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
-                val updated = runCatching {
-                    engine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment)
-                }.getOrDefault(false)
+                val updated = engine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment)
                 _uiState.value = _uiState.value.copy(
                     editingNote = null,
                     snackbarMessage = if (updated) "笔记已保存" else "保存笔记失败",
@@ -422,7 +474,7 @@ class BookDetailViewModel(
         viewModelScope.launch {
             try {
                 val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
-                runCatching { engine.deleteAnnotation(workId, entry.noteId) }
+                engine.deleteAnnotation(workId, entry.noteId)
                 _uiState.value = _uiState.value.copy(
                     notes = _uiState.value.notes.filterNot { it.noteId == entry.noteId },
                     snackbarMessage = "已删除批注",
@@ -462,36 +514,45 @@ class BookDetailViewModel(
         val engine = companionEngine ?: return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isCompanionBusy = true)
-            val updated = engine.setArtifactPinnedByKey(
-                workId = workId,
-                scopeKey = item.scopeKey,
-                toolId = item.toolId,
-                pinned = !item.isPinned,
-            )
-            _uiState.value = _uiState.value.copy(
-                isCompanionBusy = false,
-                snackbarMessage = when {
-                    !updated -> "更新置顶状态失败"
-                    item.isPinned -> "已取消置顶"
-                    else -> "已置顶，清理缓存时会保留"
-                },
-                archiveItems = if (updated) {
-                    _uiState.value.archiveItems
-                        .map {
-                            if (it.scopeKey == item.scopeKey && it.toolId == item.toolId) {
-                                it.copy(isPinned = !item.isPinned)
-                            } else {
-                                it
+            try {
+                val updated = engine.setArtifactPinnedByKey(
+                    workId = workId,
+                    scopeKey = item.scopeKey,
+                    toolId = item.toolId,
+                    pinned = !item.isPinned,
+                )
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = when {
+                        !updated -> "更新置顶状态失败"
+                        item.isPinned -> "已取消置顶"
+                        else -> "已置顶，清理缓存时会保留"
+                    },
+                    archiveItems = if (updated) {
+                        _uiState.value.archiveItems
+                            .map {
+                                if (it.scopeKey == item.scopeKey && it.toolId == item.toolId) {
+                                    it.copy(isPinned = !item.isPinned)
+                                } else {
+                                    it
+                                }
                             }
-                        }
-                        .sortedWith(
-                            compareByDescending<CompanionArchiveItem> { it.isPinned }
-                                .thenByDescending { it.updatedAtMs },
-                        )
-                } else {
-                    _uiState.value.archiveItems
-                },
-            )
+                            .sortedWith(
+                                compareByDescending<CompanionArchiveItem> { it.isPinned }
+                                    .thenByDescending { it.updatedAtMs },
+                            )
+                    } else {
+                        _uiState.value.archiveItems
+                    },
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "更新置顶状态失败"),
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(isCompanionBusy = false)
+            }
         }
     }
 
@@ -499,18 +560,27 @@ class BookDetailViewModel(
         val engine = companionEngine ?: return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isCompanionBusy = true)
-            val deleted = engine.deleteCachedArtifact(workId, item.scopeKey, item.toolId)
-            _uiState.value = _uiState.value.copy(
-                isCompanionBusy = false,
-                snackbarMessage = if (deleted) "已删除该伴读记录" else "删除失败",
-                archiveItems = if (deleted) {
-                    _uiState.value.archiveItems.filterNot {
-                        it.scopeKey == item.scopeKey && it.toolId == item.toolId
-                    }
-                } else {
-                    _uiState.value.archiveItems
-                },
-            )
+            try {
+                val deleted = engine.deleteCachedArtifact(workId, item.scopeKey, item.toolId)
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = if (deleted) "已删除该伴读记录" else "删除失败",
+                    archiveItems = if (deleted) {
+                        _uiState.value.archiveItems.filterNot {
+                            it.scopeKey == item.scopeKey && it.toolId == item.toolId
+                        }
+                    } else {
+                        _uiState.value.archiveItems
+                    },
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "删除伴读记录失败"),
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(isCompanionBusy = false)
+            }
         }
     }
 
@@ -518,12 +588,21 @@ class BookDetailViewModel(
         val engine = companionEngine ?: return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isCompanionBusy = true)
-            val removed = engine.clearUnpinnedWorkCache(workId)
-            _uiState.value = _uiState.value.copy(
-                isCompanionBusy = false,
-                snackbarMessage = if (removed > 0) "已清理 $removed 条未置顶伴读缓存" else "没有可清理的未置顶缓存",
-            )
-            refresh()
+            try {
+                val removed = engine.clearUnpinnedWorkCache(workId)
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = if (removed > 0) "已清理 $removed 条未置顶伴读缓存" else "没有可清理的未置顶缓存",
+                )
+                refresh()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "清理伴读缓存失败"),
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(isCompanionBusy = false)
+            }
         }
     }
 
@@ -544,39 +623,60 @@ class BookDetailViewModel(
     ) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSavingMetadata = true)
-            libraryVault.updateWorkMetadata(workId, title, author, clothColor, coverSourceUri, clearCover).fold(
-                onSuccess = { updated ->
-                    _uiState.value = _uiState.value.copy(
-                        isSavingMetadata = false,
-                        showEditMetadata = false,
-                        summary = updated,
-                        snackbarMessage = "已更新《${updated.title}》",
-                    )
-                    refresh()
-                },
-                onFailure = { failure ->
-                    _uiState.value = _uiState.value.copy(
-                        isSavingMetadata = false,
-                        snackbarMessage = userFacingErrorText(failure, "保存书籍信息失败"),
-                    )
-                },
-            )
+            try {
+                libraryVault.updateWorkMetadata(workId, title, author, clothColor, coverSourceUri, clearCover).fold(
+                    onSuccess = { updated ->
+                        _uiState.value = _uiState.value.copy(
+                            showEditMetadata = false,
+                            summary = updated,
+                            snackbarMessage = "已更新《${updated.title}》",
+                        )
+                        refresh()
+                    },
+                    onFailure = { failure ->
+                        _uiState.value = _uiState.value.copy(
+                            snackbarMessage = userFacingErrorText(failure, "保存书籍信息失败"),
+                        )
+                    },
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "保存书籍信息失败"),
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(isSavingMetadata = false)
+            }
         }
     }
 
     fun deleteBook() {
         viewModelScope.launch {
-            libraryVault.deleteWork(workId).fold(
-                onSuccess = {
-                    runCatching { onPurgeWorkState(workId) }
-                    _uiState.value = _uiState.value.copy(bookDeleted = true)
-                },
-                onFailure = { failure ->
-                    _uiState.value = _uiState.value.copy(
-                        snackbarMessage = userFacingErrorText(failure, "移出书架失败"),
-                    )
-                },
-            )
+            try {
+                libraryVault.deleteWork(workId).fold(
+                    onSuccess = {
+                        try {
+                            onPurgeWorkState(workId)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                        }
+                        _uiState.value = _uiState.value.copy(bookDeleted = true)
+                    },
+                    onFailure = { failure ->
+                        _uiState.value = _uiState.value.copy(
+                            snackbarMessage = userFacingErrorText(failure, "移出书架失败"),
+                        )
+                    },
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "移出书架失败"),
+                )
+            }
         }
     }
 
@@ -598,9 +698,11 @@ class BookDetailViewModel(
         if (mode == ReadingSurfaceMode.PDF_FIXED) (pdfReaderEngine ?: readerEngine) else readerEngine
 
     private suspend fun resolveAnchorFor(mode: ReadingSurfaceMode, ordinal: ChapterOrdinal): ReadingAnchor =
-        runCatching {
+        try {
             libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
-        }.getOrElse {
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
             if (mode == ReadingSurfaceMode.PDF_FIXED) {
                 ReadingAnchor.PdfPage(
                     ordinal = ordinal,

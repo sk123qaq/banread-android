@@ -161,6 +161,24 @@ class W25CompanionArchiveTest {
     }
 
     @Test
+    fun `higher prompt version wins even when an older version was accessed more recently`() = runTest {
+        val dao = db.companionDao()
+        dao.upsertResult(
+            result(scopeKey = "chapter:04", toolId = "argument_map", pinned = false, accessedAt = 5_000L, diagram = false)
+                .copy(promptVersion = 1),
+        )
+        dao.upsertResult(
+            result(scopeKey = "chapter:04", toolId = "argument_map", pinned = false, accessedAt = 1_000L, diagram = false)
+                .copy(promptVersion = 3),
+        )
+
+        val item = engine.listArchiveItems(work).single()
+
+        assertEquals(3, item.promptVersion)
+        assertEquals(1_000L, item.updatedAtMs)
+    }
+
+    @Test
     fun `markdown read cards fall back to their first markdown line`() = runTest {
         val dao = db.companionDao()
         val card = AuditedArtifact.MarkdownReadCard(

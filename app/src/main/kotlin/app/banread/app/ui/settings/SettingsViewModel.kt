@@ -1682,7 +1682,14 @@ class SettingsViewModel(
     }
 
     fun openShareReceiveDialog(initialInput: String? = null) {
+        shareCoordinator?.stopLanShareServer()
         _uiState.value = _uiState.value.copy(
+            shareSend = _uiState.value.shareSend.copy(
+                isOpen = false,
+                activeLanSession = null,
+                pendingSystemSharePaths = emptyList(),
+                errorMessage = null,
+            ),
             shareReceive = ShareReceiveDialogState(
                 isOpen = true,
                 linkOrUriInput = initialInput.orEmpty(),

@@ -53,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -144,6 +145,16 @@ fun SettingsScreen(
         if (state.syncStatus?.desktop?.isPaired == true) {
             viewModel.refreshDesktopOutboxPreview()
             viewModel.loadDesktopCatalog()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val isConfigChange = (context as? android.app.Activity)?.isChangingConfigurations == true
+            if (!isConfigChange) {
+                viewModel.dismissShareSendDialog()
+                viewModel.dismissShareReceiveDialog()
+            }
         }
     }
 

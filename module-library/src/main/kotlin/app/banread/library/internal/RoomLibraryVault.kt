@@ -667,7 +667,7 @@ internal class RoomLibraryVault private constructor(
                 coverHeight = inspected.height
             }
             val effectiveColor = requestedColor ?: work.clothColor
-            try {
+            val updatedRows = try {
                 dao.updateWorkMetadata(
                     workId = work.workId,
                     title = trimmedTitle,
@@ -680,6 +680,15 @@ internal class RoomLibraryVault private constructor(
             } catch (ex: Exception) {
                 newCoverRel?.let { deleteWorkCoverFile(work.workId, it, keepFileName = null) }
                 throw ex
+            }
+            if (updatedRows == 0) {
+                newCoverRel?.let {
+                    deleteWorkCoverFile(work.workId, it, keepFileName = null)
+                    workSandboxDir(work.workId).takeIf { d -> d.isDirectory && d.list()?.isEmpty() == true }?.delete()
+                }
+                return@withContext Result.failure(
+                    AppFailureException(AppFailure.UnsupportedDrmOrFormat("图书不存在：${workId.raw}"), "图书不存在"),
+                )
             }
             if (clearCover || newCoverRel != null) {
                 deleteWorkCoverFile(work.workId, oldCoverRel, keepFileName = newCoverRel)
@@ -725,10 +734,15 @@ internal class RoomLibraryVault private constructor(
     }
 
     override suspend fun deleteWork(workId: WorkId): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val existing = dao.findWorkById(workId.raw)
             dao.deleteWorkTree(workId.raw)
             deleteWorkFilesOnDisk(workId.raw, existing?.originalFilePath)
+            Result.success(Unit)
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            Result.failure(ex)
         }
     }
 
@@ -864,7 +878,7 @@ internal class RoomLibraryVault private constructor(
             context.contentResolver.openInputStream(uri)
                 ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Unable to open content URI: $uriOrPath"))
         } else {
-            val localFile = if (uriOrPath.startsWith("file://")) {
+            val localFile = if (uriOrPath.startsWith("file:")) {
                 File(Uri.parse(uriOrPath).path ?: "")
             } else {
                 File(uriOrPath)
@@ -884,8 +898,8 @@ internal class RoomLibraryVault private constructor(
                 total += read.toLong()
                 if (total > maxBytes) {
                     throw AppFailureException(
-                        AppFailure.UnsupportedDrmOrFormat("封面图片超过 16 MiB"),
-                        "封面图片超过 16 MiB",
+                        AppFailure.UnsupportedDrmOrFormat("封面图片超过 10 MiB"),
+                        "封面图片超过 10 MiB",
                     )
                 }
                 out.write(buffer, 0, read)
@@ -907,7 +921,7 @@ internal class RoomLibraryVault private constructor(
                 dest.outputStream().buffered().use { output -> input.copyTo(output) }
             }
         } else {
-            val localFile = if (uriOrPath.startsWith("file://")) {
+            val localFile = if (uriOrPath.startsWith("file:")) {
                 File(Uri.parse(uriOrPath).path ?: "")
             } else {
                 File(uriOrPath)
@@ -1227,10 +1241,17 @@ internal class RoomLibraryVault private constructor(
                         ?: resolveSafeExistingFile(File(filesRoot, "books/${latest.workId}.bcbook").absolutePath)
                         ?: fallbackSourceFile?.takeIf { it.isFile && it.canRead() }
                         ?: return@withLock latest
+                    val storedDest = File(filesRoot, "books/${latest.workId}.bcbook").apply {
+                        parentFile?.mkdirs()
+                        if (!isFile) {
+                            origFile.copyTo(this, overwrite = true)
+                        }
+                    }
+                    val sourceForCompile = if (storedDest.isFile && storedDest.canRead()) storedDest else origFile
                     val tempDir = File(filesRoot, "tmp/recompile_${UUID.randomUUID()}").apply { mkdirs() }
                     try {
                         val unpackDir = File(tempDir, "unpacked")
-                        LocalBookInspector.safeUnpackZip(origFile, unpackDir)
+                        LocalBookInspector.safeUnpackZip(sourceForCompile, unpackDir)
                         val manifestFile = File(unpackDir, "manifest.json")
                         if (!manifestFile.isFile) return@withLock latest
                         val manifest = json.decodeFromString(BcBookManifest.serializer(), manifestFile.readText(Charsets.UTF_8))
@@ -1238,7 +1259,7 @@ internal class RoomLibraryVault private constructor(
                         compileAndPersistBcBook(
                             unpackDir = unpackDir,
                             manifest = manifest,
-                            storedPackFile = origFile,
+                            storedPackFile = sourceForCompile,
                             existingWork = latest,
                             isRecompile = true,
                         ).first
@@ -1277,9 +1298,10 @@ internal class RoomLibraryVault private constructor(
         val clothColor = existingWork?.clothColor ?: profileRegistry.clothColor(workIdRaw)
         val effectiveTitle = existingWork?.title ?: parsed.title
         val effectiveAuthor = existingWork?.author ?: parsed.author
-        val existingCoverRel = existingWork?.coverRel
-        val cover: Triple<String?, Int?, Int?>? = if (!existingCoverRel.isNullOrBlank()) {
-            Triple(existingCoverRel, existingWork?.coverWidth, existingWork?.coverHeight)
+        val existingCoverValid = existingWork?.coverRel != null &&
+            resolveVerifiedCoverFile(workIdRaw, existingWork.coverRel) != null
+        val cover: Triple<String?, Int?, Int?>? = if (existingCoverValid) {
+            Triple(existingWork!!.coverRel, existingWork.coverWidth, existingWork.coverHeight)
         } else {
             parsed.cover?.let { extracted ->
                 val ext = extracted.formatExt.lowercase().ifBlank { "img" }
@@ -1354,9 +1376,16 @@ internal class RoomLibraryVault private constructor(
             parserVersion = CURRENT_REFLOW_PARSER_VERSION,
         )
         val rawHtmlIds = parsed.chapters.mapIndexed { idx, ch -> idx + 1 to ch.blockIdToHtmlIds }.toMap()
-        val htmlIdsByChapter = finalized.mapNotNull { ch ->
-            rawHtmlIds[ch.originalOrdinal]?.let { ch.ordinal to it }
-        }.toMap()
+        val htmlIdsByChapter = finalized.associate { ch ->
+            val origMap = rawHtmlIds[ch.originalOrdinal].orEmpty()
+            val mappedHtmlIds = linkedMapOf<String, Set<String>>()
+            for ((oldId, newPair) in ch.oldToNewBlockMap) {
+                if (newPair.first == ch.ordinal) {
+                    origMap[oldId]?.let { mappedHtmlIds[newPair.second] = it }
+                }
+            }
+            ch.ordinal to mappedHtmlIds
+        }
         val (chapterEntities, blockEntities) = toRoomEntities(workIdRaw, finalized, htmlIdsByChapter)
         dao.replaceWorkTree(workEntity, chapterEntities, blockEntities, fnResolution.entities)
         return workEntity
@@ -1517,13 +1546,15 @@ internal class RoomLibraryVault private constructor(
 
         val fnResolution = FootnoteResolver.resolveAll(workIdRaw, chaptersForResolution)
 
+        val effectiveTitle = existingWork?.title ?: manifest.title
+        val effectiveAuthor = existingWork?.author ?: manifest.author
         val compiledRoot = File(filesRoot, "compiled/$workIdRaw")
         XhtmlBookCompiler.compile(
             compiledRoot = compiledRoot,
             input = XhtmlBookCompiler.CompileInput(
                 workId = workIdRaw,
-                title = manifest.title,
-                author = manifest.author,
+                title = effectiveTitle,
+                author = effectiveAuthor,
                 chapters = finalizedChapters,
                 inlineTargets = fnResolution.inlineTargetByRefKey,
                 images = images,
@@ -1545,12 +1576,26 @@ internal class RoomLibraryVault private constructor(
         val effectiveSubKind = if (preserveOverride) existingWork!!.literatureSubKind else manifest.subKind.ifBlank { null }
         val effectiveProfileSource = if (preserveOverride) WorkProfileSource.USER_OVERRIDE else WorkProfileSource.DESKTOP
 
-        val existingCoverValid = isRecompile &&
-            existingWork?.coverRel != null &&
-            existingWork.workId == workIdRaw &&
-            resolveVerifiedCoverFile(workIdRaw, existingWork.coverRel) != null
-        val (validatedCoverRel, coverWidth, coverHeight) = if (existingCoverValid) {
-            Triple(existingWork!!.coverRel, existingWork.coverWidth, existingWork.coverHeight)
+        val existingCoverFile = existingWork?.coverRel?.let { rel ->
+            resolveVerifiedCoverFile(existingWork.workId, rel)
+        }
+        val (validatedCoverRel, coverWidth, coverHeight) = if (existingCoverFile != null) {
+            if (existingWork!!.workId == workIdRaw) {
+                Triple(existingWork.coverRel, existingWork.coverWidth, existingWork.coverHeight)
+            } else {
+                val migrated = runCatching {
+                    persistCoverBytes(workIdRaw, existingWork.coverRel!!, existingCoverFile.readBytes())
+                }.getOrNull()
+                if (migrated != null) {
+                    Triple(migrated.first, existingWork.coverWidth, existingWork.coverHeight)
+                } else {
+                    extractAndPersistBcBookCover(
+                        workIdRaw = workIdRaw,
+                        unpackDir = unpackDir,
+                        manifestCoverRel = manifest.coverRel,
+                    )
+                }
+            }
         } else {
             extractAndPersistBcBookCover(
                 workIdRaw = workIdRaw,
@@ -1570,13 +1615,13 @@ internal class RoomLibraryVault private constructor(
         val workEntity = WorkEntity(
             workId = workIdRaw,
             bookSourceSha256 = manifest.bookSourceSha256.sha256Hex,
-            title = manifest.title,
-            author = manifest.author,
+            title = effectiveTitle,
+            author = effectiveAuthor,
             subjectsJson = json.encodeToString(ListSerializer(String.serializer()), manifest.subjects),
             readProfileId = effectiveProfileId,
             literatureSubKind = effectiveSubKind,
             profileSource = effectiveProfileSource,
-            clothColor = if (isRecompile && existingWork != null) existingWork.clothColor else manifest.clothColor,
+            clothColor = existingWork?.clothColor ?: manifest.clothColor,
             coverRel = validatedCoverRel,
             coverWidth = coverWidth,
             coverHeight = coverHeight,
@@ -1668,14 +1713,16 @@ internal class RoomLibraryVault private constructor(
             )
         }
 
+        val effectiveTitle = existingWork?.title ?: parsed.title
+        val effectiveAuthor = existingWork?.author ?: parsed.author
         val fnResolution = FootnoteResolver.resolveAll(workIdRaw, chaptersForResolution)
         val compiledRoot = File(filesRoot, "compiled/$workIdRaw")
         XhtmlBookCompiler.compile(
             compiledRoot = compiledRoot,
             input = XhtmlBookCompiler.CompileInput(
                 workId = workIdRaw,
-                title = parsed.title,
-                author = parsed.author,
+                title = effectiveTitle,
+                author = effectiveAuthor,
                 chapters = finalized,
                 inlineTargets = fnResolution.inlineTargetByRefKey,
                 images = parsed.images,
@@ -1683,7 +1730,7 @@ internal class RoomLibraryVault private constructor(
         )
 
         val existingCoverValid = existingWork?.coverRel != null &&
-            resolveVerifiedCoverFile(workIdRaw, existingWork.coverRel) != null
+            resolveVerifiedCoverFile(existingWork.workId, existingWork.coverRel) != null
         val (coverRel, coverWidth, coverHeight) = if (existingCoverValid) {
             Triple(existingWork!!.coverRel, existingWork.coverWidth, existingWork.coverHeight)
         } else {
@@ -1701,8 +1748,8 @@ internal class RoomLibraryVault private constructor(
         val workEntity = WorkEntity(
             workId = workIdRaw,
             bookSourceSha256 = sourceSha256Hex,
-            title = parsed.title,
-            author = parsed.author,
+            title = effectiveTitle,
+            author = effectiveAuthor,
             subjectsJson = json.encodeToString(ListSerializer(String.serializer()), parsed.subjects),
             readProfileId = existingWork?.readProfileId ?: resolvedProfile.profile.readType.raw,
             literatureSubKind = if (existingWork != null) existingWork.literatureSubKind else resolvedProfile.subKind.ifBlank { null },
@@ -1746,7 +1793,7 @@ internal class RoomLibraryVault private constructor(
 
     companion object {
         internal const val CURRENT_REFLOW_PARSER_VERSION = 5
-        private const val MAX_CUSTOM_COVER_BYTES = 16L * 1024L * 1024L
+        private const val MAX_CUSTOM_COVER_BYTES = ImageHeaderInspector.MAX_COVER_BYTES
         private val CLOTH_COLOR_RE = Regex("^#[0-9A-Fa-f]{6}$")
         private const val MAX_PDF_COVER_WIDTH_PX = 480
 

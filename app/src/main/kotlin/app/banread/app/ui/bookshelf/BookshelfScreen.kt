@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -93,7 +94,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.banread.app.ui.components.BanReadBottomNav
 import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.BanReadTopBar
-import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.EditBookMetadataDialog
 import app.banread.app.ui.components.MainTab
 import app.banread.app.ui.components.PerspectivePickerDialog
@@ -225,6 +225,8 @@ fun BookshelfScreen(
                             containerColor = if (state.selectedProfileFilter == null) palette.cinnabarSoft else palette.surface,
                             contentColor = if (state.selectedProfileFilter == null) palette.cinnabar else palette.ink2,
                             borderColor = if (state.selectedProfileFilter == null) palette.cinnabar else palette.line,
+                            selected = state.selectedProfileFilter == null,
+                            role = Role.Tab,
                             onClick = { viewModel.selectProfileFilter(null) },
                         )
                     }
@@ -234,6 +236,8 @@ fun BookshelfScreen(
                             containerColor = if (state.selectedProfileFilter == profile.readType) palette.cinnabarSoft else palette.surface,
                             contentColor = if (state.selectedProfileFilter == profile.readType) palette.cinnabar else palette.ink2,
                             borderColor = if (state.selectedProfileFilter == profile.readType) palette.cinnabar else palette.line,
+                            selected = state.selectedProfileFilter == profile.readType,
+                            role = Role.Tab,
                             onClick = { viewModel.selectProfileFilter(profile.readType) },
                         )
                     }
@@ -256,6 +260,7 @@ fun BookshelfScreen(
                         Box {
                             Row(
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .border(1.dp, palette.line, RoundedCornerShape(8.dp))
                                     .combinedClickable(onClick = { sortMenuOpen = true }),
@@ -279,6 +284,7 @@ fun BookshelfScreen(
                             DropdownMenu(
                                 expanded = sortMenuOpen,
                                 onDismissRequest = { sortMenuOpen = false },
+                                containerColor = palette.surface,
                             ) {
                                 BookshelfSortOption.entries.forEach { option ->
                                     DropdownMenuItem(
@@ -307,6 +313,8 @@ fun BookshelfScreen(
                             containerColor = if (state.statusFilter == filter) palette.cinnabarSoft else palette.surface,
                             contentColor = if (state.statusFilter == filter) palette.cinnabar else palette.ink3,
                             borderColor = if (state.statusFilter == filter) palette.cinnabar else palette.line,
+                            selected = state.statusFilter == filter,
+                            role = Role.Tab,
                             onClick = { viewModel.updateStatusFilter(filter) },
                         )
                     }
@@ -317,6 +325,7 @@ fun BookshelfScreen(
             if (state.filteredWorks.isEmpty()) {
                 EmptyBookshelfPlaceholder(
                     hasAnyBooks = state.allWorks.isNotEmpty(),
+                    isImporting = state.isImporting,
                     onImportClick = {
                         if (!state.isImporting) importLauncher.launch(arrayOf("*/*"))
                     },
@@ -363,6 +372,7 @@ fun BookshelfScreen(
     menuWork?.let { work ->
         BookCardActionSheet(
             work = work,
+            profileLabel = viewModel.profileDisplayName(work.readProfileId),
             onDismiss = { menuWork = null },
             onOpenDetail = {
                 menuWork = null
@@ -431,6 +441,7 @@ fun BookshelfScreen(
     if (importErrorTitle != null) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissImportError() },
+            containerColor = palette.surface,
             title = { Text(importErrorTitle) },
             text = { Text(state.importErrorDetail.orEmpty()) },
             confirmButton = {
@@ -442,6 +453,7 @@ fun BookshelfScreen(
     state.pendingDeleteWork?.let { work ->
         AlertDialog(
             onDismissRequest = { viewModel.dismissDeleteDialog() },
+            containerColor = palette.surface,
             title = { Text("移出书架") },
             text = { Text("将《${work.title}》移出书架？阅读进度与批注会一并清理。") },
             confirmButton = {
@@ -458,6 +470,7 @@ fun BookshelfScreen(
     if (state.pendingBatchDelete) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissBatchDelete() },
+            containerColor = palette.surface,
             title = { Text("批量移出书架") },
             text = { Text("将已选的 ${state.selectedWorkIds.size} 本书移出书架？此操作不可撤销。") },
             confirmButton = {
@@ -499,7 +512,9 @@ private fun BatchActionBar(
                 color = palette.cinnabar,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(end = 2.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .padding(end = 2.dp),
             )
             BatchActionButton("全选", onSelectAll)
             BatchActionButton("改视角", onPerspective, enabled = selectedCount > 0)
@@ -540,6 +555,7 @@ private fun BatchActionButton(
 @Composable
 private fun BookCardActionSheet(
     work: WorkSummary,
+    profileLabel: String,
     onDismiss: () -> Unit,
     onOpenDetail: () -> Unit,
     onSwitchPerspective: () -> Unit,
@@ -566,7 +582,7 @@ private fun BookCardActionSheet(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
             SheetActionRow("查看详情与目录", onOpenDetail)
-            SheetActionRow("切换阅读视角", onSwitchPerspective)
+            SheetActionRow("切换阅读视角（$profileLabel）", onSwitchPerspective)
             SheetActionRow("编辑书名 / 作者 / 封面", onEditMetadata)
             SheetActionRow("分享此书", onShare)
             HorizontalDivider(color = palette.line)
@@ -785,7 +801,11 @@ private fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
             .size(22.dp)
             .clip(CircleShape)
             .background(if (selected) palette.cinnabar else Color.Black.copy(alpha = 0.45f))
-            .border(1.dp, palette.onAccent.copy(alpha = 0.85f), CircleShape),
+            .border(
+                1.dp,
+                if (selected) palette.onAccent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.9f),
+                CircleShape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (selected) {
@@ -972,6 +992,7 @@ fun AdaptiveBookCover(
 @Composable
 private fun EmptyBookshelfPlaceholder(
     hasAnyBooks: Boolean,
+    isImporting: Boolean,
     onImportClick: () -> Unit,
     onClearFilters: () -> Unit,
 ) {
@@ -1014,12 +1035,13 @@ private fun EmptyBookshelfPlaceholder(
             } else {
                 Button(
                     onClick = onImportClick,
+                    enabled = !isImporting,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.cinnabar,
                         contentColor = palette.onAccent,
                     ),
                 ) {
-                    Text("+ 导入本地图书")
+                    Text(if (isImporting) "导入中…" else "+ 导入本地图书")
                 }
             }
         }

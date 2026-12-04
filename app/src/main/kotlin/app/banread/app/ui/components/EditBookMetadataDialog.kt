@@ -58,11 +58,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.app.ui.theme.contrastOnColor
 import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.model.CoverDisplayMode
 import app.banread.model.WorkSummary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 val BookClothPaletteColors = listOf("#2C4056", "#7A2E22", "#2F6A52", "#5B3D5C", "#87500E")
 
@@ -104,9 +107,10 @@ fun EditBookMetadataDialog(
             null
         } else {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    val bytes = context.contentResolver.openInputStream(Uri.parse(pickedCoverUri))
-                        ?.use { it.readBytes() } ?: return@runCatching null
+                try {
+                    val bytes = context.contentResolver.openInputStream(Uri.parse(pickedCoverUri))?.use { stream ->
+                        readBoundedCoverBytes(stream, MAX_PREVIEW_COVER_BYTES)
+                    } ?: return@withContext null
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     var sample = 1
@@ -114,10 +118,20 @@ fun EditBookMetadataDialog(
                         sample *= 2
                     }
                     val options = BitmapFactory.Options().apply { inSampleSize = sample }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                }.getOrNull()?.asImageBitmap()
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
             }
         }
+    }
+
+    val previewBg = if (useClothSpine || previewBitmap == null) {
+        clothColor?.let(::parseHexColorOrFallback) ?: palette.paperDeep
+    } else {
+        palette.paperDeep
     }
 
     Dialog(onDismissRequest = { if (!isSaving) onDismiss() }) {
@@ -146,13 +160,7 @@ fun EditBookMetadataDialog(
                             .width(92.dp)
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (useClothSpine || previewBitmap == null) {
-                                    clothColor?.let(::parseHexColorOrFallback) ?: palette.paperDeep
-                                } else {
-                                    palette.paperDeep
-                                },
-                            )
+                            .background(previewBg)
                             .border(1.dp, palette.line, RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -175,21 +183,17 @@ fun EditBookMetadataDialog(
                                 modifier = Modifier.padding(8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                val previewInk = if (useClothSpine || previewBitmap == null) {
-                                    clothInkOn(clothColor)
-                                } else {
-                                    palette.ink
-                                }
+                                val primaryInk = contrastOnColor(previewBg)
                                 Text(
                                     text = title.ifBlank { "未命名" },
                                     fontSize = 11.sp,
-                                    color = previewInk,
+                                    color = primaryInk,
                                     maxLines = 3,
                                 )
                                 Text(
                                     text = author.ifBlank { " " },
                                     fontSize = 9.sp,
-                                    color = previewInk.copy(alpha = 0.75f),
+                                    color = primaryInk.copy(alpha = 0.88f),
                                     maxLines = 2,
                                 )
                             }
@@ -246,7 +250,10 @@ fun EditBookMetadataDialog(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     BookClothPaletteColors.forEach { hex ->
                         val isChosen = normalizeHex(clothColor) == normalizeHex(hex)
                         Box(
@@ -325,9 +332,21 @@ private fun BookCoverPreviewFromFile(
     var loadedBitmap by remember(filePath) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(filePath) {
         loadedBitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                BitmapFactory.decodeFile(filePath)?.asImageBitmap()
-            }.getOrNull()
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(filePath, bounds)
+                var sample = 1
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxSide / sample > 512) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeFile(filePath, opts)?.asImageBitmap()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
     val image = loadedBitmap
@@ -348,7 +367,20 @@ private fun BookCoverPreviewFromFile(
     }
 }
 
-private fun clothInkOn(clothColor: String?): Color =
-    if (clothColor.isNullOrBlank()) Color(0xFFFBF8F1) else Color(0xFFFBF8F1)
+private const val MAX_PREVIEW_COVER_BYTES: Long = 10L * 1024L * 1024L
+
+private fun readBoundedCoverBytes(stream: java.io.InputStream, maxBytes: Long): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0L
+    while (true) {
+        val read = stream.read(buf)
+        if (read < 0) break
+        total += read.toLong()
+        if (total > maxBytes) return null
+        out.write(buf, 0, read)
+    }
+    return out.toByteArray()
+}
 
 private fun normalizeHex(value: String?): String = value?.trim()?.uppercase().orEmpty()

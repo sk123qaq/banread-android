@@ -236,9 +236,13 @@ class PdfReaderViewModel(
     }
 
     private suspend fun loadBookmarkNoteIds(): Map<Int, String> {
-        val entries = runCatching {
+        val entries = try {
             readerEngine.listNoteLogEntries(workId, includeDeleted = false)
-        }.getOrElse { emptyList() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
         return buildMap {
             entries.forEach { entry ->
                 if (entry.colorToken != BOOKMARK_COLOR_TOKEN) return@forEach
@@ -353,6 +357,7 @@ class PdfReaderViewModel(
 
     fun syncActivePageFromEngine() {
         renderJob?.cancel()
+        zoomRenderJob?.cancel()
         renderJob = viewModelScope.launch {
             try {
                 openJob?.join()
@@ -366,11 +371,20 @@ class PdfReaderViewModel(
                     cursor.pageIndex
                 }
                 if (target < 0) return@launch
+                pdfSurfaceController.setZoomAndPan(1f, 0f, 0f)
                 pdfSurfaceController.goToPage(target)
                 val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
                 page?.let { lastRenderedPixelWidth = it.bitmap.width }
-                _uiState.value = _uiState.value.copy(renderedPage = page, isLoading = false)
-                loadBookmarkNoteIds()
+                val bookmarks = loadBookmarkNoteIds()
+                bookmarkNoteIds.clear()
+                bookmarkNoteIds.putAll(bookmarks)
+                _uiState.value = _uiState.value.copy(
+                    renderedPage = page,
+                    bookmarkedPages = bookmarks.keys.toSet(),
+                    isCurrentPageBookmarked = bookmarks.containsKey(target),
+                    pendingCropRect = null,
+                    isLoading = false,
+                )
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Throwable) {

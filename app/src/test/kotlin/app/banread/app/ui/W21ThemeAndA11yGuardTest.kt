@@ -5,8 +5,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.BookClothPaletteColors
 import app.banread.app.ui.theme.BanReadPalette
 import app.banread.app.ui.theme.BanReadPalettes
+import app.banread.app.ui.theme.contrastOnColor
+import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.model.ReaderTheme
 import app.banread.reader.ThemePalette
 import app.banread.viz.VizThemeTokens
@@ -55,6 +58,27 @@ class W21ThemeAndA11yGuardTest {
             assertContrast(palette, palette.pine, palette.onPine)
             assertContrast(palette, palette.danger, palette.onDanger)
             assertContrast(palette, palette.indigo, palette.onIndigo)
+        }
+    }
+
+    @Test
+    fun `metadata dialog cloth and paperDeep previews meet wcag aa contrast`() {
+        for (palette in listOf(
+            BanReadPalettes.PAPER_LIGHT,
+            BanReadPalettes.SEPIA_WARM,
+            BanReadPalettes.EINK_HIGH_CONTRAST,
+            BanReadPalettes.SLATE_NIGHT,
+            BanReadPalettes.AMOLED_BLACK,
+        )) {
+            val fg = contrastOnColor(palette.paperDeep)
+            assertContrast(palette, palette.paperDeep, fg)
+            assertContrast(palette, palette.paperDeep, fg.copy(alpha = 0.88f))
+            for (hex in BookClothPaletteColors) {
+                val bg = parseHexColorOrFallback(hex)
+                val clothFg = contrastOnColor(bg)
+                assertContrast(palette, bg, clothFg)
+                assertContrast(palette, bg, clothFg.copy(alpha = 0.88f))
+            }
         }
     }
 
