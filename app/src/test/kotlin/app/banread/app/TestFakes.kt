@@ -489,6 +489,7 @@ internal class FakeCompanionEngine(
     val desktopNotesByChapter = mutableMapOf<Int, List<DesktopCompanionNote>>()
     val qaThreadsByChapter = mutableMapOf<Int, List<CompanionQaThreadSummary>>()
     val qaTurnsByThread = mutableMapOf<String, MutableList<CompanionQaTurn>>()
+    var pinResult: Boolean = true
     var runToolHandler: ((CompanionRequest) -> List<CompanionEvent>)? = null
     var askHandler: ((String) -> Flow<CompanionEvent>)? = null
     var scannedRegionHandler: (WorkId, Int, ByteArray, String) -> Flow<CompanionEvent> = { _, pageIdx, _, _ ->
@@ -590,7 +591,7 @@ internal class FakeCompanionEngine(
         pinned: Boolean,
     ): Boolean {
         pinnedUpdates += tool to pinned
-        return true
+        return pinResult
     }
 
     override suspend fun updateCachedArtifact(

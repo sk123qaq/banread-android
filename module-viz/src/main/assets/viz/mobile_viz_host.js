@@ -822,26 +822,25 @@
       scale: state.scale,
       panX: state.panX,
       panY: state.panY,
-      scrollTop: root ? root.scrollTop : 0,
+      scrollTop: shellEl ? shellEl.scrollTop : 0,
     };
     if (root) root.classList.add('viz-exporting');
     state.scale = 1;
     state.panX = 0;
     state.panY = 0;
     applyTransform();
-    var bodyScroll = document.body ? document.body.scrollHeight : 0;
     return {
-      clientWidth: root ? root.clientWidth : 0,
-      clientHeight: root ? root.clientHeight : 0,
-      scrollHeight: Math.max(root ? root.scrollHeight : 0, bodyScroll),
-      scrollTop: root ? root.scrollTop : 0,
+      clientWidth: shellEl ? shellEl.clientWidth : root ? root.clientWidth : 0,
+      clientHeight: shellEl ? shellEl.clientHeight : root ? root.clientHeight : 0,
+      scrollHeight: Math.max(shellEl ? shellEl.scrollHeight : 0, mountEl ? mountEl.scrollHeight : 0),
+      scrollTop: shellEl ? shellEl.scrollTop : 0,
     };
   }
 
   function setExportScrollTop(y) {
-    var root = document.documentElement;
-    if (!root) return;
-    root.scrollTop = Math.max(0, Number(y) || 0);
+    if (!shellEl) return 0;
+    shellEl.scrollTop = Math.max(0, Number(y) || 0);
+    return Math.round(shellEl.scrollTop);
   }
 
   function endExportCapture() {
@@ -851,7 +850,7 @@
       state.scale = exportCaptureState.scale;
       state.panX = exportCaptureState.panX;
       state.panY = exportCaptureState.panY;
-      if (root) root.scrollTop = exportCaptureState.scrollTop;
+      if (shellEl) shellEl.scrollTop = exportCaptureState.scrollTop;
       applyTransform();
       exportCaptureState = null;
     }

@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -118,8 +119,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -272,7 +275,7 @@ fun CompanionSheetOverlay(
                             onOpenFullscreen = { viewModel.setFullscreenVizOpen(true) },
                             onStartTool = { viewModel.startActiveTool(forceRefresh = false) },
                             onPauseTool = viewModel::pauseActiveTool,
-                            onBackgroundRun = { viewModel.setDetent(CompanionDetent.CLOSED) },
+                            onBackgroundRun = { viewModel.setDetent(CompanionDetent.PEEK) },
                             onRetryTool = { viewModel.startActiveTool(forceRefresh = true) },
                             onSwitchToSelection = { viewModel.selectScope(CompanionScopeChoice.SELECTION) },
                             onOpenProviderConfig = onOpenProviderConfig,
@@ -294,9 +297,6 @@ fun CompanionSheetOverlay(
                             onToggleChecklistItem = viewModel::toggleChecklistItem,
                         )
 
-                        val activeToolLabel = state.tools
-                            .firstOrNull { it.toolId == state.activeToolId }
-                            ?.label
                         if (state.qaThreads.isNotEmpty() || state.qaMessages.isNotEmpty()) {
                             QaThreadSelector(
                                 threads = state.qaThreads,
@@ -319,7 +319,6 @@ fun CompanionSheetOverlay(
                             )
                         }
 
-                        if (activeToolLabel == null) Unit
                     }
 
                     CompanionQaInputBar(
@@ -397,7 +396,6 @@ private fun CompanionToastBanner(
 ) {
     val palette = BanReadTheme.palette
     if (message == null) {
-        LaunchedEffect(Unit) { }
         return
     }
     LaunchedEffect(message) {
@@ -1576,7 +1574,15 @@ private fun DesktopNotesCard(
                                     )
                                 }
                             }
-                            if (note.artifact.summary.isNotBlank()) {
+                            val fullMarkdown = (note.artifact as? AuditedArtifact.MarkdownReadCard)
+                                ?.markdown
+                                ?.takeIf { it.isNotBlank() }
+                            if (fullMarkdown != null) {
+                                ClickableBlockMarkdownText(
+                                    markdown = fullMarkdown,
+                                    onBlockJump = onJumpToBlock,
+                                )
+                            } else if (note.artifact.summary.isNotBlank()) {
                                 Text(
                                     text = note.artifact.summary,
                                     color = palette.ink2,
@@ -1823,9 +1829,12 @@ private fun CompanionQaInputBar(
                         color = palette.paper,
                         shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(1.dp, palette.line),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 32.dp)
+                            .clickable(onClick = onClearContext),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -1841,8 +1850,8 @@ private fun CompanionQaInputBar(
                                 color = palette.ink3,
                                 fontSize = 11.sp,
                                 modifier = Modifier
-                                    .clickable(onClick = onClearContext)
-                                    .padding(horizontal = 4.dp),
+                                    .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                    .wrapContentSize(Alignment.Center),
                             )
                         }
                     }
@@ -1961,17 +1970,19 @@ private suspend fun exportActiveArtifact(
     val mimeType: String
     when (artifact) {
         is AuditedArtifact.StructuredDiagram, is AuditedArtifact.FallbackList -> {
-            val bytes = runCatching { vizHostController.captureDiagramPng(theme) }.getOrNull()
-                ?: return false
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { vizHostController.captureDiagramPng(theme) }.getOrNull()
+            } ?: return false
             file = File(dir, "companion_$stamp.png")
-            file.writeBytes(bytes)
+            withContext(Dispatchers.IO) { file.writeBytes(bytes) }
             mimeType = "image/png"
         }
         is AuditedArtifact.ExtensionDossier,
         is AuditedArtifact.MarkdownReadCard,
         -> {
             file = File(dir, "companion_$stamp.md")
-            file.writeText(CompanionArtifactFormatter.formatArtifactAsMarkdown(artifact))
+            val markdown = CompanionArtifactFormatter.formatArtifactAsMarkdown(artifact)
+            withContext(Dispatchers.IO) { file.writeText(markdown) }
             mimeType = "text/markdown"
         }
     }
@@ -1986,8 +1997,7 @@ private suspend fun exportActiveArtifact(
     }
     val chooser = Intent.createChooser(shareIntent, "导出伴读产物")
     chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(chooser)
-    return true
+    return runCatching { context.startActivity(chooser) }.isSuccess
 }
 
 private fun copyToClipboard(context: Context, text: String) {

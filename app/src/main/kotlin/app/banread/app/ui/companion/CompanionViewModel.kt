@@ -121,7 +121,7 @@ class CompanionViewModel(
     private var onJumpCallback: ((ReadingAnchor) -> Unit)? = null
     private var renderedArtifact: AuditedArtifact? = null
     private var vizRenderGeneration: Int = 0
-    private var activeQaJob: Job? = null
+    private val activeQaJobs = linkedSetOf<Job>()
 
     private val _uiState = MutableStateFlow(
         CompanionUiState(
@@ -228,10 +228,26 @@ class CompanionViewModel(
 
             loadChapterCompanionData(workId, currentOrdinal, restoreLatestThread = isNewWork)
 
-            if (initialToolId != null && initialToolId.raw != "ask") {
-                runToolInternal(pickedTool, forceRefresh = false)
+            val cachedIds = _uiState.value.cachedToolIds
+            val autoCachedTool = if (initialToolId == null && pickedTool.raw != "ask") {
+                pickedTool.takeIf { it in cachedIds }
+                    ?: tools.firstOrNull { it.toolId.raw != "ask" && it.toolId in cachedIds }?.toolId
             } else {
-                publish()
+                null
+            }
+            val autoCachedSlot = displayedKey(_uiState.value)?.let { tasks.slot(it) }
+            when {
+                initialToolId != null && initialToolId.raw != "ask" -> {
+                    runToolInternal(pickedTool, forceRefresh = false)
+                }
+                // 已缓存维度：打开抽屉即从 Room 秒开，零 LLM 请求。
+                autoCachedTool != null && autoCachedSlot == null -> {
+                    if (autoCachedTool != _uiState.value.activeToolId) {
+                        _uiState.value = _uiState.value.copy(activeToolId = autoCachedTool)
+                    }
+                    runToolInternal(autoCachedTool, forceRefresh = false)
+                }
+                else -> publish()
             }
         }
     }
@@ -245,6 +261,7 @@ class CompanionViewModel(
         val workChanged = state.workId != workId
         val chapterChanged = state.currentChapterOrdinal != ordinal
         if (workChanged || chapterChanged) {
+            cancelAllQaJobs()
             currentThreadId = UUID.randomUUID().toString()
             _uiState.value = state.copy(
                 workId = workId,
@@ -271,7 +288,9 @@ class CompanionViewModel(
         restoreLatestThread: Boolean,
     ) {
         val pins = runCatching { companionEngine.listPinnedBlocks(workId, ordinal) }.getOrDefault(emptyList())
-        val cached = runCatching { companionEngine.listCachedTools(workId, ToolScope.Chapter(ordinal)) }
+        // 绿点严格跟随当前作用域，避免章节缓存串入选段模式。
+        val cachedScope = resolveToolScope(_uiState.value)
+        val cached = runCatching { companionEngine.listCachedTools(workId, cachedScope) }
             .getOrDefault(emptyList())
         val notes = runCatching { companionEngine.listDesktopNotes(workId, ordinal) }.getOrDefault(emptyList())
         val threads = runCatching { companionEngine.listQaThreads(workId, ordinal) }.getOrDefault(emptyList())
@@ -296,7 +315,11 @@ class CompanionViewModel(
 
         _uiState.value = _uiState.value.copy(
             pinnedBlocks = pins,
-            cachedToolIds = cached.map { it.toolId }.toSet(),
+            cachedToolIds = if (resolveToolScope(_uiState.value) == cachedScope) {
+                cached.map { it.toolId }.toSet()
+            } else {
+                _uiState.value.cachedToolIds
+            },
             desktopNotes = notes,
             qaThreads = threads,
             activeQaThreadId = threadId,
@@ -354,6 +377,7 @@ class CompanionViewModel(
     fun onReaderChapterChanged(ordinal: ChapterOrdinal) {
         val state = _uiState.value
         if (state.workId == null || state.currentChapterOrdinal == ordinal) return
+        cancelAllQaJobs()
         val hadSelection = state.selectionAnchor != null || state.selectedText.isNotBlank()
         val nextScope = if (state.scopeChoice == CompanionScopeChoice.SELECTION) {
             CompanionScopeChoice.CHAPTER
@@ -420,6 +444,18 @@ class CompanionViewModel(
             tools = updatedTools,
             activeToolId = picked,
         )
+        val wId = state.workId
+        if (wId != null) {
+            val scope = resolveToolScope(_uiState.value)
+            viewModelScope.launch {
+                val cached = runCatching { companionEngine.listCachedTools(wId, scope) }
+                    .getOrDefault(emptyList())
+                val cur = _uiState.value
+                if (cur.workId == wId && cur.scopeChoice == choice) {
+                    _uiState.value = cur.copy(cachedToolIds = cached.map { it.toolId }.toSet())
+                }
+            }
+        }
         runToolInternal(picked, forceRefresh = false)
     }
 
@@ -455,8 +491,10 @@ class CompanionViewModel(
 
     fun selectTool(toolId: ToolId, forceRefresh: Boolean = false) {
         _uiState.value = _uiState.value.copy(activeToolId = toolId)
-        if (forceRefresh && toolId.raw != "ask") {
-            runToolInternal(toolId, forceRefresh = true)
+        val cachedHit = toolId in _uiState.value.cachedToolIds &&
+            displayedKey(_uiState.value)?.let { tasks.slot(it) } == null
+        if (toolId.raw != "ask" && (forceRefresh || cachedHit)) {
+            runToolInternal(toolId, forceRefresh = forceRefresh)
         } else {
             publish()
         }
@@ -491,10 +529,11 @@ class CompanionViewModel(
                     CompanionRequest(workId = wId, tool = toolId, scope = scope, forceRefresh = forceRefresh),
                 )
             }.getOrNull()
-            if (_uiState.value.workId == wId) {
-                _uiState.value = _uiState.value.copy(
+            val cur = _uiState.value
+            if (cur.workId == wId && cur.activeToolId == toolId && cur.isRunningTool) {
+                _uiState.value = cur.copy(
                     activeTokenEstimate = estimate,
-                    activeWaitingStartedAtMs = _uiState.value.activeWaitingStartedAtMs ?: System.currentTimeMillis(),
+                    activeWaitingStartedAtMs = cur.activeWaitingStartedAtMs ?: System.currentTimeMillis(),
                 )
             }
         }
@@ -530,6 +569,12 @@ class CompanionViewModel(
                         is CompanionEvent.Done -> {
                             if (tasks.ready(key, event.artifact, isPinned = event.isPinned, tokenCost = event.tokenCost, job = activeJob)) {
                                 markCompletedIfBackground()
+                                val cur = _uiState.value
+                                if (cur.workId == wId && resolveToolScope(cur) == scope) {
+                                    _uiState.value = cur.copy(
+                                        cachedToolIds = cur.cachedToolIds + canonicalToolId(cur, toolId),
+                                    )
+                                }
                                 if (scope is ToolScope.Selection) {
                                     refreshPinnedBlocks(wId, scope.anchor.ordinal)
                                 }
@@ -647,26 +692,24 @@ class CompanionViewModel(
                     it.copy(isStreaming = false, errorText = formatFailureMessage(INTERRUPTED_FAILURE))
                 }
             } finally {
-                if (activeQaJob === self) {
-                    activeQaJob = null
-                    updateQaMessage(msgId) {
-                        if (it.isStreaming) it.copy(isStreaming = false) else it
-                    }
+                synchronized(activeQaJobs) { activeQaJobs.remove(self) }
+                updateQaMessage(msgId) {
+                    if (it.isStreaming) it.copy(isStreaming = false) else it
                 }
             }
         }
-        activeQaJob = job
+        synchronized(activeQaJobs) { activeQaJobs.add(job) }
     }
 
     fun stopFollowUp() {
-        val job = activeQaJob
-        activeQaJob = null
-        job?.cancel()
+        // 先记录调用瞬间仍在流式输出的消息：cancelAllQaJobs 触发 finally 后这些消息可能已经翻转为非流式。
+        val streamingIds = _uiState.value.qaMessages.filter { it.isStreaming }.map { it.id }.toSet()
+        cancelAllQaJobs()
+        if (streamingIds.isEmpty()) return
         val state = _uiState.value
-        if (state.qaMessages.none { it.isStreaming }) return
         _uiState.value = state.copy(
             qaMessages = state.qaMessages.map { message ->
-                if (!message.isStreaming) {
+                if (message.id !in streamingIds) {
                     message
                 } else {
                     message.copy(
@@ -685,6 +728,7 @@ class CompanionViewModel(
 
     fun selectQaThread(threadId: String) {
         val wId = _uiState.value.workId ?: return
+        cancelAllQaJobs()
         currentThreadId = threadId
         _uiState.value = _uiState.value.copy(activeQaThreadId = threadId, qaMessages = emptyList())
         viewModelScope.launch {
@@ -696,11 +740,19 @@ class CompanionViewModel(
     }
 
     fun startNewQaThread() {
+        cancelAllQaJobs()
         currentThreadId = UUID.randomUUID().toString()
         _uiState.value = _uiState.value.copy(
             activeQaThreadId = currentThreadId,
             qaMessages = emptyList(),
         )
+    }
+
+    private fun cancelAllQaJobs() {
+        val jobs = synchronized(activeQaJobs) {
+            activeQaJobs.toList().also { activeQaJobs.clear() }
+        }
+        jobs.forEach { it.cancel() }
     }
 
     fun deleteQaThread(threadId: String) {
@@ -727,6 +779,10 @@ class CompanionViewModel(
             val scope = resolveToolScope(state)
             val tool = canonicalToolId(state, state.activeToolId)
             val ok = runCatching { companionEngine.setArtifactPinned(wId, scope, tool, nextPinned) }.getOrDefault(false)
+            if (!ok) {
+                tasks.updateReadyPinned(key, !nextPinned)
+                publish()
+            }
             _uiState.value = _uiState.value.copy(
                 toastMessage = if (ok && nextPinned) "已置顶，清理缓存时保留" else if (ok) "已取消置顶" else "置顶状态未能保存",
             )
@@ -775,13 +831,10 @@ class CompanionViewModel(
         val state = _uiState.value
         val wId = state.workId ?: return
         val artifact = state.activeArtifact ?: return
-        val anchor = noteAnchor(state, artifact)
-        if (anchor == null) {
-            showToast("当前产物缺少可定位段落，无法存为笔记")
-            return
-        }
+        val candidateBlockId = firstArtifactBlock(artifact) ?: DEFAULT_NOTE_BLOCK
         val markdown = CompanionArtifactFormatter.formatArtifactAsMarkdown(artifact)
         viewModelScope.launch {
+            val anchor = resolveNoteAnchor(wId, state, candidateBlockId, artifact.summary)
             runCatching { readerEngine.saveAnnotation(wId, anchor, "YELLOW", markdown) }
                 .onSuccess { showToast("已存为本书笔记") }
                 .onFailure { showToast("存为笔记失败，请稍后重试") }
@@ -791,14 +844,8 @@ class CompanionViewModel(
     fun saveQaAnswerAsNote(content: String) {
         val state = _uiState.value
         val wId = state.workId ?: return
-        val anchor = state.selectionAnchor ?: ReadingAnchor.BlockOffset(
-            ordinal = state.currentChapterOrdinal,
-            blockId = BlockId("B001"),
-            charStart = 0,
-            charEnd = 0,
-            snippet = content.take(40),
-        )
         viewModelScope.launch {
+            val anchor = resolveNoteAnchor(wId, state, DEFAULT_NOTE_BLOCK, content)
             runCatching { readerEngine.saveAnnotation(wId, anchor, "YELLOW", content.trim()) }
                 .onSuccess { showToast("已存为本书笔记") }
                 .onFailure { showToast("存为笔记失败，请稍后重试") }
@@ -813,16 +860,30 @@ class CompanionViewModel(
         _uiState.value = _uiState.value.copy(toastMessage = message)
     }
 
-    private fun noteAnchor(state: CompanionUiState, artifact: AuditedArtifact): ReadingAnchor? {
+    /**
+     * 解析笔记锚点：优先使用选段锚点，否则用产物块号向 L1 校验解析；
+     * 读卡类产物没有结构化块号时回退本章首段 [DEFAULT_NOTE_BLOCK]，最后兜底块偏移锚点。
+     */
+    private suspend fun resolveNoteAnchor(
+        workId: WorkId,
+        state: CompanionUiState,
+        candidateBlockId: BlockId,
+        snippet: String,
+    ): ReadingAnchor {
         state.selectionAnchor?.let { return it }
-        // 读卡类产物没有结构化定位块时，退化为本章首段锚点，保证「存为本书笔记」始终可用。
-        val blockId = firstArtifactBlock(artifact) ?: BlockId("B001")
-        return ReadingAnchor.BlockOffset(
-            ordinal = state.currentChapterOrdinal,
-            blockId = blockId,
+        val ordinal = state.currentChapterOrdinal
+        val resolved = runCatching { libraryVault.resolveAnchor(workId, ordinal, candidateBlockId) }.getOrNull()
+            ?: if (candidateBlockId != DEFAULT_NOTE_BLOCK) {
+                runCatching { libraryVault.resolveAnchor(workId, ordinal, DEFAULT_NOTE_BLOCK) }.getOrNull()
+            } else {
+                null
+            }
+        return resolved ?: ReadingAnchor.BlockOffset(
+            ordinal = ordinal,
+            blockId = candidateBlockId,
             charStart = 0,
             charEnd = 0,
-            snippet = artifact.summary.take(40),
+            snippet = snippet.take(40),
         )
     }
 
@@ -1091,6 +1152,7 @@ class CompanionViewModel(
 
     companion object {
         private val INTERRUPTED_FAILURE = AppFailure.NetworkOrSyncConflict("伴读生成中断，请重试")
+        private val DEFAULT_NOTE_BLOCK = BlockId("B01")
 
         fun factory(
             companionEngine: CompanionEngine,

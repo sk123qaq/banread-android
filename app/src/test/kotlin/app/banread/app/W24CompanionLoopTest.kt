@@ -156,7 +156,7 @@ class W24CompanionLoopTest {
             ),
         )
         companion.cachedToolsByChapter[1] = listOf(
-            CachedToolSummary(ToolId("method_audit"), "chapter:01", isPinned = true, isStale = false, tokenCost = 42L, updatedAtMs = 1L),
+            CachedToolSummary(ToolId("parallel_timeline"), "chapter:01", isPinned = true, isStale = false, tokenCost = 42L, updatedAtMs = 1L),
         )
         companion.desktopNotesByChapter[1] = listOf(
             DesktopCompanionNote(
@@ -190,7 +190,7 @@ class W24CompanionLoopTest {
         assertEquals(workId, first.workId)
         assertEquals(1, first.pinnedBlocks.size)
         assertEquals(BlockId("B01"), first.pinnedBlocks.single().blockId)
-        assertTrue(ToolId("method_audit") in first.cachedToolIds)
+        assertTrue(ToolId("parallel_timeline") in first.cachedToolIds)
         assertEquals(1, first.desktopNotes.size)
         assertEquals("desk01", first.desktopNotes.single().noteId)
         assertEquals(1, first.qaThreads.size)
@@ -386,5 +386,153 @@ class W24CompanionLoopTest {
         assertEquals("YELLOW", saved.third.first)
         assertTrue(saved.third.second.contains("方法与样本局限"))
         assertEquals("已存为本书笔记", vm.uiState.value.toastMessage)
+    }
+
+    @Test
+    fun `cached green dot tools load instantly on open and selection without new requests`() = runTest {
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary("w_loop", "明清贸易史", profileId = "history"))
+        }
+        val registry = loadTestProfileRegistry()
+        val companion = FakeCompanionEngine(registry)
+        val reader = FakeReaderEngine()
+        val vm = CompanionViewModel(companion, vault, reader, registry, FakeVizHostController())
+
+        val cachedCard = AuditedArtifact.MarkdownReadCard(caption = "缓存的平行时间线", markdown = "缓存正文 [B02]")
+        val freshCard = AuditedArtifact.MarkdownReadCard(caption = "新生成的平行时间线", markdown = "新正文 [B02]")
+        companion.runToolHandler = { request ->
+            if (request.forceRefresh) {
+                listOf(CompanionEvent.Done(freshCard))
+            } else {
+                listOf(CompanionEvent.CachedHit(cachedCard, isStale = false, isPinned = true, tokenCost = 42L))
+            }
+        }
+
+        // 章节作用域下有两个已缓存维度：打开抽屉即自动从缓存加载，不再停在「开始生成」。
+        companion.cachedToolsByChapter[1] = listOf(
+            CachedToolSummary(ToolId("parallel_timeline"), "chapter:01", isPinned = true, isStale = false, tokenCost = 42L, updatedAtMs = 1L),
+            CachedToolSummary(ToolId("chapter_map"), "chapter:01", isPinned = false, isStale = false, tokenCost = 8L, updatedAtMs = 2L),
+        )
+        vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
+        assertEquals("缓存的平行时间线", vm.uiState.value.activeArtifact?.caption)
+        assertEquals(42L, vm.uiState.value.activeArtifactTokenCost)
+        assertTrue(vm.uiState.value.cachedToolIds.contains(ToolId("parallel_timeline")))
+        assertEquals(1, companion.runToolRequests.size)
+
+        // 点选另一个绿点维度同样直接读缓存（forceRefresh = false）。
+        vm.selectTool(ToolId("chapter_map"))
+        assertEquals(2, companion.runToolRequests.size)
+        assertFalse(companion.runToolRequests.last().forceRefresh)
+
+        // 选段作用域不串用章节绿点。
+        vm.openSheet(
+            workId = workId,
+            currentOrdinal = ChapterOrdinal(1),
+            detent = CompanionDetent.HALF,
+            selectionAnchor = app.banread.model.ReadingAnchor.BlockOffset(
+                ordinal = ChapterOrdinal(1),
+                blockId = BlockId("B02"),
+                charStart = 0,
+                charEnd = 4,
+                snippet = "河面",
+            ),
+            selectedText = "河面",
+        )
+        assertTrue(vm.uiState.value.cachedToolIds.isEmpty())
+
+        // 切回本章时重新拉取章节缓存绿点。
+        vm.selectScope(CompanionScopeChoice.CHAPTER)
+        assertTrue(vm.uiState.value.cachedToolIds.contains(ToolId("parallel_timeline")))
+    }
+
+    @Test
+    fun `pin failure rolls back the optimistic flag`() = runTest {
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary("w_loop", "明清贸易史", profileId = "history"))
+        }
+        val registry = loadTestProfileRegistry()
+        val companion = FakeCompanionEngine(registry)
+        val reader = FakeReaderEngine()
+        val vm = CompanionViewModel(companion, vault, reader, registry, FakeVizHostController())
+
+        val card = AuditedArtifact.MarkdownReadCard(caption = "方法与样本局限", markdown = "正文 [B02]")
+        companion.runToolHandler = { listOf(CompanionEvent.Done(card, isPinned = false, tokenCost = 10L)) }
+        companion.pinResult = false
+
+        vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
+        vm.selectTool(ToolId("method_audit"))
+        vm.startActiveTool()
+        assertFalse(vm.uiState.value.isActiveArtifactPinned)
+
+        vm.toggleActiveArtifactPin()
+
+        assertFalse(vm.uiState.value.isActiveArtifactPinned)
+        assertEquals("置顶状态未能保存", vm.uiState.value.toastMessage)
+        assertEquals(listOf(ToolId("method_audit") to true), companion.pinnedUpdates)
+    }
+
+    @Test
+    fun `switching chapter or starting a new thread cancels in flight follow up streams`() = runTest {
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary("w_loop", "明清贸易史", profileId = "history"))
+        }
+        val registry = loadTestProfileRegistry()
+        val companion = FakeCompanionEngine(registry)
+        val reader = FakeReaderEngine()
+        val vm = CompanionViewModel(companion, vault, reader, registry, FakeVizHostController())
+
+        var cancelled = 0
+        companion.askHandler = { _: String ->
+            flow {
+                try {
+                    emit(CompanionEvent.StreamingDelta("先回答一半…", isThinking = false))
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    cancelled++
+                }
+            }
+        }
+
+        vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
+        vm.askFollowUp("这段档案可靠吗")
+        assertTrue(vm.uiState.value.qaMessages.single().isStreaming)
+
+        vm.startNewQaThread()
+        assertEquals(1, cancelled)
+        assertTrue(vm.uiState.value.qaMessages.isEmpty())
+
+        vm.askFollowUp("第二个问题")
+        assertTrue(vm.uiState.value.qaMessages.single().isStreaming)
+        vm.syncReaderChapter(workId, ChapterOrdinal(2))
+        assertEquals(2, cancelled)
+        assertTrue(vm.uiState.value.qaMessages.isEmpty())
+        assertEquals(2, vm.uiState.value.currentChapterOrdinal.value)
+    }
+
+    @Test
+    fun `notes without structured blocks resolve the B01 anchor through the library`() = runTest {
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary("w_loop", "明清贸易史", profileId = "history"))
+        }
+        val registry = loadTestProfileRegistry()
+        val companion = FakeCompanionEngine(registry)
+        val reader = FakeReaderEngine()
+        val vm = CompanionViewModel(companion, vault, reader, registry, FakeVizHostController())
+
+        val card = AuditedArtifact.MarkdownReadCard(caption = "方法与样本局限", markdown = "正文没有块号")
+        companion.runToolHandler = { listOf(CompanionEvent.Done(card)) }
+
+        vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
+        vm.selectTool(ToolId("method_audit"))
+        vm.startActiveTool()
+        vm.saveActiveArtifactAsNote()
+
+        val anchor = reader.savedAnnotations.single().second as app.banread.model.ReadingAnchor.ReflowCfi
+        assertEquals(BlockId("B01"), anchor.blockId)
+
+        vm.saveQaAnswerAsNote("追问回答")
+        assertEquals(2, reader.savedAnnotations.size)
+        val qaAnchor = reader.savedAnnotations.last().second as app.banread.model.ReadingAnchor.ReflowCfi
+        assertEquals(BlockId("B01"), qaAnchor.blockId)
     }
 }

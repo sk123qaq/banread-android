@@ -23,7 +23,7 @@ Pure domain vocabulary for the Android AI companion reader. Every term below def
 - **Footnote Link（脚注关联）**: An explicit reference from a Semantic Block in a citing body chapter to a target Semantic Block in an in-chapter note or a centralized endnote chapter at the back of the work.
   _Avoid_: Anchor, endnote
 
-## Reading & Spoiler Control
+## Reading & Navigation
 
 - **Reading Anchor（阅读锚点）**: A coordinate specification pointing accurately to a position or selection within a Logical Chapter across layouts and presentation surfaces (corresponding to a reflowable structural path, a text quote span, or a fixed-page region).
   _Avoid_: Scroll position, offset, pointer
