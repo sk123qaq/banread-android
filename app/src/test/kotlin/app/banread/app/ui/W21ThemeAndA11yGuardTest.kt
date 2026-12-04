@@ -2,11 +2,14 @@ package app.banread.app.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.theme.BanReadPalette
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.model.ReaderTheme
+import app.banread.reader.ThemePalette
+import app.banread.viz.VizThemeTokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +23,15 @@ class W21ThemeAndA11yGuardTest {
         val lighter = maxOf(la, lb)
         val darker = minOf(la, lb)
         return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    private fun hex(color: Color): String =
+        "#" + Integer.toHexString(color.toArgb()).uppercase().takeLast(6)
+
+    private fun resolveAppFile(relativeToApp: String): File {
+        val direct = File(relativeToApp)
+        if (direct.isFile) return direct
+        return File("app", relativeToApp)
     }
 
     private fun assertContrast(palette: BanReadPalette, background: Color, foreground: Color) {
@@ -48,20 +60,35 @@ class W21ThemeAndA11yGuardTest {
 
     @Test
     fun `night theme and manifest keep splash wiring`() {
-        val night = File("src/main/res/values-night/themes.xml").readText()
+        val night = resolveAppFile("src/main/res/values-night/themes.xml").readText()
         assertTrue(night.contains("Theme.BanRead.Starting"))
         assertTrue(night.contains("#131720"))
 
-        val day = File("src/main/res/values/themes.xml").readText()
+        val day = resolveAppFile("src/main/res/values/themes.xml").readText()
         assertTrue(day.contains("Theme.BanRead.Starting"))
         assertTrue(day.contains("#F4F1E8"))
         assertTrue(day.contains("android:Theme.Material.Light.NoActionBar"))
         assertTrue(day.contains("android:windowActionBar"))
         assertTrue(day.contains("android:windowNoTitle"))
 
-        val manifest = File("src/main/AndroidManifest.xml").readText()
+        val manifest = resolveAppFile("src/main/AndroidManifest.xml").readText()
         assertTrue(manifest.contains("android:theme=\"@style/Theme.BanRead\""))
         assertTrue(manifest.contains("android:theme=\"@style/Theme.BanRead.Starting\""))
+    }
+
+    @Test
+    fun `compose webview and viz palettes agree on the shared accents`() {
+        val amoledReader = ThemePalette.colorsFor(ReaderTheme.AMOLED_BLACK)
+        val amoledViz = VizThemeTokens.resolve(ReaderTheme.AMOLED_BLACK)
+        assertEquals("#DF745D", amoledReader.accentHex)
+        assertEquals(amoledReader.accentHex, amoledViz.cssVariables["--cinnabar"])
+        assertEquals(amoledReader.accentHex, hex(BanReadPalettes.AMOLED_BLACK.cinnabar))
+
+        val sepiaReader = ThemePalette.colorsFor(ReaderTheme.SEPIA_WARM)
+        val sepiaViz = VizThemeTokens.resolve(ReaderTheme.SEPIA_WARM)
+        assertEquals("#181817", sepiaReader.foregroundHex)
+        assertEquals(sepiaReader.foregroundHex, sepiaViz.cssVariables["--ink"])
+        assertEquals(sepiaReader.foregroundHex, hex(BanReadPalettes.SEPIA_WARM.ink))
     }
 
     @Test

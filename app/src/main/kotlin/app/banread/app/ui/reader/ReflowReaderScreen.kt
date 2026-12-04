@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.banread.app.ui.components.BanReadSurfaceCard
+import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.RemoteCursorBannerCard
 import app.banread.app.ui.components.SingleLinePill
@@ -295,6 +296,13 @@ fun ReflowReaderScreen(
                                 modifier = Modifier.size(12.dp),
                                 strokeWidth = 1.8.dp,
                                 color = fabFg,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = BanReadIcons.Sparkles,
+                                contentDescription = null,
+                                tint = fabFg,
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                         Text(
@@ -700,6 +708,7 @@ private fun SelectionFloatingActionBar(
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("critique")) },
                 )
                 SingleLinePill(
@@ -707,6 +716,7 @@ private fun SelectionFloatingActionBar(
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("explain")) },
                 )
                 SingleLinePill(
@@ -714,6 +724,7 @@ private fun SelectionFloatingActionBar(
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("diagram")) },
                 )
                 SingleLinePill(
@@ -721,6 +732,7 @@ private fun SelectionFloatingActionBar(
                     containerColor = palette.indigo,
                     contentColor = palette.onIndigo,
                     borderColor = palette.indigo,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("ask")) },
                 )
                 SingleLinePill(text = "复制", onClick = onCopyClick)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.reader.computeNormalizedCropRect
 import app.banread.app.reader.cropBitmapRegionToPng
+import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.ClickableBlockMarkdownText
@@ -532,6 +534,13 @@ private fun ScannedCropPromptDialog(
                     contentColor = palette.onAccent,
                 ),
             ) {
+                Icon(
+                    imageVector = BanReadIcons.Sparkles,
+                    contentDescription = null,
+                    tint = palette.onAccent,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
                 Text("发送图问")
             }
         },

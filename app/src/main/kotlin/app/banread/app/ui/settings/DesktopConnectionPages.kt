@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.BanReadCenteredLazyColumn
+import app.banread.app.ui.components.banReadCenteredContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,7 +88,7 @@ internal fun DesktopConnectionHomePage(
     val catalogCount = panel.catalogBooks.size
     val cachedCount = panel.catalogBooks.count { it.hasCompanionCache }
 
-    LazyColumn(
+    BanReadCenteredLazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding)
@@ -445,10 +447,11 @@ internal fun DesktopCatalogPage(
             .padding(contentPadding)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .banReadCenteredContent()
                 .background(palette.paper)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -534,7 +537,8 @@ internal fun DesktopCatalogPage(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SingleLinePill(
-                        text = "✓ 全选",
+                        text = "全选",
+                        leadingIcon = Icons.Filled.Check,
                         containerColor = if (allVisibleSelected) palette.cinnabarSoft else palette.surface,
                         contentColor = if (allVisibleSelected) palette.cinnabar else if (visibleIds.isEmpty()) palette.ink3 else palette.ink,
                         borderColor = if (allVisibleSelected) palette.cinnabar else palette.lineStrong,
@@ -585,7 +589,7 @@ internal fun DesktopCatalogPage(
                 )
             }
         } else {
-            LazyColumn(
+            BanReadCenteredLazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -612,11 +616,14 @@ internal fun DesktopCatalogPage(
             color = palette.surface,
             shadowElevation = 0.dp,
         ) {
-            Column(modifier = Modifier.navigationBarsPadding().imePadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding().imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .banReadCenteredContent()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -778,11 +785,12 @@ internal fun DesktopPullOutboxPage(
             .padding(contentPadding)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .banReadCenteredContent()
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -922,9 +930,12 @@ internal fun DesktopPullOutboxPage(
         }
 
         Surface(color = palette.surface, shadowElevation = 0.dp) {
-            Column(modifier = Modifier.navigationBarsPadding().imePadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding().imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Box(modifier = Modifier.banReadCenteredContent().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     CompactActionButton(
                         label = if (panel.isPullingBundles) "入架中…" else "一键入架 (${panel.outboxTickets.size})",
                         primary = true,
@@ -964,10 +975,11 @@ internal fun DesktopHealthAndPairPage(
             .padding(contentPadding)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
+                .banReadCenteredContent()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             color = palette.surfaceSubtle,
             shape = RoundedCornerShape(10.dp),
@@ -1038,7 +1050,7 @@ internal fun DesktopHealthAndPairPage(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .banReadCenteredContent()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

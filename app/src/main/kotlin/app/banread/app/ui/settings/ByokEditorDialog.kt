@@ -1,6 +1,11 @@
 package app.banread.app.ui.settings
 
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.layout.widthIn
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import app.banread.app.ui.theme.contrastOnColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -56,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.window.DialogProperties
@@ -89,16 +95,28 @@ fun ByokEditorDialog(
 ) {
     val palette = BanReadTheme.palette
     val dialogView = LocalView.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
+    val density = LocalDensity.current
     var imeBottomDp by remember { mutableStateOf(0.dp) }
-    DisposableEffect(dialogView) {
-        val rect = android.graphics.Rect()
-        val layoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
-            dialogView.getWindowVisibleDisplayFrame(rect)
-            val hiddenPx = dialogView.rootView.height - rect.bottom
-            imeBottomDp = with(density) { hiddenPx.coerceIn(0, dialogView.rootView.height).toDp() }
+
+    fun updateImeInset(view: View) {
+        val rootInsets = ViewCompat.getRootWindowInsets(view)
+        val imeBottomPx = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        val navBottomPx = rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        val rect = Rect()
+        view.getWindowVisibleDisplayFrame(rect)
+        // 对话框窗口与状态栏存在偏移，按可见区域反推窗口底部被键盘覆盖的高度。
+        val bottomInsetPx = if (imeBottomPx > navBottomPx) {
+            (view.rootView.height - rect.bottom + rect.top).coerceIn(0, view.rootView.height)
+        } else {
+            0
         }
+        imeBottomDp = with(density) { bottomInsetPx.toDp() }
+    }
+
+    DisposableEffect(dialogView) {
+        val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateImeInset(dialogView) }
         dialogView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        dialogView.post { updateImeInset(dialogView) }
         onDispose { dialogView.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener) }
     }
     val currentPreset = ProviderPresetCatalog.findById(editor.selectedPresetId)
@@ -123,7 +141,7 @@ fun ByokEditorDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = if (imeBottomDp > 0.dp) imeBottomDp + 28.dp else 0.dp)
+                .padding(bottom = if (imeBottomDp > 0.dp) imeBottomDp else 0.dp)
                 .padding(horizontal = 16.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center,
         ) {

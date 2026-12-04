@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.banread.app.ui.components.BanReadBottomNav
+import app.banread.app.ui.components.BanReadCenteredLazyColumn
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -577,7 +578,7 @@ private fun SettingsMainContent(
         else -> "${state.customFonts.first().displayName} 等 ${state.customFonts.size} 款"
     }
 
-    LazyColumn(
+    BanReadCenteredLazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding)
@@ -871,7 +872,7 @@ private fun SettingsModelsSubpage(
     onSwipeRemove: (String) -> Unit,
 ) {
     val palette = BanReadTheme.palette
-    LazyColumn(
+    BanReadCenteredLazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding)

@@ -92,6 +92,7 @@ internal fun CloudSyncConfigPage(
             .padding(contentPadding)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
@@ -401,9 +402,12 @@ internal fun CloudSyncConfigPage(
         }
 
         Surface(color = palette.surface, shadowElevation = 0.dp) {
-            Column(modifier = Modifier.navigationBarsPadding().imePadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Box(modifier = Modifier.banReadCenteredContent().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     CompactActionButton(
                         label = if (panel.isSyncingAll) "同步中…" else "保存并立即同步",
                         primary = true,

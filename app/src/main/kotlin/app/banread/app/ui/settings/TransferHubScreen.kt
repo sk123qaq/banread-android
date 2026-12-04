@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -48,6 +49,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.banReadCenteredContent
+import app.banread.app.ui.components.BanReadCenteredLazyColumn
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -247,6 +250,7 @@ internal fun TransferHubContent(
             .fillMaxSize()
             .padding(contentPadding)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
             modifier = Modifier
@@ -341,7 +345,10 @@ internal fun TransferHubContent(
                             onParseReceive(null)
                         },
                         onClose = { showManualPaste = false },
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth(),
                     )
                 }
 
@@ -353,6 +360,8 @@ internal fun TransferHubContent(
                         onDismiss = onClearReceivePreview,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth()
                             .padding(12.dp),
                     )
                 }
@@ -361,7 +370,7 @@ internal fun TransferHubContent(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .banReadCenteredContent()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -493,7 +502,7 @@ internal fun ShareBookPickerPage(
                 Text("书架暂无可分享书籍", color = palette.ink3, fontSize = 13.sp)
             }
         } else {
-            LazyColumn(
+            BanReadCenteredLazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -635,11 +644,14 @@ internal fun ShareBookPickerPage(
             color = palette.surface,
             shadowElevation = 0.dp,
         ) {
-            Column(modifier = Modifier.navigationBarsPadding().imePadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding().imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .banReadCenteredContent()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,

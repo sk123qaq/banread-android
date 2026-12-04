@@ -29,6 +29,12 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -58,6 +64,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -108,9 +115,42 @@ fun formatProfileBadge(
 
 /**
  * Caps page content at a comfortable measure on tablets and landscape phones.
+ *
+ * The parent container must center its children (for example
+ * `Column(horizontalAlignment = Alignment.CenterHorizontally)`).
  */
 fun Modifier.banReadCenteredContent(maxWidth: Dp = 640.dp): Modifier =
     this.widthIn(max = maxWidth).fillMaxWidth()
+
+/**
+ * A [LazyColumn] whose viewport still spans the full width (so the side margins
+ * stay scrollable) while every item is centered inside a [maxWidth] column.
+ */
+@Composable
+fun BanReadCenteredLazyColumn(
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 640.dp,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: LazyListScope.() -> Unit,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val extraSide = ((this.maxWidth - maxWidth) / 2).coerceAtLeast(0.dp)
+        val layoutDirection = LocalLayoutDirection.current
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = contentPadding.calculateStartPadding(layoutDirection) + extraSide,
+                end = contentPadding.calculateEndPadding(layoutDirection) + extraSide,
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding(),
+            ),
+            verticalArrangement = verticalArrangement,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content,
+        )
+    }
+}
 
 @Composable
 fun BanReadSeal(

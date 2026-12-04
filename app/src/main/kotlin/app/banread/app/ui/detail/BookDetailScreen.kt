@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.bookshelf.AdaptiveBookCover
 import app.banread.app.ui.components.BanReadSurfaceCard
+import app.banread.app.ui.components.BanReadCenteredLazyColumn
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.PerspectivePickerDialog
@@ -133,7 +134,7 @@ fun BookDetailScreen(
                 )
             }
         } else {
-            LazyColumn(
+            BanReadCenteredLazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)

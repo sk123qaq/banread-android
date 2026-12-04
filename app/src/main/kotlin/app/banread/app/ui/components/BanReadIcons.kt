@@ -9,6 +9,13 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
+
+private fun PathBuilder.circle(centerX: Float, centerY: Float, radius: Float) {
+    moveTo(centerX - radius, centerY)
+    arcTo(radius, radius, 0f, isMoreThanHalf = true, isPositiveArc = true, x1 = centerX + radius, y1 = centerY)
+    arcTo(radius, radius, 0f, isMoreThanHalf = true, isPositiveArc = true, x1 = centerX - radius, y1 = centerY)
+}
+
 /**
  * 轻量线条图标集：24dp 视口、1.6dp 描边，风格与 W2 静态原型一致，
  * 不依赖 material-icons-extended。
@@ -101,12 +108,12 @@ object BanReadIcons {
     }
 
     val GraphNodes: ImageVector = strokeIcon("GraphNodes") {
-        moveTo(7f, 6.5f); lineTo(7f, 6.6f)
-        moveTo(17f, 10f); lineTo(17f, 10.1f)
-        moveTo(8f, 18f); lineTo(8f, 18.1f)
-        moveTo(7.6f, 8.2f); lineTo(15.6f, 10.2f)
-        moveTo(8.4f, 16.6f); lineTo(8.1f, 8.6f)
-        moveTo(9.6f, 17.2f); lineTo(15.6f, 11.2f)
+        moveTo(8.2f, 6.6f); lineTo(15.8f, 7.2f)
+        moveTo(7.6f, 8.2f); lineTo(10.8f, 15.9f)
+        moveTo(13.2f, 16.9f); lineTo(16.9f, 8.9f)
+        circle(6f, 6f, 2.2f)
+        circle(18f, 7f, 2.2f)
+        circle(12f, 18f, 2.2f)
     }
 
     val TrendChart: ImageVector = strokeIcon("TrendChart") {
