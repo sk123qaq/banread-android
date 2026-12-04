@@ -27,7 +27,6 @@ internal data class CompanionTaskKey(
                 append(':')
                 append(scope.selectedText.take(SELECTION_TEXT_KEY_LIMIT))
             }
-            ToolScope.FullBook -> "full_book"
         }
 
         private fun anchorIdentity(anchor: ReadingAnchor): String = when (anchor) {
@@ -44,6 +43,7 @@ internal sealed interface CompanionToolSlot {
     data class Running(
         val thinking: String = "",
         val markdown: String = "",
+        val startedAtMs: Long = System.currentTimeMillis(),
     ) : CompanionToolSlot
 
     data class Paused(
@@ -54,6 +54,8 @@ internal sealed interface CompanionToolSlot {
     data class Ready(
         val artifact: AuditedArtifact,
         val isStale: Boolean = false,
+        val isPinned: Boolean = false,
+        val tokenCost: Long = 0L,
     ) : CompanionToolSlot
 
     data class Failed(val failure: AppFailure) : CompanionToolSlot
@@ -132,10 +134,26 @@ internal class CompanionTaskRegistry(private val maxSlots: Int = DEFAULT_MAX_SLO
         key: CompanionTaskKey,
         artifact: AuditedArtifact,
         isStale: Boolean = false,
+        isPinned: Boolean = false,
+        tokenCost: Long = 0L,
         job: Job? = null,
     ): Boolean {
         if (job != null && jobs[key] !== job) return false
-        slots[key] = CompanionToolSlot.Ready(artifact, isStale)
+        slots[key] = CompanionToolSlot.Ready(artifact, isStale, isPinned, tokenCost)
+        return true
+    }
+
+    @Synchronized
+    fun updateReadyArtifact(key: CompanionTaskKey, artifact: AuditedArtifact): Boolean {
+        val current = slots[key] as? CompanionToolSlot.Ready ?: return false
+        slots[key] = current.copy(artifact = artifact)
+        return true
+    }
+
+    @Synchronized
+    fun updateReadyPinned(key: CompanionTaskKey, isPinned: Boolean): Boolean {
+        val current = slots[key] as? CompanionToolSlot.Ready ?: return false
+        slots[key] = current.copy(isPinned = isPinned)
         return true
     }
 

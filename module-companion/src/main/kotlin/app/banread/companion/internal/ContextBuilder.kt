@@ -4,21 +4,16 @@ import app.banread.model.BlockId
 import app.banread.model.BookBlock
 import app.banread.model.BookSlice
 import app.banread.model.ChapterOrdinal
-import app.banread.model.ChapterSlice
 import app.banread.model.FootnoteLink
 import app.banread.model.LibraryVault
 import app.banread.model.ReadingAnchor
 import app.banread.model.ToolScope
 import app.banread.model.WorkId
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.json.Json
 import kotlin.math.min
 
 internal enum class CompanionScopeKind {
     SELECTION,
     CHAPTER,
-    FULL_BOOK,
 }
 
 internal data class BuiltCompanionContext(
@@ -42,9 +37,7 @@ internal sealed interface ContextBuildOutcome {
 
 internal class ContextBuilder(
     private val libraryVault: LibraryVault,
-    private val dao: CompanionDao,
 ) {
-    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
     suspend fun build(
         workId: WorkId,
@@ -56,7 +49,6 @@ internal class ContextBuilder(
         return when (scope) {
             is ToolScope.Selection -> buildSelectionContext(outline.title, slice, scope)
             is ToolScope.Chapter -> buildChapterContext(workId, outline.title, slice, scope.ordinal)
-            ToolScope.FullBook -> buildFullBookContext(workId, outline.title, slice)
         }
     }
 
@@ -171,111 +163,6 @@ internal class ContextBuilder(
                 sampled = sampled,
             ),
         )
-    }
-
-    private suspend fun buildFullBookContext(
-        workId: WorkId,
-        workTitle: String,
-        slice: BookSlice,
-    ): ContextBuildOutcome {
-        val chapters = slice.chapters
-        if (chapters.isEmpty()) {
-            return ContextBuildOutcome.Unavailable("No body chapters available")
-        }
-
-        val recentCount = minOf(3, chapters.size)
-        val earlier = if (chapters.size > recentCount) chapters.dropLast(recentCount) else emptyList()
-        val recent = chapters.takeLast(recentCount)
-
-        val parts = mutableListOf<String>()
-        var usedChars = 0
-
-        if (earlier.isNotEmpty()) {
-            parts += "【前章 L2 精要摘要】"
-            val digestBudget = minOf(8_000, CHAPTER_CHAR_BUDGET / 3)
-            for (ch in earlier) {
-                val digest = getOrBuildChapterDigest(workId, ch)
-                val line = "第${ch.ordinal.value}章《${ch.title}》：${digest.digestText}"
-                if (usedChars + line.length + 1 > digestBudget) break
-                parts += line
-                usedChars += line.length + 1
-            }
-        }
-
-        val remainingBudget = maxOf(4_000, CHAPTER_CHAR_BUDGET - usedChars)
-        val perRecentBudget = maxOf(1_500, remainingBudget / maxOf(1, recent.size))
-
-        val allNotes = resolveFootnotes(
-            workId = workId,
-            footnotes = slice.footnotes,
-        )
-        val notesByChapter = allNotes.groupBy { it.sourceOrdinal }
-
-        var coveredBlocks = 0
-        var anySampled = false
-        for (ch in recent) {
-            val chNotes = notesByChapter[ch.ordinal].orEmpty()
-            val (chText, chCovered, chSampled) = formatChapterBodyAndNotes(
-                blocks = ch.blocks,
-                footnotes = chNotes,
-                budget = perRecentBudget,
-            )
-            if (chText.isNotBlank()) {
-                parts += "\n=== 第${ch.ordinal.value}章 ${ch.title} ==="
-                parts += chText
-                coveredBlocks += chCovered
-                if (chSampled) anySampled = true
-            }
-        }
-
-        val combinedHash = chapters.joinToString(":") { "${it.ordinal.value}:${it.contentHash.sha256Hex.take(12)}" }
-        val validIds = chapters.flatMap { ch -> ch.blocks.map { it.blockId } }.toSet()
-        val fallbackIds = listOfNotNull(recent.lastOrNull()?.blocks?.firstOrNull()?.blockId)
-
-        return ContextBuildOutcome.Ready(
-            BuiltCompanionContext(
-                workTitle = workTitle,
-                chapterTitle = "全书共 ${chapters.size} 章",
-                chapterContentSha256 = combinedHash,
-                scopeKind = CompanionScopeKind.FULL_BOOK,
-                selectedText = "",
-                contextText = parts.joinToString("\n"),
-                blockIds = emptyList(),
-                validBlockIds = validIds,
-                fallbackBlockIds = fallbackIds,
-                coveredBlocks = coveredBlocks,
-                sampled = anySampled || earlier.isNotEmpty(),
-            ),
-        )
-    }
-
-    private suspend fun getOrBuildChapterDigest(workId: WorkId, ch: ChapterSlice): ChapterDigestEntity {
-        val existing = dao.getChapterDigest(workId.raw, ch.ordinal.value)
-        if (existing != null && existing.chapterContentSha256 == ch.contentHash.sha256Hex) {
-            return existing
-        }
-        val cleaned = cleanBlocks(ch.blocks)
-        val picked = when {
-            cleaned.isEmpty() -> emptyList()
-            cleaned.size <= 3 -> cleaned
-            else -> listOf(cleaned.first(), cleaned[cleaned.size / 2], cleaned.last())
-        }
-        val digestText = picked.joinToString(" / ") { "[${it.blockId.value}] ${it.text.take(90)}" }.take(320)
-        val anchorsJson = json.encodeToString(
-            ListSerializer(String.serializer()),
-            picked.map { it.blockId.value },
-        )
-        val entity = ChapterDigestEntity(
-            workId = workId.raw,
-            ordinal = ch.ordinal.value,
-            chapterTitle = ch.title,
-            chapterContentSha256 = ch.contentHash.sha256Hex,
-            digestText = digestText.ifBlank { ch.title },
-            anchorBlockIdsJson = anchorsJson,
-            updatedAtMs = System.currentTimeMillis(),
-        )
-        dao.upsertChapterDigest(entity)
-        return entity
     }
 
     private data class ResolvedNote(

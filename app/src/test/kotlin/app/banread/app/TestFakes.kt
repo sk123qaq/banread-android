@@ -11,13 +11,18 @@ import app.banread.model.AuditedArtifact
 import app.banread.model.BlockId
 import app.banread.model.BookSearchHit
 import app.banread.model.BookSlice
+import app.banread.model.CachedToolSummary
 import app.banread.model.ChapterContentHash
 import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterOutlineItem
 import app.banread.model.ChapterRole
+import app.banread.model.CompanionBlockPin
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
+import app.banread.model.CompanionQaThreadSummary
+import app.banread.model.CompanionQaTurn
 import app.banread.model.CompanionRequest
+import app.banread.model.DesktopCompanionNote
 import app.banread.model.CoverDisplayMode
 import app.banread.model.DeviceId
 import app.banread.model.DeviceProgressShard
@@ -475,6 +480,17 @@ internal class FakeCompanionEngine(
     var llmTokenCalls = 0
     val runToolRequests = mutableListOf<CompanionRequest>()
     val scannedRegionQuestions = mutableListOf<String>()
+    val askContexts = mutableListOf<String?>()
+    val artifactUpdates = mutableListOf<Pair<ToolId, AuditedArtifact>>()
+    val pinnedUpdates = mutableListOf<Pair<ToolId, Boolean>>()
+    val deletedThreads = mutableListOf<String>()
+    val pinnedBlocksByChapter = mutableMapOf<Int, List<CompanionBlockPin>>()
+    val cachedToolsByChapter = mutableMapOf<Int, List<CachedToolSummary>>()
+    val desktopNotesByChapter = mutableMapOf<Int, List<DesktopCompanionNote>>()
+    val qaThreadsByChapter = mutableMapOf<Int, List<CompanionQaThreadSummary>>()
+    val qaTurnsByThread = mutableMapOf<String, MutableList<CompanionQaTurn>>()
+    var runToolHandler: ((CompanionRequest) -> List<CompanionEvent>)? = null
+    var askHandler: ((String) -> Flow<CompanionEvent>)? = null
     var scannedRegionHandler: (WorkId, Int, ByteArray, String) -> Flow<CompanionEvent> = { _, pageIdx, _, _ ->
         flow {
             emit(CompanionEvent.StreamingDelta("Thinking...", isThinking = true))
@@ -502,11 +518,12 @@ internal class FakeCompanionEngine(
 
     override fun runTool(request: CompanionRequest): Flow<CompanionEvent> = flow {
         runToolRequests += request
-        if (profileRegistry.isCrossSearchTool(request.tool)) {
-            emit(CompanionEvent.Failure(AppFailure.DesktopConnectionRequired(request.tool.raw)))
+        llmTokenCalls++
+        val custom = runToolHandler
+        if (custom != null) {
+            custom(request).forEach { emit(it) }
             return@flow
         }
-        llmTokenCalls++
         emit(
             CompanionEvent.Done(
                 AuditedArtifact.MarkdownReadCard(
@@ -522,8 +539,15 @@ internal class FakeCompanionEngine(
         workId: WorkId,
         scope: ToolScope,
         question: String,
+        artifactContext: String?,
     ): Flow<CompanionEvent> = flow {
+        askContexts += artifactContext
         llmTokenCalls++
+        val custom = askHandler
+        if (custom != null) {
+            custom(question).collect { emit(it) }
+            return@flow
+        }
         emit(CompanionEvent.StreamingDelta("推理中", isThinking = true))
         emit(CompanionEvent.StreamingDelta("回答：$question [B02]", isThinking = false))
         emit(
@@ -550,6 +574,56 @@ internal class FakeCompanionEngine(
         TokenEstimate(100L, 100L, true)
 
     override suspend fun importDesktopPrecomputedCache(workId: WorkId, bundleCacheDir: String) = Unit
+
+    override suspend fun listPinnedBlocks(workId: WorkId, ordinal: ChapterOrdinal): List<CompanionBlockPin> =
+        pinnedBlocksByChapter[ordinal.value].orEmpty()
+
+    override suspend fun listCachedTools(workId: WorkId, scope: ToolScope): List<CachedToolSummary> {
+        val ordinal = (scope as? ToolScope.Chapter)?.ordinal?.value ?: return emptyList()
+        return cachedToolsByChapter[ordinal].orEmpty()
+    }
+
+    override suspend fun setArtifactPinned(
+        workId: WorkId,
+        scope: ToolScope,
+        tool: ToolId,
+        pinned: Boolean,
+    ): Boolean {
+        pinnedUpdates += tool to pinned
+        return true
+    }
+
+    override suspend fun updateCachedArtifact(
+        workId: WorkId,
+        scope: ToolScope,
+        tool: ToolId,
+        artifact: AuditedArtifact,
+    ): Boolean {
+        artifactUpdates += tool to artifact
+        return true
+    }
+
+    override suspend fun listDesktopNotes(
+        workId: WorkId,
+        ordinal: ChapterOrdinal?,
+    ): List<DesktopCompanionNote> {
+        val key = ordinal?.value ?: return desktopNotesByChapter.values.flatten()
+        return desktopNotesByChapter[key].orEmpty()
+    }
+
+    override suspend fun listQaThreads(
+        workId: WorkId,
+        ordinal: ChapterOrdinal,
+    ): List<CompanionQaThreadSummary> = qaThreadsByChapter[ordinal.value].orEmpty()
+
+    override suspend fun getQaThreadTurns(workId: WorkId, threadId: String): List<CompanionQaTurn> =
+        qaTurnsByThread[threadId].orEmpty()
+
+    override suspend fun deleteQaThread(workId: WorkId, threadId: String) {
+        deletedThreads += threadId
+        qaTurnsByThread.remove(threadId)
+        qaThreadsByChapter.replaceAll { _, threads -> threads.filterNot { it.threadId == threadId } }
+    }
 }
 
 internal fun sampleWorkSummary(

@@ -8,7 +8,7 @@ Hand-copying `book_types.py` into desktop frontend `chapter.js` already caused d
 
 ## Decision
 
-Generate `profiles.generated.json` directly from `book_types.py` and `classify_model.py` as the single source of truth for Android (guarded by parity tests). Package `diagram_renderer.js` verbatim as an offline asset inside `:module-viz`, hosted by a `mobile_viz_host.html` adapter shell (`ResizeObserver` against `0x0` collapse, 5-theme CSS variables, tap-to-inspect details, and gesture locking) inside a single pooled offline WebView. Text dossiers and multi-turn chat remain native Jetpack Compose.
+Generate `profiles.generated.json` directly from `book_types.py` and `classify_model.py` as the single source of truth for Android (guarded by parity tests). Package `diagram_renderer.js` verbatim as an offline asset inside `:module-viz`, hosted by a `mobile_viz_host.html` adapter shell (`ResizeObserver` against `0x0` collapse, 5-theme CSS variables, tap-to-inspect details, and gesture locking) inside a single pooled offline WebView. Text dossiers and multi-turn chat remain native Jetpack Compose. On Android the two knowledge-comparison tools `compare_context` and `method_audit` are generated with `cross_search = false`, so they execute entirely on-device against the chapter text plus the user's BYOK model; both `core-model/src/main/resources/profiles.generated.json` and `app/src/main/assets/profiles.generated.json` are kept byte-identical so the registry parity test stays green.
 
 ## Consequences
 

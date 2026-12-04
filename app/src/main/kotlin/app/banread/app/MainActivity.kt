@@ -327,7 +327,9 @@ private fun BanReadAppRoot(
 
     var companionActivated by rememberSaveable { mutableStateOf(false) }
     var pendingCompanionOpen by remember { mutableStateOf<PendingCompanionOpenRequest?>(null) }
-    val companionVm: CompanionViewModel? = if (companionActivated) {
+    // 进入书籍即创建 ViewModel，保证置顶段落、缓存绿点与按章问答在抽屉打开前就已预读；
+    // 书架冷启动路径仍然不分配任何伴读对象。
+    val companionVm: CompanionViewModel? = if (companionActivated || currentRoute is BanReadRoute.ReflowReader) {
         viewModel(
             key = "companion_shared",
             factory = CompanionViewModel.factory(
@@ -572,8 +574,20 @@ private fun BanReadAppRoot(
                 readerVm.setActiveHighlightBlock(companionHighlightBlockId)
             }
 
-            val companionPinsJson = remember(companionState.pinnedBlocks) {
-                encodeCompanionPinsJson(companionState.pinnedBlocks)
+            val readerUiState by readerVm.uiState.collectAsState()
+            val activeReaderOrdinal = readerUiState.sessionState.currentCursor?.ordinal
+            LaunchedEffect(route.workId, activeReaderOrdinal) {
+                val ordinal = activeReaderOrdinal ?: return@LaunchedEffect
+                companionVm?.syncReaderChapter(route.workId, ordinal)
+            }
+
+            val workScopedPins = if (companionState.workId == route.workId) {
+                companionState.pinnedBlocks
+            } else {
+                emptyList()
+            }
+            val companionPinsJson = remember(workScopedPins) {
+                encodeCompanionPinsJson(workScopedPins)
             }
             ReflowReaderScreen(
                 viewModel = readerVm,
@@ -599,7 +613,7 @@ private fun BanReadAppRoot(
                     // Reuse the passage the pinned result answered; a blank one (legacy row or
                     // the ask chip) keeps the block label so the sheet still has a scope.
                     val pinSelectedText = resolvePinSelectedText(
-                        pins = companionState.pinnedBlocks,
+                        pins = workScopedPins,
                         blockId = blockId,
                         toolId = toolId,
                         fallback = "[${blockId.value}]",
@@ -661,10 +675,17 @@ private fun BanReadAppRoot(
                 },
                 companionOverlay = {
                     val activeCompanionVm = companionVm
-                    if (activeCompanionVm != null) {
+                    if (activeCompanionVm != null &&
+                        (companionActivated || companionState.detent != CompanionDetent.CLOSED)
+                    ) {
                         CompanionSheetOverlay(
                             viewModel = activeCompanionVm,
                             vizHostController = container.vizHostController,
+                            onOpenProviderConfig = {
+                                if (currentRoute != BanReadRoute.Settings) {
+                                    navigateTo(BanReadRoute.Settings)
+                                }
+                            },
                         )
                     }
                 },

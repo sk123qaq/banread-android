@@ -35,7 +35,6 @@ dependencies {
     api(project(":core-model"))
     implementation(project(":module-library"))
     implementation(project(":module-ai"))
-    implementation(project(":module-sync"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

@@ -6,6 +6,7 @@ import app.banread.app.ui.companion.CompanionToolSlot
 import app.banread.model.AppFailure
 import app.banread.model.AuditedArtifact
 import app.banread.model.ToolId
+import app.banread.model.ChapterOrdinal
 import app.banread.model.ToolScope
 import app.banread.model.WorkId
 import kotlinx.coroutines.CoroutineStart
@@ -22,7 +23,7 @@ class CompanionTaskRegistryIdentityTest {
 
     private val key = CompanionTaskKey.of(
         WorkId("B0001"),
-        ToolScope.FullBook,
+        ToolScope.Chapter(ChapterOrdinal(1)),
         ToolId("relation_graph"),
     )
     private val interrupted = AppFailure.NetworkOrSyncConflict("伴读生成中断，请重试")

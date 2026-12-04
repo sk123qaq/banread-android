@@ -4,25 +4,29 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.banread.app.reader.VizHostController
+import app.banread.app.ui.common.userFacingFailureText
 import app.banread.model.AppFailure
 import app.banread.model.AuditedArtifact
 import app.banread.model.BlockId
 import app.banread.model.ChapterOrdinal
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
+import app.banread.model.CompanionQaThreadSummary
+import app.banread.model.CompanionQaTurn
 import app.banread.model.CompanionRequest
+import app.banread.model.DesktopCompanionNote
 import app.banread.model.LibraryVault
 import app.banread.model.ReadProfileId
 import app.banread.model.ReaderEngine
 import app.banread.model.ReaderTheme
 import app.banread.model.ReadingAnchor
+import app.banread.model.TokenEstimate
 import app.banread.model.ToolId
 import app.banread.model.ToolScope
 import app.banread.model.VizHostEvent
 import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
-import app.banread.app.ui.common.userFacingFailureText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -47,7 +51,6 @@ enum class CompanionScopeChoice(val labelZh: String) {
 data class CompanionToolItem(
     val toolId: ToolId,
     val label: String,
-    val isCrossSearch: Boolean,
     val isUniversal: Boolean = false,
 )
 
@@ -83,9 +86,20 @@ data class CompanionUiState(
     val pinnedBlocks: List<app.banread.model.CompanionBlockPin> = emptyList(),
     val vizContentHeightDp: Int = 0,
     val activeArtifact: AuditedArtifact? = null,
+    val isActiveArtifactStale: Boolean = false,
+    val isActiveArtifactPinned: Boolean = false,
+    val activeArtifactTokenCost: Long = 0L,
+    val activeTokenEstimate: TokenEstimate? = null,
+    val activeWaitingStartedAtMs: Long? = null,
     val streamingThinking: String = "",
     val streamingMarkdown: String = "",
     val toolFailure: AppFailure? = null,
+    val cachedToolIds: Set<ToolId> = emptySet(),
+    val desktopNotes: List<DesktopCompanionNote> = emptyList(),
+    val qaThreads: List<CompanionQaThreadSummary> = emptyList(),
+    val activeQaThreadId: String? = null,
+    val attachedContextLabel: String? = null,
+    val attachedContextDismissed: Boolean = false,
     val qaMessages: List<CompanionQaMessage> = emptyList(),
     val showPerspectivePicker: Boolean = false,
     val isFullscreenVizOpen: Boolean = false,
@@ -107,11 +121,13 @@ class CompanionViewModel(
     private var onJumpCallback: ((ReadingAnchor) -> Unit)? = null
     private var renderedArtifact: AuditedArtifact? = null
     private var vizRenderGeneration: Int = 0
+    private var activeQaJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         CompanionUiState(
             allProfiles = deduplicatedProfiles,
             literatureSubKindHints = profileRegistry.literatureSubKindHints,
+            activeQaThreadId = currentThreadId,
         ),
     )
     val uiState: StateFlow<CompanionUiState> = _uiState.asStateFlow()
@@ -210,10 +226,127 @@ class CompanionViewModel(
                 qaMessages = if (isNewWork) emptyList() else _uiState.value.qaMessages,
             )
 
+            loadChapterCompanionData(workId, currentOrdinal, restoreLatestThread = isNewWork)
+
             if (initialToolId != null && initialToolId.raw != "ask") {
                 runToolInternal(pickedTool, forceRefresh = false)
             } else {
                 publish()
+            }
+        }
+    }
+
+    /**
+     * 进入书籍或切换章节时同步章节上下文：置顶段落、已缓存工具绿点、桌面旁批与按章隔离的问答线程。
+     * 由阅读器在书籍打开时调用，不依赖抽屉是否可见。
+     */
+    fun syncReaderChapter(workId: WorkId, ordinal: ChapterOrdinal) {
+        val state = _uiState.value
+        val workChanged = state.workId != workId
+        val chapterChanged = state.currentChapterOrdinal != ordinal
+        if (workChanged || chapterChanged) {
+            currentThreadId = UUID.randomUUID().toString()
+            _uiState.value = state.copy(
+                workId = workId,
+                currentChapterOrdinal = ordinal,
+                pinnedBlocks = emptyList(),
+                cachedToolIds = emptySet(),
+                desktopNotes = emptyList(),
+                qaThreads = emptyList(),
+                qaMessages = emptyList(),
+                activeQaThreadId = currentThreadId,
+                isActiveArtifactStale = false,
+                isActiveArtifactPinned = false,
+                activeArtifactTokenCost = 0L,
+            )
+        }
+        viewModelScope.launch {
+            loadChapterCompanionData(workId, ordinal, restoreLatestThread = true)
+        }
+    }
+
+    private suspend fun loadChapterCompanionData(
+        workId: WorkId,
+        ordinal: ChapterOrdinal,
+        restoreLatestThread: Boolean,
+    ) {
+        val pins = runCatching { companionEngine.listPinnedBlocks(workId, ordinal) }.getOrDefault(emptyList())
+        val cached = runCatching { companionEngine.listCachedTools(workId, ToolScope.Chapter(ordinal)) }
+            .getOrDefault(emptyList())
+        val notes = runCatching { companionEngine.listDesktopNotes(workId, ordinal) }.getOrDefault(emptyList())
+        val threads = runCatching { companionEngine.listQaThreads(workId, ordinal) }.getOrDefault(emptyList())
+        val current = _uiState.value
+        if (current.workId != workId || current.currentChapterOrdinal != ordinal) return
+
+        var threadId = current.activeQaThreadId
+        var messages = current.qaMessages
+        if (restoreLatestThread) {
+            val latest = threads.firstOrNull()
+            if (latest != null) {
+                threadId = latest.threadId
+                messages = runCatching { companionEngine.getQaThreadTurns(workId, latest.threadId) }
+                    .getOrDefault(emptyList())
+                    .let(::qaMessagesFromTurns)
+            } else {
+                threadId = currentThreadId
+                messages = emptyList()
+            }
+        }
+        if (threadId != null) currentThreadId = threadId
+
+        _uiState.value = _uiState.value.copy(
+            pinnedBlocks = pins,
+            cachedToolIds = cached.map { it.toolId }.toSet(),
+            desktopNotes = notes,
+            qaThreads = threads,
+            activeQaThreadId = threadId,
+            qaMessages = messages,
+        )
+    }
+
+    private fun qaMessagesFromTurns(turns: List<CompanionQaTurn>): List<CompanionQaMessage> {
+        val messages = mutableListOf<CompanionQaMessage>()
+        var pending: CompanionQaMessage? = null
+        turns.sortedBy { it.turnIndex }.forEach { turn ->
+            when (turn.role) {
+                "user" -> {
+                    pending?.let { messages += it }
+                    pending = CompanionQaMessage(
+                        id = "turn-${turn.id}",
+                        question = turn.content,
+                        thinkingText = "",
+                        answerMarkdown = "",
+                        isStreaming = false,
+                    )
+                }
+                "assistant" -> {
+                    val current = pending
+                    if (current != null) {
+                        pending = current.copy(answerMarkdown = turn.content)
+                    } else {
+                        messages += CompanionQaMessage(
+                            id = "turn-${turn.id}",
+                            question = "",
+                            thinkingText = "",
+                            answerMarkdown = turn.content,
+                            isStreaming = false,
+                        )
+                    }
+                }
+            }
+        }
+        pending?.let { messages += it }
+        return messages
+    }
+
+    fun refreshQaThreads() {
+        val state = _uiState.value
+        val wId = state.workId ?: return
+        viewModelScope.launch {
+            val threads = runCatching { companionEngine.listQaThreads(wId, state.currentChapterOrdinal) }
+                .getOrDefault(emptyList())
+            if (_uiState.value.workId == wId && _uiState.value.currentChapterOrdinal == state.currentChapterOrdinal) {
+                _uiState.value = _uiState.value.copy(qaThreads = threads)
             }
         }
     }
@@ -246,7 +379,7 @@ class CompanionViewModel(
             activeToolId = nextTool,
         )
         publish()
-        refreshPinnedBlocks(state.workId, ordinal)
+        syncReaderChapter(state.workId, ordinal)
     }
 
     fun refreshPinnedBlocks(workId: WorkId? = _uiState.value.workId, ordinal: ChapterOrdinal = _uiState.value.currentChapterOrdinal) {
@@ -351,6 +484,20 @@ class CompanionViewModel(
             publish()
             return
         }
+        _uiState.value = _uiState.value.copy(activeWaitingStartedAtMs = System.currentTimeMillis())
+        viewModelScope.launch {
+            val estimate = runCatching {
+                companionEngine.estimateTokenCost(
+                    CompanionRequest(workId = wId, tool = toolId, scope = scope, forceRefresh = forceRefresh),
+                )
+            }.getOrNull()
+            if (_uiState.value.workId == wId) {
+                _uiState.value = _uiState.value.copy(
+                    activeTokenEstimate = estimate,
+                    activeWaitingStartedAtMs = _uiState.value.activeWaitingStartedAtMs ?: System.currentTimeMillis(),
+                )
+            }
+        }
         publish()
         // LAZY + attachJob before start(): a stream that completes immediately would otherwise reach
         // finishOrMarkFailed while jobs[key] is still null, leaving the key stuck in `running`.
@@ -366,7 +513,7 @@ class CompanionViewModel(
                 companionEngine.runTool(request).collect { event ->
                     when (event) {
                         is CompanionEvent.CachedHit -> {
-                            if (tasks.ready(key, event.artifact, event.isStale, job = activeJob)) {
+                            if (tasks.ready(key, event.artifact, event.isStale, event.isPinned, event.tokenCost, job = activeJob)) {
                                 markCompletedIfBackground()
                                 if (scope is ToolScope.Selection) {
                                     refreshPinnedBlocks(wId, scope.anchor.ordinal)
@@ -381,7 +528,7 @@ class CompanionViewModel(
                             }
                         }
                         is CompanionEvent.Done -> {
-                            if (tasks.ready(key, event.artifact, job = activeJob)) {
+                            if (tasks.ready(key, event.artifact, isPinned = event.isPinned, tokenCost = event.tokenCost, job = activeJob)) {
                                 markCompletedIfBackground()
                                 if (scope is ToolScope.Selection) {
                                     refreshPinnedBlocks(wId, scope.anchor.ordinal)
@@ -433,7 +580,13 @@ class CompanionViewModel(
         _uiState.value = _uiState.value.copy(qaMessages = _uiState.value.qaMessages + initialMsg)
 
         val questionScope = resolveToolScope(_uiState.value)
-        viewModelScope.launch {
+        val attachedContext = if (state.attachedContextDismissed) {
+            null
+        } else {
+            state.activeArtifact?.let { CompanionArtifactFormatter.formatArtifactContextSummary(it) }
+        }
+        val job = viewModelScope.launch {
+            val self = coroutineContext[Job]
             val thinkingBuf = StringBuilder()
             val answerBuf = StringBuilder()
             try {
@@ -442,6 +595,7 @@ class CompanionViewModel(
                     workId = wId,
                     scope = questionScope,
                     question = cleanQuestion,
+                    artifactContext = attachedContext,
                 ).collect { event ->
                     when (event) {
                         is CompanionEvent.StreamingDelta -> {
@@ -467,6 +621,7 @@ class CompanionViewModel(
                             if (questionScope is ToolScope.Selection) {
                                 refreshPinnedBlocks(wId, questionScope.anchor.ordinal)
                             }
+                            refreshQaThreads()
                         }
                         is CompanionEvent.CachedHit -> {
                             val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
@@ -492,11 +647,192 @@ class CompanionViewModel(
                     it.copy(isStreaming = false, errorText = formatFailureMessage(INTERRUPTED_FAILURE))
                 }
             } finally {
-                updateQaMessage(msgId) {
-                    if (it.isStreaming) it.copy(isStreaming = false) else it
+                if (activeQaJob === self) {
+                    activeQaJob = null
+                    updateQaMessage(msgId) {
+                        if (it.isStreaming) it.copy(isStreaming = false) else it
+                    }
                 }
             }
         }
+        activeQaJob = job
+    }
+
+    fun stopFollowUp() {
+        val job = activeQaJob
+        activeQaJob = null
+        job?.cancel()
+        val state = _uiState.value
+        if (state.qaMessages.none { it.isStreaming }) return
+        _uiState.value = state.copy(
+            qaMessages = state.qaMessages.map { message ->
+                if (!message.isStreaming) {
+                    message
+                } else {
+                    message.copy(
+                        isStreaming = false,
+                        answerMarkdown = if (message.answerMarkdown.isBlank()) {
+                            "（已停止生成）"
+                        } else {
+                            message.answerMarkdown.trimEnd() + "\n\n_已停止_"
+                        },
+                    )
+                }
+            },
+            toastMessage = "已停止生成",
+        )
+    }
+
+    fun selectQaThread(threadId: String) {
+        val wId = _uiState.value.workId ?: return
+        currentThreadId = threadId
+        _uiState.value = _uiState.value.copy(activeQaThreadId = threadId, qaMessages = emptyList())
+        viewModelScope.launch {
+            val turns = runCatching { companionEngine.getQaThreadTurns(wId, threadId) }.getOrDefault(emptyList())
+            if (_uiState.value.activeQaThreadId == threadId) {
+                _uiState.value = _uiState.value.copy(qaMessages = qaMessagesFromTurns(turns))
+            }
+        }
+    }
+
+    fun startNewQaThread() {
+        currentThreadId = UUID.randomUUID().toString()
+        _uiState.value = _uiState.value.copy(
+            activeQaThreadId = currentThreadId,
+            qaMessages = emptyList(),
+        )
+    }
+
+    fun deleteQaThread(threadId: String) {
+        val wId = _uiState.value.workId ?: return
+        viewModelScope.launch {
+            runCatching { companionEngine.deleteQaThread(wId, threadId) }
+            if (_uiState.value.activeQaThreadId == threadId) {
+                startNewQaThread()
+            }
+            refreshQaThreads()
+            _uiState.value = _uiState.value.copy(toastMessage = "已删除历史对话")
+        }
+    }
+
+    fun toggleActiveArtifactPin() {
+        val state = _uiState.value
+        val wId = state.workId ?: return
+        val key = displayedKey(state) ?: return
+        val nextPinned = !state.isActiveArtifactPinned
+        if (tasks.updateReadyPinned(key, nextPinned)) {
+            publish()
+        }
+        viewModelScope.launch {
+            val scope = resolveToolScope(state)
+            val tool = canonicalToolId(state, state.activeToolId)
+            val ok = runCatching { companionEngine.setArtifactPinned(wId, scope, tool, nextPinned) }.getOrDefault(false)
+            _uiState.value = _uiState.value.copy(
+                toastMessage = if (ok && nextPinned) "已置顶，清理缓存时保留" else if (ok) "已取消置顶" else "置顶状态未能保存",
+            )
+        }
+    }
+
+    fun toggleChecklistItem(sectionIndex: Int, itemIndex: Int, itemTitle: String) {
+        val state = _uiState.value
+        val wId = state.workId ?: return
+        val dossier = state.activeArtifact as? AuditedArtifact.ExtensionDossier ?: return
+        val key = displayedKey(state) ?: return
+        val scope = resolveToolScope(state)
+        val tool = canonicalToolId(state, state.activeToolId)
+
+        val updated = if (dossier.sections.isNotEmpty()) {
+            dossier.copy(
+                sections = dossier.sections.mapIndexed { si, section ->
+                    if (si != sectionIndex) {
+                        section
+                    } else {
+                        section.copy(
+                            items = section.items.mapIndexed { ii, item ->
+                                if (ii != itemIndex) item else item.copy(checked = item.checked != true)
+                            },
+                        )
+                    }
+                },
+            )
+        } else {
+            dossier.copy(
+                items = dossier.items.mapIndexed { ii, item ->
+                    if (ii != itemIndex || item.title != itemTitle) item else item.copy(checked = item.checked != true)
+                },
+            )
+        }
+        if (updated == dossier) return
+        if (tasks.updateReadyArtifact(key, updated)) {
+            publish()
+        }
+        viewModelScope.launch {
+            runCatching { companionEngine.updateCachedArtifact(wId, scope, tool, updated) }
+        }
+    }
+
+    fun saveActiveArtifactAsNote() {
+        val state = _uiState.value
+        val wId = state.workId ?: return
+        val artifact = state.activeArtifact ?: return
+        val anchor = noteAnchor(state, artifact)
+        if (anchor == null) {
+            showToast("当前产物缺少可定位段落，无法存为笔记")
+            return
+        }
+        val markdown = CompanionArtifactFormatter.formatArtifactAsMarkdown(artifact)
+        viewModelScope.launch {
+            runCatching { readerEngine.saveAnnotation(wId, anchor, "YELLOW", markdown) }
+                .onSuccess { showToast("已存为本书笔记") }
+                .onFailure { showToast("存为笔记失败，请稍后重试") }
+        }
+    }
+
+    fun saveQaAnswerAsNote(content: String) {
+        val state = _uiState.value
+        val wId = state.workId ?: return
+        val anchor = state.selectionAnchor ?: ReadingAnchor.BlockOffset(
+            ordinal = state.currentChapterOrdinal,
+            blockId = BlockId("B001"),
+            charStart = 0,
+            charEnd = 0,
+            snippet = content.take(40),
+        )
+        viewModelScope.launch {
+            runCatching { readerEngine.saveAnnotation(wId, anchor, "YELLOW", content.trim()) }
+                .onSuccess { showToast("已存为本书笔记") }
+                .onFailure { showToast("存为笔记失败，请稍后重试") }
+        }
+    }
+
+    fun clearAttachedContext() {
+        _uiState.value = _uiState.value.copy(attachedContextDismissed = true)
+    }
+
+    fun showToast(message: String) {
+        _uiState.value = _uiState.value.copy(toastMessage = message)
+    }
+
+    private fun noteAnchor(state: CompanionUiState, artifact: AuditedArtifact): ReadingAnchor? {
+        state.selectionAnchor?.let { return it }
+        // 读卡类产物没有结构化定位块时，退化为本章首段锚点，保证「存为本书笔记」始终可用。
+        val blockId = firstArtifactBlock(artifact) ?: BlockId("B001")
+        return ReadingAnchor.BlockOffset(
+            ordinal = state.currentChapterOrdinal,
+            blockId = blockId,
+            charStart = 0,
+            charEnd = 0,
+            snippet = artifact.summary.take(40),
+        )
+    }
+
+    private fun firstArtifactBlock(artifact: AuditedArtifact): BlockId? = when (artifact) {
+        is AuditedArtifact.ExtensionDossier -> artifact.sections
+            .flatMap { it.items }
+            .plus(artifact.items)
+            .firstNotNullOfOrNull { it.blocks.firstOrNull() }
+        is AuditedArtifact.FallbackList -> artifact.items.firstNotNullOfOrNull { it.blocks.firstOrNull() }
+        is AuditedArtifact.StructuredDiagram, is AuditedArtifact.MarkdownReadCard -> null
     }
 
     fun jumpToBlock(blockId: BlockId) {
@@ -578,6 +914,11 @@ class CompanionViewModel(
                 isPausedTool = false,
                 runningTaskCount = activeRunningCount,
                 activeArtifact = null,
+                isActiveArtifactStale = false,
+                isActiveArtifactPinned = false,
+                activeArtifactTokenCost = 0L,
+                activeTokenEstimate = null,
+                activeWaitingStartedAtMs = null,
                 streamingThinking = "",
                 streamingMarkdown = "",
                 toolFailure = null,
@@ -587,6 +928,10 @@ class CompanionViewModel(
                 isPausedTool = false,
                 runningTaskCount = activeRunningCount,
                 activeArtifact = null,
+                isActiveArtifactStale = false,
+                isActiveArtifactPinned = false,
+                activeArtifactTokenCost = 0L,
+                activeWaitingStartedAtMs = slot.startedAtMs,
                 streamingThinking = slot.thinking,
                 streamingMarkdown = slot.markdown,
                 toolFailure = null,
@@ -596,24 +941,49 @@ class CompanionViewModel(
                 isPausedTool = true,
                 runningTaskCount = activeRunningCount,
                 activeArtifact = null,
+                isActiveArtifactStale = false,
+                isActiveArtifactPinned = false,
+                activeArtifactTokenCost = 0L,
+                activeTokenEstimate = null,
+                activeWaitingStartedAtMs = null,
                 streamingThinking = slot.thinking,
                 streamingMarkdown = slot.markdown,
                 toolFailure = null,
             )
-            is CompanionToolSlot.Ready -> baseWithStatuses.copy(
-                isRunningTool = false,
-                isPausedTool = false,
-                runningTaskCount = activeRunningCount,
-                activeArtifact = slot.artifact,
-                streamingThinking = "",
-                streamingMarkdown = "",
-                toolFailure = null,
-            )
+            is CompanionToolSlot.Ready -> {
+                val artifactChanged = slot.artifact !== base.activeArtifact
+                val toolLabel = base.tools.firstOrNull { it.toolId == base.activeToolId }?.label
+                    ?: base.activeProfile?.let { profile ->
+                        profile.blueprints.firstOrNull { it.toolId == base.activeToolId }?.label
+                            ?: profile.extensions.firstOrNull { it.toolId == base.activeToolId }?.label
+                    }
+                baseWithStatuses.copy(
+                    isRunningTool = false,
+                    isPausedTool = false,
+                    runningTaskCount = activeRunningCount,
+                    activeArtifact = slot.artifact,
+                    isActiveArtifactStale = slot.isStale,
+                    isActiveArtifactPinned = slot.isPinned,
+                    activeArtifactTokenCost = slot.tokenCost,
+                    activeTokenEstimate = null,
+                    activeWaitingStartedAtMs = null,
+                    streamingThinking = "",
+                    streamingMarkdown = "",
+                    toolFailure = null,
+                    attachedContextLabel = if (artifactChanged) toolLabel else base.attachedContextLabel,
+                    attachedContextDismissed = if (artifactChanged) false else base.attachedContextDismissed,
+                )
+            }
             is CompanionToolSlot.Failed -> baseWithStatuses.copy(
                 isRunningTool = false,
                 isPausedTool = false,
                 runningTaskCount = activeRunningCount,
                 activeArtifact = null,
+                isActiveArtifactStale = false,
+                isActiveArtifactPinned = false,
+                activeArtifactTokenCost = 0L,
+                activeTokenEstimate = null,
+                activeWaitingStartedAtMs = null,
                 streamingThinking = "",
                 streamingMarkdown = "",
                 toolFailure = slot.failure,
@@ -675,32 +1045,31 @@ class CompanionViewModel(
         val list = mutableListOf<CompanionToolItem>()
         val seen = mutableSetOf<String>()
 
-        fun addTool(id: String, label: String, isCrossSearch: Boolean, isUniversal: Boolean = false) {
+        fun addTool(id: String, label: String, isUniversal: Boolean = false) {
             if (seen.add(id)) {
                 list += CompanionToolItem(
                     toolId = ToolId(id),
                     label = label,
-                    isCrossSearch = isCrossSearch,
                     isUniversal = isUniversal,
                 )
             }
         }
 
         if (scopeChoice == CompanionScopeChoice.SELECTION) {
-            addTool("critique", "细读审视", isCrossSearch = false, isUniversal = true)
-            addTool("explain", "白话解释", isCrossSearch = false, isUniversal = true)
-            addTool("translate", "对读翻译", isCrossSearch = false, isUniversal = true)
-            addTool("diagram", "一键图解", isCrossSearch = false, isUniversal = true)
-            addTool("ask", "自由追问", isCrossSearch = false, isUniversal = true)
+            addTool("critique", "细读审视", isUniversal = true)
+            addTool("explain", "白话解释", isUniversal = true)
+            addTool("translate", "对读翻译", isUniversal = true)
+            addTool("diagram", "一键图解", isUniversal = true)
+            addTool("ask", "自由追问", isUniversal = true)
             return list
         }
 
-        addTool("chapter_map", "章节导图", isCrossSearch = false)
+        addTool("chapter_map", "章节导图")
         profile.blueprints.forEach { bp ->
-            addTool(bp.blueprint, bp.label, isCrossSearch = false)
+            addTool(bp.blueprint, bp.label)
         }
         profile.extensions.forEach { ext ->
-            addTool(ext.action, ext.label, isCrossSearch = ext.crossSearch)
+            addTool(ext.action, ext.label)
         }
         return list
     }

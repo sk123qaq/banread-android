@@ -91,6 +91,7 @@ interface VizHostController {
     fun setFullscreenMode(enabled: Boolean)
     fun acquireWebView(context: Context): WebView
     fun detachWebView()
+    suspend fun captureDiagramPng(theme: ReaderTheme): ByteArray? = null
 }
 
 class WebViewVizHostController(
@@ -113,6 +114,9 @@ class WebViewVizHostController(
 
     override fun detachWebView() =
         vizHost.detachWebView()
+
+    override suspend fun captureDiagramPng(theme: ReaderTheme): ByteArray? =
+        vizHost.captureDiagramPng(theme)
 }
 
 /**

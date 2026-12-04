@@ -6,6 +6,7 @@ import app.banread.model.LlmStreamEvent
 import app.banread.model.ProviderCapabilities
 import app.banread.model.ProviderConfig
 import app.banread.model.ProviderKind
+import app.banread.model.TokenUsage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -445,6 +446,149 @@ class AiRuntimeContractTest {
         val failed = events.filterIsInstance<LlmStreamEvent.Failed>().single().failure as AppFailure.ProviderAuthOrQuota
         assertFalse("Inline secret leaked in error: ${failed.message}", failed.message.contains(inlineSecret))
         assertTrue(failed.message.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun `OpenAiCompatAdapter keeps trailing usage chunk after empty choices and finish_reason`() = runTest {
+        server.route("/v1/chat/completions") { _ ->
+            val sse = buildString {
+                append("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n")
+                append("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}\n\n")
+                append("data: [DONE]\n\n")
+            }.toByteArray(Charsets.UTF_8)
+            TestHttpResponse(
+                code = 200,
+                headers = mapOf("Content-Type" to "text/event-stream; charset=utf-8"),
+                body = sse,
+            )
+        }
+        server.start()
+        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_openai"))
+        runtime.saveProviderConfig(
+            ProviderConfig(
+                id = "usage-openai",
+                displayName = "Usage OpenAI",
+                kind = ProviderKind.OPENAI_COMPAT,
+                endpoint = baseUrl(),
+                modelId = "gpt-4o-mini",
+                capabilities = ProviderCapabilities(true, false, 32_000),
+            ),
+            rawApiKey = "{{SECRET_usageopen01}}",
+        )
+        val events = runtime.streamCompletion(
+            LlmPromptRequest(providerId = "usage-openai", systemPrompt = "s", userPrompt = "u"),
+        ).toList()
+        val completed = events.filterIsInstance<LlmStreamEvent.Completed>().single()
+        assertEquals("hi", completed.fullText)
+        assertEquals(TokenUsage(inputTokens = 11, outputTokens = 7, totalTokens = 18), completed.usage)
+    }
+
+    @Test
+    fun `GeminiAdapter reads usageMetadata before candidates`() = runTest {
+        server.route("/v1beta/models/gemini-2.5-flash:streamGenerateContent") { _ ->
+            val sse = buildString {
+                append("data: {\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":4,\"thoughtsTokenCount\":2,\"totalTokenCount\":15}}\n\n")
+                append("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}\n\n")
+            }.toByteArray(Charsets.UTF_8)
+            TestHttpResponse(
+                code = 200,
+                headers = mapOf("Content-Type" to "text/event-stream; charset=utf-8"),
+                body = sse,
+            )
+        }
+        server.start()
+        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_gemini"))
+        runtime.saveProviderConfig(
+            ProviderConfig(
+                id = "usage-gemini",
+                displayName = "Usage Gemini",
+                kind = ProviderKind.GEMINI,
+                endpoint = baseUrl(),
+                modelId = "gemini-2.5-flash",
+                capabilities = ProviderCapabilities(true, false, 1_000_000),
+            ),
+            rawApiKey = "{{SECRET_usagegem01}}",
+        )
+        val events = runtime.streamCompletion(
+            LlmPromptRequest(providerId = "usage-gemini", systemPrompt = "s", userPrompt = "u"),
+        ).toList()
+        val completed = events.filterIsInstance<LlmStreamEvent.Completed>().single()
+        assertEquals("ok", completed.fullText)
+        assertEquals(TokenUsage(inputTokens = 9, outputTokens = 6, totalTokens = 15), completed.usage)
+    }
+
+    @Test
+    fun `AnthropicAdapter merges message_start input and message_delta output usage`() = runTest {
+        server.route("/v1/messages") { _ ->
+            val sse = buildString {
+                append("event: message_start\n")
+                append("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":3}}}\n\n")
+                append("event: content_block_delta\n")
+                append("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ans\"}}\n\n")
+                append("event: message_delta\n")
+                append("data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n")
+                append("event: message_stop\n")
+                append("data: {\"type\":\"message_stop\"}\n\n")
+            }.toByteArray(Charsets.UTF_8)
+            TestHttpResponse(
+                code = 200,
+                headers = mapOf("Content-Type" to "text/event-stream; charset=utf-8"),
+                body = sse,
+            )
+        }
+        server.start()
+        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_anthropic"))
+        runtime.saveProviderConfig(
+            ProviderConfig(
+                id = "usage-claude",
+                displayName = "Usage Claude",
+                kind = ProviderKind.ANTHROPIC,
+                endpoint = baseUrl(),
+                modelId = "claude-sonnet-4-20250514",
+                capabilities = ProviderCapabilities(false, true, 200_000),
+            ),
+            rawApiKey = "{{SECRET_usageant01}}",
+        )
+        val events = runtime.streamCompletion(
+            LlmPromptRequest(providerId = "usage-claude", systemPrompt = "s", userPrompt = "u"),
+        ).toList()
+        val completed = events.filterIsInstance<LlmStreamEvent.Completed>().single()
+        assertEquals("ans", completed.fullText)
+        assertEquals(TokenUsage(inputTokens = 15, outputTokens = 5), completed.usage)
+    }
+
+    @Test
+    fun `OllamaAdapter reports prompt_eval_count and eval_count on done`() = runTest {
+        server.route("/api/chat") { _ ->
+            val ndjson = buildString {
+                append("{\"message\":{\"role\":\"assistant\",\"content\":\"yo\"},\"done\":false}\n")
+                append("{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"prompt_eval_count\":21,\"eval_count\":8}\n")
+            }.toByteArray(Charsets.UTF_8)
+            TestHttpResponse(
+                code = 200,
+                headers = mapOf("Content-Type" to "application/x-ndjson; charset=utf-8"),
+                body = ndjson,
+            )
+        }
+        server.start()
+        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_ollama"))
+        runtime.saveProviderConfig(
+            ProviderConfig(
+                id = "usage-ollama",
+                displayName = "Usage Ollama",
+                kind = ProviderKind.OLLAMA,
+                endpoint = baseUrl(),
+                modelId = "qwen2.5:14b",
+                capabilities = ProviderCapabilities(true, false, 32_000),
+            ),
+            rawApiKey = "",
+        )
+        val events = runtime.streamCompletion(
+            LlmPromptRequest(providerId = "usage-ollama", systemPrompt = "s", userPrompt = "u"),
+        ).toList()
+        val completed = events.filterIsInstance<LlmStreamEvent.Completed>().single()
+        assertEquals("yo", completed.fullText)
+        assertEquals(TokenUsage(inputTokens = 21, outputTokens = 8, totalTokens = 29), completed.usage)
     }
 
     private data class TestHttpRequest(

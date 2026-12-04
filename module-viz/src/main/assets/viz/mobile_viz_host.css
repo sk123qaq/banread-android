@@ -1288,3 +1288,11 @@ button { background: none; border: 0; padding: 0; font: inherit; color: inherit;
 .zoom-body { width: fit-content; min-width: 100%; box-sizing: border-box; padding: 12px; border-radius: var(--r-card); background: var(--surface); box-shadow: var(--shadow-surface); }
 .zoom-canvas-wrap { position: relative; margin: 0 auto; }
 .zoom-canvas-scale { transform-origin: 0 0; }
+
+/* PNG 导出期间隐藏浮层控件，只保留纸张正文，避免把缩放按钮/检视器画进导出图。 */
+html.viz-exporting .bp-zoom-btn,
+html.viz-exporting .bp-inspect-toggle,
+html.viz-exporting #viz-inspector,
+html.viz-exporting .spatial-zoom-hint {
+  display: none !important;
+}

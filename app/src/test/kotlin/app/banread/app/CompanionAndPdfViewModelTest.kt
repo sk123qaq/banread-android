@@ -34,7 +34,7 @@ class CompanionAndPdfViewModelTest {
     val mainRule = MainDispatcherRule()
 
     @Test
-    fun `CompanionViewModel enforces offline zero-token guard, direct FullBook scope switch, and data-jump roundtrip`() = runTest {
+    fun `CompanionViewModel runs local knowledge tool, switches scope, and jumps back to the chapter`() = runTest {
         val workId = WorkId("w_comp")
         val vault = FakeLibraryVault().apply {
             worksFlow.value = listOf(sampleWorkSummary("w_comp", "史记选读", profileId = "history"))
@@ -75,8 +75,10 @@ class CompanionAndPdfViewModelTest {
         val tokensBefore = companion.llmTokenCalls
         vm.selectTool(ToolId("compare_context"))
         vm.startActiveTool()
-        assertEquals(tokensBefore, companion.llmTokenCalls)
-        assertTrue(vm.uiState.value.toolFailure is AppFailure.DesktopConnectionRequired)
+        assertTrue(companion.llmTokenCalls > tokensBefore)
+        assertNull(vm.uiState.value.toolFailure)
+        assertEquals(ToolId("compare_context"), companion.runToolRequests.last().tool)
+        assertEquals(ToolScope.Chapter(ChapterOrdinal(3)), companion.runToolRequests.last().scope)
 
         vizHost.hostCallback?.invoke(VizHostEvent.OpenFullscreen)
         assertTrue(vm.uiState.value.isFullscreenVizOpen)

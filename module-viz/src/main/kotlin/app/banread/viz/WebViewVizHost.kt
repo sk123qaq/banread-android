@@ -1,6 +1,9 @@
 package app.banread.viz
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
@@ -8,7 +11,13 @@ import app.banread.model.AuditedArtifact
 import app.banread.model.ReaderTheme
 import app.banread.model.VizHost
 import app.banread.model.VizHostEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.json.JSONTokener
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
 
 /**
  * Production [VizHost] backed by a single pooled offline [WebView] in [VizWebViewPool].
@@ -107,6 +116,86 @@ class WebViewVizHost(
         }
         executeAction(action)
     }
+
+    /**
+     * 导出当前图谱为 PNG：主线程原生 `WebView.draw` 分页拼接，背景使用主题纸张色，
+     * 导出期间隐藏缩放/检视浮层，结束后恢复缩放与滚动位置。
+     */
+    suspend fun captureDiagramPng(theme: ReaderTheme): ByteArray? {
+        val webView = webViewPool.currentWebViewOrNull() ?: return null
+        val backgroundColor = runCatching {
+            Color.parseColor(VizThemeTokens.resolve(theme).cssVariables["--paper-reading"] ?: "#FFFFFF")
+        }.getOrDefault(Color.WHITE)
+
+        val bitmap = withContext(Dispatchers.Main) {
+            try {
+                val frame = evaluateJson(webView, "JSON.stringify(window.BanReadVizHost.beginExportCapture())")
+                    ?: return@withContext null
+                val width = frame.optInt("clientWidth", 0)
+                val viewportHeight = frame.optInt("clientHeight", 0)
+                val scrollHeight = frame.optInt("scrollHeight", 0)
+                if (width <= 0 || viewportHeight <= 0) return@withContext null
+
+                val targetHeight = scrollHeight.coerceAtLeast(viewportHeight).coerceAtMost(MAX_EXPORT_HEIGHT_PX)
+                val output = Bitmap.createBitmap(width, targetHeight, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(output)
+                canvas.drawColor(backgroundColor)
+
+                var offset = 0
+                while (offset < targetHeight) {
+                    webView.evaluateJavascript(
+                        "window.BanReadVizHost && window.BanReadVizHost.setExportScrollTop($offset);",
+                        null,
+                    )
+                    awaitNextFrame(webView)
+                    canvas.save()
+                    canvas.translate(0f, -offset.toFloat())
+                    webView.draw(canvas)
+                    canvas.restore()
+                    offset += viewportHeight
+                }
+                output
+            } finally {
+                webView.evaluateJavascript(
+                    "window.BanReadVizHost && window.BanReadVizHost.endExportCapture();",
+                    null,
+                )
+            }
+        } ?: return null
+
+        return withContext(Dispatchers.Default) {
+            val bytes = ByteArrayOutputStream()
+            val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+            bitmap.recycle()
+            if (ok) bytes.toByteArray() else null
+        }
+    }
+
+    private suspend fun evaluateJson(webView: WebView, script: String): JSONObject? =
+        suspendCancellableCoroutine { continuation ->
+            postToMain {
+                webView.evaluateJavascript(script) { raw ->
+                    val parsed = runCatching {
+                        val decoded = JSONTokener(raw).nextValue()
+                        when (decoded) {
+                            is String -> JSONObject(decoded)
+                            is JSONObject -> decoded
+                            else -> null
+                        }
+                    }.getOrNull()
+                    if (continuation.isActive) continuation.resume(parsed)
+                }
+            }
+        }
+
+    private suspend fun awaitNextFrame(webView: WebView) =
+        suspendCancellableCoroutine { continuation ->
+            postToMain {
+                webView.postOnAnimation {
+                    if (continuation.isActive) continuation.resume(Unit)
+                }
+            }
+        }
 
     fun release() {
         synchronized(lock) {
@@ -227,6 +316,10 @@ class WebViewVizHost(
         } else {
             mainHandler.post(block)
         }
+    }
+
+    private companion object {
+        private const val MAX_EXPORT_HEIGHT_PX = 4096
     }
 
     private sealed interface DispatchAction {

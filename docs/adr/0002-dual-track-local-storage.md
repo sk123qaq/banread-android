@@ -1,4 +1,4 @@
-# ADR-0002: Dual-Track Local Persistence (Immutable Source Files + Room L1/L2/L3 & Annotations)
+# ADR-0002: Dual-Track Local Persistence (Immutable Source Files + Room L1/L3 & Annotations)
 
 - **Status**: accepted
 
@@ -8,7 +8,7 @@ Imported source e-books (especially styled EPUB/KF8 archives and desktop `.bcboo
 
 ## Decision
 
-Decouple immutable source files/compiled packages on disk from parsed indices in Room SQLite. Source archives live read-only in app storage, while Room hosts three cache/index layers: `L1` (canonical blocks, cross-chapter footnotes, `chapter_role`), `L2` (chapter micro-summaries), and `L3` (companion artifacts keyed by `(workId, scopeKey, progressGate, toolId, promptVersion)` with Stale-While-Revalidate and a 200MB LRU budget, strictly exempting user `Annotation` records and pinned notes). Reject injecting caches back into book archives or re-scraping the DOM on every request.
+Decouple immutable source files/compiled packages on disk from parsed indices in Room SQLite. Source archives live read-only in app storage, while Room hosts two cache/index layers: `L1` (canonical blocks, cross-chapter footnotes, `chapter_role`) and `L3` (companion artifacts keyed by `(workId, scopeKey, toolId, promptVersion)` with Stale-While-Revalidate and a 200MB LRU budget, strictly exempting user `Annotation` records and pinned notes); the former `L2` chapter-digest table was dropped in companion schema v5. Reject injecting caches back into book archives or re-scraping the DOM on every request.
 
 ## Consequences
 

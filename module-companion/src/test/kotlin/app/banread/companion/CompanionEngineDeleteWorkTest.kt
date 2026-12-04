@@ -3,7 +3,6 @@ package app.banread.companion
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.banread.ai.AiRuntimeFactory
-import app.banread.companion.internal.ChapterDigestEntity
 import app.banread.companion.internal.CompanionDatabase
 import app.banread.companion.internal.CompanionResultEntity
 import app.banread.companion.internal.QaThreadEntity
@@ -84,17 +83,6 @@ class CompanionEngineDeleteWorkTest {
                     lastAccessedAtMs = 1000L,
                 ),
             )
-            dao.upsertChapterDigest(
-                ChapterDigestEntity(
-                    workId = work.raw,
-                    ordinal = 1,
-                    chapterTitle = "第一章",
-                    chapterContentSha256 = "a".repeat(64),
-                    digestText = "摘要",
-                    anchorBlockIdsJson = "[]",
-                    updatedAtMs = 1000L,
-                ),
-            )
             dao.insertQaTurn(
                 QaThreadEntity(
                     threadId = "t1",
@@ -111,11 +99,9 @@ class CompanionEngineDeleteWorkTest {
         engine.deleteWorkData(w1)
 
         assertTrue(dao.getResultsForWork(w1.raw).isEmpty())
-        assertTrue(dao.getChapterDigests(w1.raw).isEmpty())
         assertTrue(dao.getAllQaTurnsForWork(w1.raw).isEmpty())
 
         assertEquals(1, dao.getResultsForWork(w2.raw).size)
-        assertEquals(1, dao.getChapterDigests(w2.raw).size)
         assertEquals(1, dao.getAllQaTurnsForWork(w2.raw).size)
     }
 }

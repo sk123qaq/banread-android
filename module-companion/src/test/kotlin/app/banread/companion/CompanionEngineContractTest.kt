@@ -8,6 +8,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import app.banread.ai.AiRuntimeFactory
 import app.banread.companion.internal.CompanionDatabase
+import app.banread.companion.internal.CompanionResultEntity
 import app.banread.companion.internal.PromptCatalog
 import app.banread.companion.internal.RoomCompanionEngine
 import app.banread.library.LibraryVaultFactory
@@ -40,6 +41,7 @@ import app.banread.model.ReadProfileId
 import app.banread.model.SyncCoordinator
 import app.banread.model.SyncMergeOutcome
 import app.banread.model.ToolId
+import app.banread.model.TokenUsage
 import app.banread.model.ToolScope
 import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
@@ -156,7 +158,7 @@ class CompanionEngineContractTest {
     }
 
     @Test
-    fun `FullBook and Chapter companion context loads all chapters and footnotes without spoiler truncation or anti-spoiler prompt`() = runTest {
+    fun `Chapter companion context loads body and footnotes without spoiler truncation or anti-spoiler prompt`() = runTest {
         val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0042.bcbook"))
         val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
         val engine = createEngine()
@@ -200,23 +202,6 @@ class CompanionEngineContractTest {
             }
             """.trimIndent(),
         )
-        fakeLlm.enqueueResponse(
-            """
-            {
-              "blueprint": "relation_graph",
-              "caption": "全书人物格局",
-              "reading_note": "覆盖全书章节",
-              "summary": "主人公收到密信并追查真凶。",
-              "data": {
-                "nodes": [
-                  {"id": "P1", "role": "protagonist", "label": "沈警官", "detail": "在码头拆信", "blocks": ["B01"], "source": "原文"}
-                ],
-                "edges": []
-              }
-            }
-            """.trimIndent(),
-        )
-
         val ch3Events = engine.runTool(
             CompanionRequest(
                 workId = imported.workId,
@@ -236,16 +221,7 @@ class CompanionEngineContractTest {
         ).toList()
         assertTrue(ch14Events.last() is CompanionEvent.Done)
 
-        val fullBookEvents = engine.runTool(
-            CompanionRequest(
-                workId = imported.workId,
-                tool = ToolId("relation_graph"),
-                scope = ToolScope.FullBook,
-            ),
-        ).toList()
-        assertTrue(fullBookEvents.last() is CompanionEvent.Done)
-
-        assertEquals(3, fakeLlm.recordedRequests.size)
+        assertEquals(2, fakeLlm.recordedRequests.size)
         for (req in fakeLlm.recordedRequests) {
             assertFalse("Unexpected anti-spoiler instruction in system prompt", req.systemPrompt.contains("严禁剧透"))
             assertFalse("Unexpected gateOrdinal in system prompt", req.systemPrompt.contains("gateOrdinal"))
@@ -258,10 +234,6 @@ class CompanionEngineContractTest {
         val ch14Prompt = fakeLlm.recordedRequests[1].userPrompt
         assertTrue("Expected Ch 14 body in prompt", ch14Prompt.contains("SPOILER_CANARY_CH_14"))
         assertTrue("Expected Ch 14 footnote [102] in prompt", ch14Prompt.contains("SECRET_KILLER_CH14_NOTE_102"))
-
-        val fullPrompt = fakeLlm.recordedRequests[2].userPrompt
-        assertTrue("Expected Ch 14 digest in FullBook prompt", fullPrompt.contains("SPOILER_CANARY_CH_14"))
-        assertTrue("Expected Ch 19 body in FullBook prompt", fullPrompt.contains("SPOILER_CANARY_CH_19"))
     }
 
     @Test
@@ -443,67 +415,126 @@ class CompanionEngineContractTest {
     }
 
     @Test
-    fun `cross-book tools fail with DesktopConnectionRequired and consume zero LLM tokens when disconnected`() = runTest {
+    fun `knowledge tools run fully local with three sections and dual provenance`() = runTest {
         val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0044.bcbook"), uid = "B0044")
         val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
 
-        val engineNoSync = createEngine(syncCoordinator = null)
-        for (toolName in listOf("compare_context", "method_audit")) {
-            val events = engineNoSync.runTool(
-                CompanionRequest(
-                    workId = imported.workId,
-                    tool = ToolId(toolName),
-                    scope = ToolScope.Chapter(ChapterOrdinal(3)),
-                ),
-            ).toList()
-            val failure = events.single() as CompanionEvent.Failure
-            assertTrue(failure.error is AppFailure.DesktopConnectionRequired)
-        }
-        assertEquals(0, fakeLlm.recordedRequests.size)
-
-        val disconnectedSync = FakeSyncCoordinator(
-            crossHitsResult = Result.failure(AppFailureException(AppFailure.DesktopConnectionRequired("desktop offline"))),
-        )
-        val engineDisconnected = createEngine(syncCoordinator = disconnectedSync)
-        val eventsB = engineDisconnected.runTool(
-            CompanionRequest(
-                workId = imported.workId,
-                tool = ToolId("method_audit"),
-                scope = ToolScope.Chapter(ChapterOrdinal(3)),
-            ),
-        ).toList()
-        assertTrue((eventsB.single() as CompanionEvent.Failure).error is AppFailure.DesktopConnectionRequired)
-        assertEquals(0, fakeLlm.recordedRequests.size)
-
-        val connectedSync = FakeSyncCoordinator(
-            crossHitsResult = Result.success(
-                listOf(
-                    CrossBookHit(
-                        uid = WorkId("B0108"),
-                        title = "万历十五年",
-                        type = "历史书",
-                        relevance = 0.87,
-                        bestPath = "books/B0108/md/03.md",
-                        bestLine = 42,
-                        snippet = "文官集团依托票拟维系平衡",
-                    ),
-                ),
-            ),
-        )
-        val engineConnected = createEngine(syncCoordinator = connectedSync)
+        val engine = createEngine(syncCoordinator = null)
         fakeLlm.enqueueResponse(
-            """{"blueprint":"extension_dossier","caption":"史家对照","reading_note":"对照他书","summary":"综合视图","sections":[{"id":"historiography","title":"史观对撞","items":[{"title":"票拟制衡","body":"他书对照显示","blocks":["B01"],"source":"补充"}]}]}""",
+            """
+            {
+              "blueprint": "extension_dossier",
+              "caption": "史家对照",
+              "reading_note": "对照三区",
+              "summary": "综合视图",
+              "sections": [
+                {"id": "historiography", "title": "史观与归因对撞", "items": [
+                  {"stance": "财政视角", "work_ref": "万历十五年", "title": "票拟制衡", "body": "以文官集团解释", "blocks": ["B01"], "source": "补充"}
+                ]},
+                {"id": "blindspots", "title": "作者视角与史料盲区", "items": [
+                  {"bias_type": "士大夫视角", "title": "忽略胥吏", "body": "叙事偏向文官", "blocks": ["B01"], "source": "原文"}
+                ]},
+                {"id": "world_anchors", "title": "同代世界史横向锚点", "items": [
+                  {"era_region": "16世纪·西欧", "title": "价格革命", "body": "白银流入", "blocks": ["B01"], "source": "补充"}
+                ]}
+              ]
+            }
+            """.trimIndent(),
         )
-        val okEvents = engineConnected.runTool(
+        val compareEvents = engine.runTool(
             CompanionRequest(
                 workId = imported.workId,
                 tool = ToolId("compare_context"),
                 scope = ToolScope.Chapter(ChapterOrdinal(3)),
+                forceRefresh = true,
             ),
         ).toList()
-        assertTrue(okEvents.last() is CompanionEvent.Done)
-        assertEquals(1, fakeLlm.recordedRequests.size)
-        assertTrue(fakeLlm.recordedRequests.single().userPrompt.contains("万历十五年"))
+        val compareDone = compareEvents.last() as CompanionEvent.Done
+        val compare = compareDone.artifact as AuditedArtifact.ExtensionDossier
+        assertEquals(3, compare.sections.size)
+        assertEquals(listOf("historiography", "blindspots", "world_anchors"), compare.sections.map { it.id })
+        assertEquals("万历十五年", compare.sections[0].items.single().extraFields["work_ref"])
+        assertEquals("士大夫视角", compare.sections[1].items.single().extraFields["bias_type"])
+        assertEquals("16世纪·西欧", compare.sections[2].items.single().extraFields["era_region"])
+        assertTrue(compareDone.tokenCost > 0L)
+        val comparePrompt = fakeLlm.recordedRequests.last().userPrompt
+        assertTrue(comparePrompt.contains("原文"))
+        assertTrue(comparePrompt.contains("补充"))
+        assertFalse(comparePrompt.contains("跨书检索"))
+
+        fakeLlm.enqueueResponse(
+            """
+            {
+              "blueprint": "extension_dossier",
+              "caption": "方法审计",
+              "reading_note": "三区方法",
+              "summary": "方法与局限",
+              "sections": [
+                {"id": "evidence_method", "title": "研究方法与证据来源", "items": [
+                  {"method_type": "档案比对", "title": "海关档案", "body": "以原始档案为据", "blocks": ["B01"], "source": "原文"}
+                ]},
+                {"id": "identification_bias", "title": "因果识别与样本局限", "items": [
+                  {"bias_tag": "选择偏差", "title": "样本偏倚", "body": "仅取通商口岸", "blocks": ["B01"], "source": "原文"}
+                ]},
+                {"id": "evolution_boundary", "title": "后续学界演进与经典对照", "items": [
+                  {"work_ref": "大分流", "title": "加州学派", "body": "比较视野", "blocks": ["B01"], "source": "补充"}
+                ]}
+              ]
+            }
+            """.trimIndent(),
+        )
+        val auditEvents = engine.runTool(
+            CompanionRequest(
+                workId = imported.workId,
+                tool = ToolId("method_audit"),
+                scope = ToolScope.Chapter(ChapterOrdinal(3)),
+                forceRefresh = true,
+            ),
+        ).toList()
+        val auditDone = auditEvents.last() as CompanionEvent.Done
+        val audit = auditDone.artifact as AuditedArtifact.ExtensionDossier
+        assertEquals(3, audit.sections.size)
+        assertEquals("档案比对", audit.sections[0].items.single().extraFields["method_type"])
+        assertEquals("选择偏差", audit.sections[1].items.single().extraFields["bias_tag"])
+        assertEquals("大分流", audit.sections[2].items.single().extraFields["work_ref"])
+        assertEquals(2, fakeLlm.recordedRequests.size)
+    }
+
+    @Test
+    fun `legacy dossier with both sections and items audits to a single render source`() = runTest {
+        val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0046.bcbook"), uid = "B0046")
+        val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
+        val engine = createEngine(syncCoordinator = null)
+
+        fakeLlm.enqueueResponse(
+            """
+            {
+              "blueprint": "extension_dossier",
+              "caption": "史家对照",
+              "summary": "综合视图",
+              "sections": [
+                {"id": "historiography", "title": "史观与归因对撞", "items": [
+                  {"stance": "财政视角", "work_ref": "万历十五年", "title": "票拟制衡", "body": "以文官集团解释", "blocks": ["B01"], "source": "补充"}
+                ]}
+              ],
+              "items": [
+                {"section": "史观与归因对撞", "title": "票拟制衡", "body": "重复的平铺副本", "blocks": ["B01"], "source": "补充"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        val events = engine.runTool(
+            CompanionRequest(
+                workId = imported.workId,
+                tool = ToolId("compare_context"),
+                scope = ToolScope.Chapter(ChapterOrdinal(3)),
+                forceRefresh = true,
+            ),
+        ).toList()
+        val dossier = (events.last() as CompanionEvent.Done).artifact as AuditedArtifact.ExtensionDossier
+        assertEquals(1, dossier.sections.size)
+        assertEquals(1, dossier.sections.single().items.size)
+        assertTrue(dossier.items.isEmpty())
     }
 
     @Test
@@ -516,13 +547,13 @@ class CompanionEngineContractTest {
             """{"blueprint":"relation_graph","caption":"全书人物格局","reading_note":"引导","summary":"全书摘要","data":{"nodes":[{"id":"P1","role":"protagonist","label":"主角","blocks":["B01"],"source":"原文"}],"edges":[]}}""",
         )
         val runFull = engine.runTool(
-            CompanionRequest(imported.workId, ToolId("relation_graph"), ToolScope.FullBook),
+            CompanionRequest(imported.workId, ToolId("relation_graph"), ToolScope.Chapter(ChapterOrdinal(3))),
         ).toList()
         assertTrue(runFull.last() is CompanionEvent.Done)
         assertEquals(1, fakeLlm.recordedRequests.size)
 
         val hitFull = engine.runTool(
-            CompanionRequest(imported.workId, ToolId("relation_graph"), ToolScope.FullBook),
+            CompanionRequest(imported.workId, ToolId("relation_graph"), ToolScope.Chapter(ChapterOrdinal(3))),
         ).toList()
         val cachedExact = hitFull.single() as CompanionEvent.CachedHit
         assertFalse(cachedExact.isStale)
@@ -689,15 +720,14 @@ class CompanionEngineContractTest {
         assertEquals("离线预置史家对照", offlineCacheHit.artifact.caption)
         assertEquals(2, fakeLlm.recordedRequests.size)
 
-        val offlineForceFail = engine.runTool(
+        fakeLlm.enqueueResponse(
+            """{"blueprint":"extension_dossier","caption":"本机刷新对照","reading_note":"本机","summary":"本机执行","sections":[{"id":"historiography","title":"史观与归因对撞","items":[{"stance":"财政","work_ref":"万历十五年","title":"票拟","body":"文官集团","blocks":["B01"],"source":"补充"}]},{"id":"blindspots","title":"作者视角与史料盲区","items":[{"bias_type":"士大夫视角","title":"忽略胥吏","body":"叙事偏向","blocks":["B01"],"source":"原文"}]},{"id":"world_anchors","title":"同代世界史横向锚点","items":[{"era_region":"16世纪·西欧","title":"价格革命","body":"白银流入","blocks":["B01"],"source":"补充"}]}]}""",
+        )
+        val offlineForceRefresh = engine.runTool(
             CompanionRequest(imported.workId, ToolId("compare_context"), ToolScope.Chapter(ch3), forceRefresh = true),
-        ).toList().single() as CompanionEvent.Failure
-        assertTrue(offlineForceFail.error is AppFailure.DesktopConnectionRequired)
-        val offlineUncachedFail = engine.runTool(
-            CompanionRequest(imported.workId, ToolId("method_audit"), ToolScope.Chapter(ch3)),
-        ).toList().single() as CompanionEvent.Failure
-        assertTrue(offlineUncachedFail.error is AppFailure.DesktopConnectionRequired)
-        assertEquals(2, fakeLlm.recordedRequests.size)
+        ).toList().last() as CompanionEvent.Done
+        assertEquals("本机刷新对照", offlineForceRefresh.artifact.caption)
+        assertEquals(3, fakeLlm.recordedRequests.size)
 
         fakeLlm.enqueueResponse("第一轮阶段回答 `[原文]`。")
         fakeLlm.enqueueResponse("第二轮阶段回答 `[原文]`。")
@@ -926,13 +956,13 @@ class CompanionEngineContractTest {
         try {
             val dao = db.companionDao()
             val tool = ToolId("relation_graph")
-            val scopeKey = "full_book"
+            val scopeKey = "chapter:03"
             fun response(caption: String) =
                 """{"blueprint":"relation_graph","caption":"$caption","reading_note":"引导","summary":"摘要","data":{"nodes":[{"id":"P1","role":"protagonist","label":"主角","blocks":["B01"],"source":"原文"}],"edges":[]}}"""
 
             fakeLlm.enqueueResponse(response("首次生成"))
             val first = engine.runTool(
-                CompanionRequest(imported.workId, tool, ToolScope.FullBook),
+                CompanionRequest(imported.workId, tool, ToolScope.Chapter(ChapterOrdinal(3))),
             ).toList()
             assertTrue(first.last() is CompanionEvent.Done)
             val cached = dao.getExactResult(imported.workId.raw, scopeKey, tool.raw, PromptCatalog.PROMPT_VERSION)
@@ -942,7 +972,7 @@ class CompanionEngineContractTest {
             dao.upsertResult(cached.copy(isPinned = true))
             fakeLlm.enqueueResponse(response("强制刷新"))
             val refreshed = engine.runTool(
-                CompanionRequest(imported.workId, tool, ToolScope.FullBook, forceRefresh = true),
+                CompanionRequest(imported.workId, tool, ToolScope.Chapter(ChapterOrdinal(3)), forceRefresh = true),
             ).toList()
             assertTrue(refreshed.last() is CompanionEvent.Done)
             val pinnedAfterRefresh = dao.getExactResult(imported.workId.raw, scopeKey, tool.raw, PromptCatalog.PROMPT_VERSION)
@@ -952,7 +982,7 @@ class CompanionEngineContractTest {
             dao.upsertResult(pinnedAfterRefresh.copy(artifactJson = "{ this is not valid json"))
             fakeLlm.enqueueResponse(response("自愈重建"))
             val healed = engine.runTool(
-                CompanionRequest(imported.workId, tool, ToolScope.FullBook),
+                CompanionRequest(imported.workId, tool, ToolScope.Chapter(ChapterOrdinal(3))),
             ).toList()
             assertTrue(healed.last() is CompanionEvent.Done)
             val rebuilt = dao.getExactResult(imported.workId.raw, scopeKey, tool.raw, PromptCatalog.PROMPT_VERSION)
@@ -964,22 +994,132 @@ class CompanionEngineContractTest {
         }
     }
 
+    @Test
+    fun `cached tool listing pinning checklist updates desktop notes and chapter scoped qa threads`() = runTest {
+        val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0060.bcbook"), uid = "B0060")
+        val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
+        val ai = createRuntimeAndConfigure()
+        val db = Room.inMemoryDatabaseBuilder(context, CompanionDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val engine = RoomCompanionEngine(
+            libraryVault = libraryVault,
+            aiRuntime = ai,
+            profileRegistry = profileRegistry,
+            syncCoordinator = null,
+            db = db,
+            ownsDatabase = true,
+        )
+        try {
+            val dao = db.companionDao()
+            val ch3 = ToolScope.Chapter(ChapterOrdinal(3))
+            val tool = ToolId("method_audit")
+
+            fakeLlm.enqueueResponse(
+                """{"blueprint":"extension_dossier","caption":"方法审计","reading_note":"三区","summary":"方法","sections":[{"id":"evidence_method","title":"研究方法与证据来源","items":[{"method_type":"档案比对","title":"海关档案","body":"原始档案","blocks":["B01"],"source":"原文"}]},{"id":"identification_bias","title":"因果识别与样本局限","items":[{"bias_tag":"选择偏差","title":"样本偏倚","body":"仅取口岸","blocks":["B01"],"source":"原文"}]},{"id":"evolution_boundary","title":"后续学界演进与经典对照","items":[{"work_ref":"大分流","title":"加州学派","body":"比较视野","blocks":["B01"],"source":"补充"}]}]}""",
+                usage = TokenUsage(11, 7, 18),
+            )
+            val done = engine.runTool(
+                CompanionRequest(imported.workId, tool, ch3, forceRefresh = true),
+            ).toList().last() as CompanionEvent.Done
+            assertEquals(18L, done.tokenCost)
+            assertFalse(done.isPinned)
+
+            val cached = engine.listCachedTools(imported.workId, ch3).single()
+            assertEquals(tool, cached.toolId)
+            assertEquals(18L, cached.tokenCost)
+            assertFalse(cached.isPinned)
+            assertFalse(cached.isStale)
+
+            assertTrue(engine.setArtifactPinned(imported.workId, ch3, tool, true))
+            val pinnedHit = engine.runTool(
+                CompanionRequest(imported.workId, tool, ch3),
+            ).toList().single() as CompanionEvent.CachedHit
+            assertTrue(pinnedHit.isPinned)
+            assertEquals(18L, pinnedHit.tokenCost)
+
+            val dossier = pinnedHit.artifact as AuditedArtifact.ExtensionDossier
+            val updated = dossier.copy(caption = "更新后的方法审计")
+            assertTrue(engine.updateCachedArtifact(imported.workId, ch3, tool, updated))
+            val afterUpdate = engine.runTool(
+                CompanionRequest(imported.workId, tool, ch3),
+            ).toList().single() as CompanionEvent.CachedHit
+            assertEquals("更新后的方法审计", afterUpdate.artifact.caption)
+
+            val card = AuditedArtifact.MarkdownReadCard(
+                caption = "桌面旁批",
+                readingNote = "桌面导出",
+                summary = "旁批摘要",
+                auditLog = emptyList(),
+                markdown = "这里是桌面旁批正文 [B01]",
+            )
+            val encoded = Json.encodeToString(AuditedArtifact.serializer(), card)
+            dao.upsertResult(
+                CompanionResultEntity(
+                    workId = imported.workId.raw,
+                    scopeKey = "note:03:desk01",
+                    selectedText = null,
+                    toolId = "note",
+                    promptVersion = PromptCatalog.PROMPT_VERSION,
+                    chapterContentSha256 = "a".repeat(64),
+                    artifactJson = encoded,
+                    tokenCost = 0L,
+                    byteSize = encoded.length.toLong(),
+                    isPinned = true,
+                    createdAtMs = 5_000L,
+                    lastAccessedAtMs = 5_000L,
+                ),
+            )
+            val notes = engine.listDesktopNotes(imported.workId, ChapterOrdinal(3))
+            assertEquals(1, notes.size)
+            assertEquals("desk01", notes.single().noteId)
+            assertTrue(notes.single().isPinned)
+            assertEquals(ChapterOrdinal(3), notes.single().ordinal)
+            assertTrue(engine.listDesktopNotes(imported.workId, ChapterOrdinal(4)).isEmpty())
+
+            fakeLlm.enqueueResponse("追问回答 A [B01]", usage = TokenUsage(3, 2, 5))
+            fakeLlm.enqueueResponse("追问回答 B [B01]", usage = TokenUsage(4, 3, 7))
+            engine.askFollowUp("thread-A", imported.workId, ch3, "第一问", artifactContext = "方法审计：海关档案").toList()
+            engine.askFollowUp("thread-A", imported.workId, ch3, "第二问").toList()
+            engine.askFollowUp("thread-B", imported.workId, ch3, "旁线程问").toList()
+            assertTrue(fakeLlm.recordedRequests.first { it.userPrompt.contains("第一问") }.userPrompt.contains("方法审计：海关档案"))
+
+            val threads = engine.listQaThreads(imported.workId, ChapterOrdinal(3))
+            assertEquals(2, threads.size)
+            assertEquals("第一问", threads.first { it.threadId == "thread-A" }.previewTitle)
+            assertEquals(4, threads.first { it.threadId == "thread-A" }.turnCount)
+            assertTrue(engine.listQaThreads(imported.workId, ChapterOrdinal(4)).isEmpty())
+
+            val turns = engine.getQaThreadTurns(imported.workId, "thread-A")
+            assertEquals(4, turns.size)
+            assertEquals("user", turns.first().role)
+            assertEquals("assistant", turns.last().role)
+
+            engine.deleteQaThread(imported.workId, "thread-B")
+            assertEquals(listOf("thread-A"), engine.listQaThreads(imported.workId, ChapterOrdinal(3)).map { it.threadId })
+            assertTrue(engine.getQaThreadTurns(imported.workId, "thread-B").isEmpty())
+        } finally {
+            engine.close()
+            db.close()
+        }
+    }
+
     private class ScriptedLlmFakeAdapter : LlmProviderPort {
         override val capabilities = ProviderCapabilities(supportsJsonSchema = true, supportsVision = true, contextWindow = 128_000)
-        private val responses = ArrayDeque<String>()
+        private val responses = ArrayDeque<Pair<String, TokenUsage?>>()
         val recordedRequests = CopyOnWriteArrayList<LlmPromptRequest>()
 
-        fun enqueueResponse(text: String) {
-            responses.addLast(text)
+        fun enqueueResponse(text: String, usage: TokenUsage? = null) {
+            responses.addLast(text to usage)
         }
 
         override fun stream(endpoint: String, apiKey: String, payload: LlmPromptRequest): Flow<LlmStreamEvent> = flow {
             recordedRequests += payload
-            val reply = if (responses.isNotEmpty()) responses.removeFirst() else "{}"
+            val (reply, usage) = if (responses.isNotEmpty()) responses.removeFirst() else "{}" to null
             val mid = reply.length / 2
             if (mid > 0) emit(LlmStreamEvent.ContentDelta(reply.substring(0, mid)))
             emit(LlmStreamEvent.ContentDelta(reply.substring(mid)))
-            emit(LlmStreamEvent.Completed(reply))
+            emit(LlmStreamEvent.Completed(reply, usage))
         }
     }
 

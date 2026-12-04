@@ -6,7 +6,6 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import app.banread.ai.AiRuntimeFactory
-import app.banread.companion.internal.ChapterDigestEntity
 import app.banread.companion.internal.CompanionDatabase
 import app.banread.companion.internal.CompanionResultEntity
 import app.banread.companion.internal.QaThreadEntity
@@ -55,7 +54,7 @@ class CompanionDatabaseMigrationSafetyTest {
     }
 
     @Test
-    fun `migration 3 to 4 preserves rows and creates both prefix indexes`() = runBlocking {
+    fun `migration 3 to 5 preserves rows drops chapter digests and creates both prefix indexes`() = runBlocking {
         val dbName = "test_companion_mig_3_4.db".also { createdDatabases += it }
         context.deleteDatabase(dbName)
         seedV3Database(dbName)
@@ -66,8 +65,11 @@ class CompanionDatabaseMigrationSafetyTest {
         try {
             val dao = migrated.companionDao()
             assertEquals("划词解释", dao.getExactResult("W1", "selection:03:B02:abc123def456", "explain", 1)?.selectedText)
-            assertEquals("章节摘要", dao.getChapterDigest("W1", 3)?.digestText)
             assertEquals(2, dao.getQaTurns("W1", "t1").size)
+            val digestTable = migrated.openHelper.readableDatabase.query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chapter_digests'",
+            ).use { cursor -> cursor.moveToFirst() }
+            assertFalse("chapter_digests must be dropped by MIGRATION_4_5", digestTable)
 
             val indices = migrated.openHelper.readableDatabase.query(
                 "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (?, ?) ORDER BY name",
@@ -226,13 +228,18 @@ class CompanionDatabaseMigrationSafetyTest {
     }
 
     @Test
-    fun `exported v4 schema exists and records version 4`() {
-        val schema = locateSchema("CompanionDatabase", "4.json")
+    fun `exported v5 schema exists and records version 5`() {
+        val legacy = locateSchema("CompanionDatabase", "4.json")
+        assertTrue("Missing exported legacy schema: ${legacy.absolutePath}", legacy.isFile)
+        assertTrue("Legacy schema must record version 4", legacy.readText().contains("\"version\": 4"))
+
+        val schema = locateSchema("CompanionDatabase", "5.json")
         assertTrue("Missing exported schema: ${schema.absolutePath}", schema.isFile)
         val text = schema.readText()
-        assertTrue("Schema must record version 4: $text", text.contains("\"version\": 4"))
+        assertTrue("Schema must record version 5: $text", text.contains("\"version\": 5"))
         assertTrue(text.contains("index_companion_results_workId_isPinned_scopeKey"))
         assertTrue(text.contains("index_qa_threads_workId_role_scopeKey"))
+        assertFalse("chapter_digests must not be part of v5", text.contains("chapter_digests"))
     }
 
     private fun buildEngine(db: CompanionDatabase): RoomCompanionEngine {

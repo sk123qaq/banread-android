@@ -71,14 +71,22 @@ class ProfileRegistryTest {
     }
 
     @Test
-    fun `only compare_context and method_audit are marked cross_search`() {
+    fun `cross_search is disabled for every tool and both knowledge tools parse strictly`() {
         val allTools = registry.profiles.flatMap { profile ->
             profile.blueprints.map { it.toolId } + profile.extensions.map { it.toolId }
         }.toSet()
         val crossSearchTools = allTools.filter { registry.isCrossSearchTool(it) }.map { it.raw }.toSet()
-        assertEquals(setOf("compare_context", "method_audit"), crossSearchTools)
+        assertEquals(emptySet<String>(), crossSearchTools)
         assertFalse(registry.isCrossSearchTool(ToolId("tension_curve")))
         assertFalse(registry.isCrossSearchTool(ToolId("historical_dossier")))
+
+        val knowledgeTools = registry.profiles
+            .flatMap { it.extensions }
+            .filter { it.action == "compare_context" || it.action == "method_audit" }
+        assertEquals(2, knowledgeTools.size)
+        assertTrue(knowledgeTools.all { !it.crossSearch })
+        assertTrue(knowledgeTools.any { it.action == "compare_context" })
+        assertTrue(knowledgeTools.any { it.action == "method_audit" })
     }
 
     @Test
