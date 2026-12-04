@@ -1,5 +1,6 @@
 package app.banread.app.ui.settings
 
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.BanReadSurfaceCard
+import app.banread.app.ui.components.banReadCenteredContent
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.theme.BanReadTheme
@@ -82,12 +89,15 @@ internal fun CloudSyncConfigPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .banReadCenteredContent()
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -392,9 +402,12 @@ internal fun CloudSyncConfigPage(
         }
 
         Surface(color = palette.surface, shadowElevation = 0.dp) {
-            Column(modifier = Modifier.navigationBarsPadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Box(modifier = Modifier.banReadCenteredContent().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     CompactActionButton(
                         label = if (panel.isSyncingAll) "同步中…" else "保存并立即同步",
                         primary = true,

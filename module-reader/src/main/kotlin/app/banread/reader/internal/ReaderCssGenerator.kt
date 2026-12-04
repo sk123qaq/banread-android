@@ -5,6 +5,7 @@ import app.banread.model.TypographyProfile
 import app.banread.reader.RegisteredFont
 import app.banread.reader.TextAlignment
 import app.banread.reader.ThemePalette
+import kotlin.math.roundToInt
 
 internal object ReaderCssGenerator {
 
@@ -13,8 +14,12 @@ internal object ReaderCssGenerator {
         theme: ReaderTheme,
         alignment: TextAlignment = TextAlignment.JUSTIFY,
         registeredFonts: List<RegisteredFont> = emptyList(),
+        systemFontScale: Float = 1f,
     ): String {
         val clampedFontSizeSp = typography.fontSizeSp.coerceIn(12f, 36f)
+        val clampedFontScale = if (systemFontScale.isFinite()) systemFontScale.coerceIn(0.8f, 2.0f) else 1f
+        val effectiveFontSizePx = (((clampedFontSizeSp * clampedFontScale) * 10f).roundToInt() / 10f)
+            .coerceIn(12f, 56f)
         val clampedLineHeight = typography.lineHeightMultiplier.coerceIn(1.2f, 2.4f)
         val clampedParaSpacingDp = typography.paragraphSpacingDp.coerceIn(0f, 28f)
 
@@ -80,7 +85,7 @@ internal object ReaderCssGenerator {
                 background-color: ${palette.backgroundHex} !important;
                 color: ${palette.foregroundHex} !important;
                 font-family: $fontFamilyCss !important;
-                font-size: ${clampedFontSizeSp}px !important;
+                font-size: ${effectiveFontSizePx}px !important;
                 line-height: $clampedLineHeight !important;
                 color-scheme: ${if (palette.isDark) "dark" else "light"};
                 ${if (palette.isEink) "font-weight: 500 !important;" else ""}

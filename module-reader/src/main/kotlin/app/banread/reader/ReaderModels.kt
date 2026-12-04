@@ -43,7 +43,7 @@ object ThemePalette {
         )
         ReaderTheme.SEPIA_WARM -> ThemeColorSpec(
             backgroundHex = "#F4ECD8",
-            foregroundHex = "#3B2F23",
+            foregroundHex = "#181817",
             linkHex = "#7C4A1D",
             selectionHex = "rgba(180, 120, 40, 0.24)",
             accentHex = "#A8442F",
@@ -64,7 +64,7 @@ object ThemePalette {
             foregroundHex = "#E5E7EB",
             linkHex = "#60A5FA",
             selectionHex = "rgba(96, 165, 250, 0.26)",
-            accentHex = "#F87171",
+            accentHex = "#DF745D",
             isDark = true,
             isEink = false,
         )

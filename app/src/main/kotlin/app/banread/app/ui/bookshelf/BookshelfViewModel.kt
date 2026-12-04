@@ -11,6 +11,7 @@ import app.banread.model.WorkId
 import app.banread.model.WorkSummary
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
+import app.banread.app.ui.common.userFacingErrorText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -133,7 +134,7 @@ class BookshelfViewModel(
                                     "无法解析所选文件（${failure.reason}）。请确认文件为无 DRM 的 EPUB、MOBI、AZW3、PDF 或 .bcbook。"
                             }
                         }
-                        else -> "导入失败" to (error.message ?: "读取本地文件时发生错误")
+                        else -> "导入失败" to userFacingErrorText(error, "读取本地文件时发生错误")
                     }
                     localOverlay.value = localOverlay.value.copy(
                         isImporting = false,
@@ -166,7 +167,7 @@ class BookshelfViewModel(
                 },
                 onFailure = { err ->
                     localOverlay.value = localOverlay.value.copy(
-                        statusMessage = "移除失败：${err.message ?: "未知错误"}",
+                        statusMessage = "移除失败：${userFacingErrorText(err, "未知错误")}",
                     )
                 },
             )

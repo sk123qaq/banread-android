@@ -30,6 +30,7 @@
             android:name="app.banread.app.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:theme="@style/Theme.BanRead.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -149,7 +152,7 @@ private fun AlignmentSegmentedRow(
             SingleLinePill(
                 text = label,
                 containerColor = if (active) palette.cinnabar else palette.surfaceSubtle,
-                contentColor = if (active) Color.White else palette.ink,
+                contentColor = if (active) palette.onAccent else palette.ink,
                 borderColor = if (active) palette.cinnabar else palette.lineStrong,
                 onClick = { onSelect(alignment) },
             )
@@ -272,9 +275,10 @@ fun MoreSheet(
                 SingleLinePill(
                     text = label,
                     containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-                    contentColor = if (selected) Color.White else palette.ink,
+                    contentColor = if (selected) palette.onAccent else palette.ink,
                     borderColor = if (selected) palette.cinnabar else palette.lineStrong,
                     onClick = { onUpdateTypography(typo.copy(fontFamily = family)) },
+                    selected = selected,
                 )
             }
             state.registeredFonts.forEach { reg ->
@@ -317,7 +321,7 @@ fun MoreSheet(
             SingleLinePill(
                 text = "无动画（墨水屏锁定）",
                 containerColor = palette.cinnabar,
-                contentColor = Color.White,
+                contentColor = palette.onAccent,
                 borderColor = palette.cinnabar,
             )
             Text(
@@ -335,9 +339,10 @@ fun MoreSheet(
                     SingleLinePill(
                         text = label,
                         containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-                        contentColor = if (selected) Color.White else palette.ink,
+                        contentColor = if (selected) palette.onAccent else palette.ink,
                         borderColor = if (selected) palette.cinnabar else palette.lineStrong,
                         onClick = { onSelectPagination(mode) },
+                        selected = selected,
                     )
                 }
             }
@@ -425,7 +430,7 @@ private fun ReaderSheetFrame(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "关闭面板",
@@ -481,7 +486,7 @@ private fun TypoSliderRow(
             text = label,
             color = palette.ink2,
             fontSize = 10.5.sp,
-            modifier = Modifier.width(34.dp),
+            modifier = Modifier.widthIn(min = 38.dp),
             maxLines = 1,
             softWrap = false,
         )
@@ -537,7 +542,7 @@ private fun StepButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
             .semantics { contentDescription = description },
     ) {
         Text(
@@ -587,7 +592,7 @@ private fun FontPill(
     SingleLinePill(
         text = registered.displayName,
         containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-        contentColor = if (selected) Color.White else palette.ink,
+        contentColor = if (selected) palette.onAccent else palette.ink,
         borderColor = if (selected) palette.cinnabar else palette.lineStrong,
         onClick = onClick,
     )

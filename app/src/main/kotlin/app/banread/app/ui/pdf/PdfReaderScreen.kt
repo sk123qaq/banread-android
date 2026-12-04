@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -101,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import app.banread.app.reader.computeNormalizedCropRect
 import app.banread.app.reader.cropBitmapRegionToPng
 import app.banread.app.ui.components.ClickableBlockMarkdownText
+import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
@@ -672,10 +675,12 @@ private fun PdfMiniChrome(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SingleLinePill(
-                text = if (state.cropModeEnabled) "退出框选" else "✦ 框选图问",
+                text = if (state.cropModeEnabled) "退出框选" else "框选图问",
                 containerColor = if (state.cropModeEnabled) palette.cinnabar else palette.surface,
                 contentColor = if (state.cropModeEnabled) MaterialTheme.colorScheme.onPrimary else palette.cinnabar,
                 borderColor = palette.cinnabar,
+                leadingIcon = if (state.cropModeEnabled) null else BanReadIcons.Sparkles,
+                selected = state.cropModeEnabled,
                 onClick = viewModel::toggleCropMode,
             )
             val zoom = state.viewportState.zoomScale
@@ -862,10 +867,12 @@ private fun PdfHud(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 SingleLinePill(
-                    text = if (state.viewportState.autoCropEnabled) "✓ 自动裁白边" else "自动裁白边",
+                    text = "自动裁白边",
                     containerColor = if (state.viewportState.autoCropEnabled) palette.pineSoft else palette.surface,
                     contentColor = if (state.viewportState.autoCropEnabled) palette.pine else palette.ink2,
                     borderColor = if (state.viewportState.autoCropEnabled) palette.pine else palette.lineStrong,
+                    leadingIcon = if (state.viewportState.autoCropEnabled) Icons.Filled.Check else null,
+                    selected = state.viewportState.autoCropEnabled,
                     onClick = viewModel::toggleAutoCrop,
                 )
                 SingleLinePill(
@@ -877,6 +884,7 @@ private fun PdfHud(
                         palette.ink2
                     },
                     borderColor = if (state.viewportState.invertColors) palette.cinnabar else palette.lineStrong,
+                    selected = state.viewportState.invertColors,
                     onClick = viewModel::toggleInvertColors,
                 )
                 SingleLinePill(
@@ -887,10 +895,12 @@ private fun PdfHud(
                     onClick = viewModel::openThemeSheet,
                 )
                 SingleLinePill(
-                    text = "✦ 框选图问",
+                    text = "框选图问",
                     containerColor = palette.surface,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
+                    selected = false,
                     onClick = viewModel::toggleCropMode,
                 )
                 if (state.viewportState.zoomScale > 1.05f) {
@@ -1389,7 +1399,12 @@ private fun ScannedCropPromptDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1422,7 +1437,14 @@ private fun ScannedCropPromptDialog(
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
             ) {
-                Text("✦ 发送图问")
+                Icon(
+                    imageVector = BanReadIcons.Sparkles,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("发送图问")
             }
         },
         dismissButton = {

@@ -24,10 +24,17 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -144,7 +151,7 @@ fun BookshelfScreen(
                     )
                     IconButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Settings,
@@ -168,7 +175,8 @@ fun BookshelfScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         ) {
             SearchBarField(
                 query = state.searchQuery,
@@ -187,9 +195,10 @@ fun BookshelfScreen(
                     SingleLinePill(
                         text = "全部",
                         containerColor = if (selected) palette.cinnabar else palette.surface,
-                        contentColor = if (selected) Color.White else palette.ink,
+                        contentColor = if (selected) palette.onAccent else palette.ink,
                         borderColor = if (selected) palette.cinnabar else palette.lineStrong,
                         onClick = { viewModel.selectProfileFilter(null) },
+                        selected = selected,
                     )
                 }
                 items(state.profiles, key = { it.readType.raw }) { profile ->
@@ -197,9 +206,10 @@ fun BookshelfScreen(
                     SingleLinePill(
                         text = profile.name,
                         containerColor = if (selected) palette.cinnabar else palette.surface,
-                        contentColor = if (selected) Color.White else palette.ink,
+                        contentColor = if (selected) palette.onAccent else palette.ink,
                         borderColor = if (selected) palette.cinnabar else palette.lineStrong,
                         onClick = { viewModel.selectProfileFilter(profile.readType) },
+                        selected = selected,
                     )
                 }
             }
@@ -301,7 +311,7 @@ fun BookshelfScreen(
                     onClick = viewModel::confirmDeleteWork,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.danger,
-                        contentColor = Color.White,
+                        contentColor = palette.onDanger,
                     ),
                 ) {
                     Text("确认删除")
@@ -324,7 +334,7 @@ private fun SearchBarField(
 ) {
     val palette = BanReadTheme.palette
     Surface(
-        modifier = modifier.height(38.dp),
+        modifier = modifier.defaultMinSize(minHeight = 44.dp),
         color = palette.surface,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
@@ -332,8 +342,9 @@ private fun SearchBarField(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 44.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -371,7 +382,7 @@ private fun SearchBarField(
             if (query.isNotEmpty()) {
                 IconButton(
                     onClick = { onQueryChange("") },
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
@@ -461,7 +472,7 @@ private fun BookshelfCoverCard(
                 }
                 IconButton(
                     onClick = onRequestDelete,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Delete,
@@ -650,7 +661,7 @@ private fun EmptyBookshelfPlaceholder(
                     onClick = onImportClick,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.cinnabar,
-                        contentColor = Color.White,
+                        contentColor = palette.onAccent,
                     ),
                 ) {
                     Text("+ 导入本地图书")

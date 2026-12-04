@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -38,6 +40,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,13 +83,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.banread.app.ui.components.BanReadSurfaceCard
+import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.RemoteCursorBannerCard
 import app.banread.app.ui.components.SingleLinePill
@@ -125,6 +137,10 @@ fun ReflowReaderScreen(
         viewModel.dismissSheet()
     }
     val palette = BanReadTheme.palette
+    val systemFontScale = LocalConfiguration.current.fontScale
+    LaunchedEffect(systemFontScale) {
+        viewModel.updateSystemFontScale(systemFontScale)
+    }
     val activeOrdinal = state.sessionState.currentCursor?.ordinal
     LaunchedEffect(activeOrdinal) {
         if (activeOrdinal != null) onReaderChapterChanged(activeOrdinal)
@@ -196,6 +212,7 @@ fun ReflowReaderScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .padding(top = 28.dp, bottom = 32.dp),
             factory = { ctx ->
                 val webView = foliateWebAdapter.acquireWebView(ctx)
@@ -245,6 +262,7 @@ fun ReflowReaderScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .padding(start = 14.dp, end = 14.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -275,6 +293,7 @@ fun ReflowReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .padding(start = 14.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -287,7 +306,7 @@ fun ReflowReaderScreen(
                 ) {
                     Text(
                         text = "↩ 返回原阅读处",
-                        color = Color.White,
+                        color = palette.onPine,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -310,7 +329,7 @@ fun ReflowReaderScreen(
                 ) {
                     Text(
                         text = "↩ 返回伴读图谱",
-                        color = Color.White,
+                        color = palette.onIndigo,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -412,6 +431,7 @@ fun ReflowReaderScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 12.dp, vertical = 56.dp),
             )
         }
@@ -551,6 +571,7 @@ fun ReflowReaderScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .padding(bottom = if (state.hudVisible) 118.dp else 44.dp),
         )
 
@@ -591,10 +612,15 @@ private fun CompanionPill(
         hasUnreadDone -> palette.pine
         else -> palette.cinnabar
     }
+    val fabFg = when {
+        runningCount > 0 -> palette.onIndigo
+        hasUnreadDone -> palette.onPine
+        else -> palette.onAccent
+    }
     val fabText = when {
-        runningCount > 0 -> "✦ 伴读 $runningCount"
-        hasUnreadDone -> "✦ 已生成"
-        else -> "✦ 伴读"
+        runningCount > 0 -> "伴读生成中 ($runningCount)"
+        hasUnreadDone -> "已生成 · 查看"
+        else -> "伴读"
     }
     Surface(
         modifier = Modifier.clickable(onClick = onClick),
@@ -610,14 +636,21 @@ private fun CompanionPill(
         ) {
             if (runningCount > 0 && !palette.isEink) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(10.dp),
-                    strokeWidth = 1.6.dp,
-                    color = Color.White,
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.8.dp,
+                    color = fabFg,
+                )
+            } else {
+                Icon(
+                    imageVector = BanReadIcons.Sparkles,
+                    contentDescription = null,
+                    tint = fabFg,
+                    modifier = Modifier.size(14.dp),
                 )
             }
             Text(
                 text = fabText,
-                color = Color.White,
+                color = fabFg,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -686,7 +719,7 @@ private fun ReaderErrorCard(
                     onClick = onRetry,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.cinnabar,
-                        contentColor = Color.White,
+                        contentColor = palette.onAccent,
                     ),
                 ) {
                     Text("重试")
@@ -714,7 +747,11 @@ private fun ReaderTopHud(
         color = palette.surface.copy(alpha = 0.96f),
         shadowElevation = if (palette.isEink) 0.dp else 3.dp,
     ) {
-        Column(modifier = Modifier.statusBarsPadding()) {
+        Column(
+            modifier = Modifier
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -722,7 +759,7 @@ private fun ReaderTopHud(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回目录",
@@ -816,6 +853,7 @@ private fun ReaderBottomHud(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -836,7 +874,7 @@ private fun ReaderBottomHud(
                     onClick = onToggleTheme,
                 )
                 CompactActionButton(
-                    label = "✦ 伴读",
+                    label = "伴读",
                     primary = true,
                     onClick = onOpenCompanion,
                 )
@@ -961,13 +999,13 @@ private fun SelectionFloatingActionBar(
                         SingleLinePill(
                             text = label,
                             containerColor = if (style == selectedStyle) palette.cinnabar else palette.surfaceSubtle,
-                            contentColor = if (style == selectedStyle) Color.White else palette.ink,
+                            contentColor = if (style == selectedStyle) palette.onAccent else palette.ink,
                             borderColor = if (style == selectedStyle) palette.cinnabar else palette.lineStrong,
                             onClick = { onSelectStyle(style) },
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "取消划词",
@@ -1003,38 +1041,43 @@ private fun SelectionFloatingActionBar(
             ) {
                 SingleLinePill(text = "笔记", onClick = onNoteClick)
                 SingleLinePill(
-                    text = "✦ 细读",
+                    text = "细读",
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("critique")) },
                 )
                 SingleLinePill(
-                    text = "✦ 解释",
+                    text = "解释",
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("explain")) },
                 )
                 SingleLinePill(
-                    text = "✦ 翻译",
+                    text = "翻译",
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("translate")) },
                 )
                 SingleLinePill(
-                    text = "✦ 图解",
+                    text = "图解",
                     containerColor = palette.cinnabarSoft,
                     contentColor = palette.cinnabar,
                     borderColor = palette.cinnabar,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("diagram")) },
                 )
                 SingleLinePill(
-                    text = "✦ 追问",
+                    text = "追问",
                     containerColor = palette.indigo,
-                    contentColor = Color.White,
+                    contentColor = palette.onIndigo,
                     borderColor = palette.indigo,
+                    leadingIcon = BanReadIcons.Sparkles,
                     onClick = { onAiAction(ToolId("ask")) },
                 )
                 SingleLinePill(text = "复制", onClick = onCopyClick)
@@ -1081,7 +1124,7 @@ private fun FootnotePopoverCard(
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.5.sp,
             )
-            IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "关闭脚注",
@@ -1122,7 +1165,7 @@ private fun FootnotePopoverCard(
                 modifier = Modifier.weight(1f),
             )
             CompactActionButton(
-                label = "✦ AI 延伸解释",
+                label = "AI 延伸解释",
                 primary = true,
                 onClick = onAskAi,
                 modifier = Modifier.weight(1f),
@@ -1147,7 +1190,10 @@ private fun SelectionNoteDialog(
         containerColor = palette.surface,
         title = { Text(title, color = palette.ink, style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = "摘录：“${excerpt.take(80)}${if (excerpt.length > 80) "…" else ""}”",
                     color = palette.ink3,
@@ -1168,7 +1214,7 @@ private fun SelectionNoteDialog(
                 enabled = allowBlank || noteText.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.cinnabar,
-                    contentColor = Color.White,
+                    contentColor = palette.onAccent,
                 ),
             ) {
                 Text("保存")

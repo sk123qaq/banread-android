@@ -10,6 +10,7 @@ robolectric = "4.14.1"
 androidxTestCore = "1.6.1"
 composeBom = "2024.11.00"
 activityCompose = "1.9.3"
+androidxSplashscreen = "1.0.1"
 lifecycle = "2.8.7"
 room = "2.6.1"
 okhttp = "4.12.0"
@@ -35,6 +36,7 @@ androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTes
 
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "androidxSplashscreen" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }

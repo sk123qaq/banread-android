@@ -1,5 +1,7 @@
 package app.banread.app.ui.settings
 
+import androidx.compose.foundation.layout.imePadding
+import app.banread.app.ui.theme.contrastOnColor
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,6 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,13 +32,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.banReadCenteredContent
+import app.banread.app.ui.components.BanReadCenteredLazyColumn
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,6 +63,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -67,11 +89,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal enum class TransferHubTab(val label: String, val glyph: String) {
-    SCAN("扫码", "⊞"),
-    QR("二维码", "▣"),
-    LINK("链接", "↗"),
-    OFFLINE("离线", "↓"),
+internal enum class TransferHubTab(val label: String, val icon: ImageVector) {
+    SCAN("扫码", BanReadIcons.QrScan),
+    QR("二维码", BanReadIcons.QrCode),
+    LINK("链接", BanReadIcons.LinkArrow),
+    OFFLINE("离线", BanReadIcons.Download),
 }
 
 private data class MultiBookSummary(
@@ -226,7 +248,9 @@ internal fun TransferHubContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
             modifier = Modifier
@@ -241,7 +265,11 @@ internal fun TransferHubContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelectTab(tab) },
+                        .clickable { onSelectTab(tab) }
+                        .semantics {
+                            this.role = Role.Tab
+                            this.selected = selected
+                        },
                     color = if (selected) palette.surface else Color.Transparent,
                     shape = RoundedCornerShape(10.dp),
                     shadowElevation = if (selected && !palette.isEink) 1.dp else 0.dp,
@@ -251,11 +279,11 @@ internal fun TransferHubContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = tab.glyph,
-                            color = if (selected) palette.cinnabar else palette.ink3,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = if (selected) palette.cinnabar else palette.ink3,
+                            modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = tab.label,
@@ -297,7 +325,7 @@ internal fun TransferHubContent(
                     ) {
                         Text(
                             text = receiveState.errorMessage,
-                            color = Color.White,
+                            color = palette.onDanger,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         )
@@ -317,7 +345,10 @@ internal fun TransferHubContent(
                             onParseReceive(null)
                         },
                         onClose = { showManualPaste = false },
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth(),
                     )
                 }
 
@@ -329,6 +360,8 @@ internal fun TransferHubContent(
                         onDismiss = onClearReceivePreview,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .widthIn(max = 640.dp)
+                            .fillMaxWidth()
                             .padding(12.dp),
                     )
                 }
@@ -337,7 +370,7 @@ internal fun TransferHubContent(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .banReadCenteredContent()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -424,7 +457,8 @@ internal fun ShareBookPickerPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
     ) {
         Row(
             modifier = Modifier
@@ -468,7 +502,7 @@ internal fun ShareBookPickerPage(
                 Text("书架暂无可分享书籍", color = palette.ink3, fontSize = 13.sp)
             }
         } else {
-            LazyColumn(
+            BanReadCenteredLazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -522,7 +556,7 @@ internal fun ShareBookPickerPage(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (sel.selected) {
-                                        Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Icon(Icons.Filled.Check, contentDescription = null, tint = palette.onAccent, modifier = Modifier.size(13.dp))
                                     }
                                 }
                                 Box(
@@ -534,7 +568,7 @@ internal fun ShareBookPickerPage(
                                 ) {
                                     Text(
                                         text = book.title.take(1).ifBlank { "书" },
-                                        color = Color.White,
+                                        color = contrastOnColor(parseHexColorOrFallback(book.clothColor)),
                                         fontFamily = FontFamily.Serif,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
@@ -591,7 +625,7 @@ internal fun ShareBookPickerPage(
                                     ) {
                                         Text(
                                             text = "整书+资料",
-                                            color = if (isFull) Color.White else palette.ink3,
+                                            color = if (isFull) palette.onAccent else palette.ink3,
                                             fontSize = 10.5.sp,
                                             fontWeight = if (isFull) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1,
@@ -610,11 +644,14 @@ internal fun ShareBookPickerPage(
             color = palette.surface,
             shadowElevation = 0.dp,
         ) {
-            Column(modifier = Modifier.navigationBarsPadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding().imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .banReadCenteredContent()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -685,7 +722,7 @@ private fun BookSummarySelectorCard(
                         ) {
                             Text(
                                 text = b.title.take(1).ifBlank { "书" },
-                                color = Color.White,
+                                color = contrastOnColor(parseHexColorOrFallback(b.clothColor)),
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.5.sp,
@@ -716,7 +753,7 @@ private fun BookSummarySelectorCard(
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "选书 ›",
+                text = "选书",
                 color = palette.cinnabar,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -839,7 +876,7 @@ private fun WebDavTransferCard(
                 )
             }
             SingleLinePill(
-                text = if (configured) "切换 ›" else "配置 ›",
+                text = if (configured) "切换" else "配置",
                 containerColor = palette.surfaceSubtle,
                 contentColor = palette.cinnabar,
                 borderColor = palette.line,
@@ -1154,7 +1191,7 @@ private fun OfflineShareTabBody(
         if (summary.selectedBooks.size > 5) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "等共 ${summary.selectedBooks.size} 本 · 点击调整 ›",
+                text = "等共 ${summary.selectedBooks.size} 本 · 点击调整",
                 color = palette.ink3,
                 fontSize = 11.5.sp,
                 modifier = Modifier.clickable(onClick = onOpenBookPicker),
@@ -1201,6 +1238,7 @@ private fun ManualReceiveOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1210,12 +1248,17 @@ private fun ManualReceiveOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("粘贴链接或选择离线包", color = palette.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text(
-                    text = "✕",
-                    color = palette.ink3,
-                    fontSize = 15.sp,
-                    modifier = Modifier.clickable(onClick = onClose).padding(4.dp),
-                )
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "关闭",
+                        tint = palette.ink3,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
             OutlinedTextField(
                 value = state.linkOrUriInput,
@@ -1284,12 +1327,17 @@ private fun ScanImportConfirmCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = "✕",
-                    color = palette.ink3,
-                    fontSize = 14.sp,
-                    modifier = Modifier.clickable(onClick = onDismiss).padding(4.dp),
-                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "关闭",
+                        tint = palette.ink3,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
             Text(
                 text = if (preview.matchedLocalWorkId != null) {

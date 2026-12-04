@@ -33,6 +33,7 @@ import app.banread.reader.PaginationMode
 import app.banread.reader.ReaderTapZone
 import app.banread.reader.RegisteredFont
 import app.banread.reader.TextSelectionEvent
+import app.banread.app.ui.common.userFacingErrorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -293,7 +294,7 @@ class ReflowReaderViewModel(
                     loadState = ReaderLoadState.ERROR,
                     loadErrorMessage = e.message ?: "无法打开阅读界面",
                     bookTitle = outline?.title.orEmpty(),
-                    statusBanner = e.message ?: "无法打开阅读界面",
+                    statusBanner = userFacingErrorText(e, "无法打开阅读界面"),
                 )
                 return
             }
@@ -701,6 +702,17 @@ class ReflowReaderViewModel(
         _uiState.value = _uiState.value.copy(statusBanner = message)
     }
 
+    fun updateSystemFontScale(fontScale: Float) {
+        viewModelScope.launch {
+            try {
+                readerEngine.applySystemFontScale(fontScale)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun reconcileRemoteProgress() {
         val coord = syncCoordinator ?: return
         viewModelScope.launch {
@@ -925,7 +937,7 @@ class ReflowReaderViewModel(
                 },
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(
-                        statusBanner = "字体导入失败：${err.message ?: "无效字体文件"}",
+                        statusBanner = "字体导入失败：${userFacingErrorText(err, "无效字体文件")}",
                     )
                 },
             )

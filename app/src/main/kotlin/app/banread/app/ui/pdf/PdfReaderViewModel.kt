@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.banread.app.data.AppPreferencesPort
+import app.banread.app.ui.common.userFacingErrorText
 import app.banread.app.reader.PdfSurfaceController
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
@@ -534,7 +535,7 @@ class PdfReaderViewModel(
                     },
                     onFailure = { err ->
                         _uiState.value = _uiState.value.copy(
-                            statusBanner = err.message ?: "该 PDF 尚未准备流式重排文本资产",
+                            statusBanner = userFacingErrorText(err, "该 PDF 尚未准备流式重排文本资产"),
                         )
                     },
                 )

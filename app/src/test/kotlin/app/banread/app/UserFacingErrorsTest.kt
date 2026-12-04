@@ -1,5 +1,7 @@
 package app.banread.app
 
+import app.banread.app.ui.common.userFacingErrorText as commonUserFacingErrorText
+import app.banread.app.ui.common.userFacingFailureText
 import app.banread.app.ui.settings.friendlyConflictText
 import app.banread.app.ui.settings.userFacingErrorText
 import app.banread.model.AppFailure
@@ -9,6 +11,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.FileNotFoundException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 class UserFacingErrorsTest {
 
@@ -64,6 +71,21 @@ class UserFacingErrorsTest {
     }
 
     @Test
+    fun `provider auth failures that really mean no model configured map to settings guidance`() {
+        val noModel = AppFailure.ProviderAuthOrQuota(
+            providerId = "deepseek",
+            httpCode = 400,
+            message = "No LLM provider configured",
+        )
+
+        val text = userFacingFailureText(noModel, "网络不可达")
+
+        assertEquals("尚未配置 AI 模型，请先前往「设置 → AI 模型」添加", text)
+        assertFalse(text.contains("No LLM provider configured"))
+        assertEquals(text, userFacingErrorText(AppFailureException(noModel), "网络不可达"))
+    }
+
+    @Test
     fun `unknown throwables and blank messages fall back to natural text`() {
         assertEquals("网络不可达", userFacingErrorText(RuntimeException("  "), "网络不可达"))
         assertEquals(
@@ -78,6 +100,24 @@ class UserFacingErrorsTest {
             "Bucket 不能为空",
             app.banread.app.ui.settings.unwrapFailureText("NetworkOrSyncConflict(message=Bucket 不能为空)"),
         )
+    }
+
+    @Test
+    fun `network exception messages are localized without leaking java class names`() {
+        val cases = listOf(
+            UnknownHostException("api.example.invalid") to "无法解析服务器地址",
+            SocketTimeoutException("timeout") to "连接超时",
+            ConnectException("failed to connect") to "无法连接到目标服务",
+            SSLException("handshake failed") to "安全连接",
+            FileNotFoundException("/sdcard/book.epub") to "找不到本地文件",
+            SecurityException("permission denied") to "缺少文件或系统访问权限",
+        )
+        for ((error, expectedFragment) in cases) {
+            val text = commonUserFacingErrorText(error, "操作失败")
+            assertTrue("$error -> $text", text.contains(expectedFragment))
+            assertFalse("$error -> $text", text.contains("java."))
+            assertFalse("$error -> $text", text.contains("Exception"))
+        }
     }
 
     @Test

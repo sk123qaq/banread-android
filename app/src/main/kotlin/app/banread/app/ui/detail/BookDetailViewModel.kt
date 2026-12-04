@@ -17,6 +17,7 @@ import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
+import app.banread.app.ui.common.userFacingErrorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,7 +88,7 @@ class BookDetailViewModel(
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    errorMessage = err.message ?: "无法加载书籍目录",
+                    errorMessage = userFacingErrorText(err, "无法加载书籍目录"),
                 )
             }
         }
@@ -130,7 +131,7 @@ class BookDetailViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = e.message ?: "无法打开阅读界面")
+                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(e, "无法打开阅读界面"))
             }
         }
     }
@@ -171,7 +172,7 @@ class BookDetailViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = e.message ?: "无法打开阅读界面")
+                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(e, "无法打开阅读界面"))
             }
         }
     }

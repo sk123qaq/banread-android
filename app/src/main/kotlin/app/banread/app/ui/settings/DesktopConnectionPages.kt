@@ -1,9 +1,14 @@
 package app.banread.app.ui.settings
 
+import androidx.compose.foundation.layout.imePadding
+import app.banread.app.ui.theme.contrastOnColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.BanReadCenteredLazyColumn
+import app.banread.app.ui.components.banReadCenteredContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +24,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.BanReadSurfaceCard
@@ -77,10 +88,12 @@ internal fun DesktopConnectionHomePage(
     val catalogCount = panel.catalogBooks.size
     val cachedCount = panel.catalogBooks.count { it.hasCompanionCache }
 
-    LazyColumn(
+    BanReadCenteredLazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .imePadding(),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -106,7 +119,7 @@ internal fun DesktopConnectionHomePage(
                                     .background(palette.cinnabarSoft),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("⊞", color = palette.cinnabar, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Icon(BanReadIcons.MatrixGrid, contentDescription = null, tint = palette.cinnabar, modifier = Modifier.size(16.dp))
                             }
                             Text(
                                 text = "扫描桌面二维码",
@@ -115,7 +128,7 @@ internal fun DesktopConnectionHomePage(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
-                        Text("›", color = palette.cinnabar, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Icon(BanReadIcons.ChevronRight, contentDescription = null, tint = palette.cinnabar, modifier = Modifier.size(16.dp))
                     }
                     HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                     Row(
@@ -216,7 +229,8 @@ internal fun DesktopConnectionHomePage(
             item(key = "desktop_nav_list") {
                 BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
                     DesktopNavRow(
-                        glyph = "↓",
+                        glyph = "",
+                        icon = BanReadIcons.Download,
                         glyphBg = palette.cinnabarSoft,
                         glyphTint = palette.cinnabar,
                         title = "拉取新书",
@@ -227,7 +241,8 @@ internal fun DesktopConnectionHomePage(
                     )
                     HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                     DesktopNavRow(
-                        glyph = "▤",
+                        glyph = "",
+                        icon = BanReadIcons.ListBullet,
                         glyphBg = palette.surfaceSubtle,
                         glyphTint = palette.ink2,
                         title = "桌面书目",
@@ -236,7 +251,8 @@ internal fun DesktopConnectionHomePage(
                     )
                     HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                     DesktopNavRow(
-                        glyph = "◎",
+                        glyph = "",
+                        icon = BanReadIcons.ShieldAudit,
                         glyphBg = palette.surfaceSubtle,
                         glyphTint = palette.ink2,
                         title = "连接诊断与配对",
@@ -302,6 +318,7 @@ private fun DesktopMetricTile(
 @Composable
 private fun DesktopNavRow(
     glyph: String,
+    icon: ImageVector? = null,
     glyphBg: Color,
     glyphTint: Color,
     title: String,
@@ -331,7 +348,11 @@ private fun DesktopNavRow(
                     .background(glyphBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(glyph, color = glyphTint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = glyphTint, modifier = Modifier.size(15.dp))
+                } else {
+                    Text(glyph, color = glyphTint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
             }
             Text(
                 text = title,
@@ -351,7 +372,7 @@ private fun DesktopNavRow(
                 ) {
                     Text(
                         text = badge,
-                        color = if (badgePrimary) Color.White else palette.ink2,
+                        color = if (badgePrimary) palette.onAccent else palette.ink2,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -365,7 +386,7 @@ private fun DesktopNavRow(
                     fontSize = 12.sp,
                 )
             }
-            Text("›", color = palette.ink3, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Icon(BanReadIcons.ChevronRight, contentDescription = null, tint = palette.ink3, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -423,11 +444,14 @@ internal fun DesktopCatalogPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .banReadCenteredContent()
                 .background(palette.paper)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -480,7 +504,7 @@ internal fun DesktopCatalogPage(
                 ) {
                     val tabs = listOf(
                         Triple(DesktopCatalogFilterTab.ALL, "全部 ${searchedBooks.size}", panel.catalogFilterTab == DesktopCatalogFilterTab.ALL),
-                        Triple(DesktopCatalogFilterTab.WITH_CACHE, "✦ 伴读 $cacheCount", panel.catalogFilterTab == DesktopCatalogFilterTab.WITH_CACHE),
+                        Triple(DesktopCatalogFilterTab.WITH_CACHE, "伴读 $cacheCount", panel.catalogFilterTab == DesktopCatalogFilterTab.WITH_CACHE),
                         Triple(DesktopCatalogFilterTab.UNPULLED, "未拉取 $unpulledCount", panel.catalogFilterTab == DesktopCatalogFilterTab.UNPULLED),
                     )
                     tabs.forEach { (tab, label, active) ->
@@ -513,7 +537,8 @@ internal fun DesktopCatalogPage(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SingleLinePill(
-                        text = "✓ 全选",
+                        text = "全选",
+                        leadingIcon = Icons.Filled.Check,
                         containerColor = if (allVisibleSelected) palette.cinnabarSoft else palette.surface,
                         contentColor = if (allVisibleSelected) palette.cinnabar else if (visibleIds.isEmpty()) palette.ink3 else palette.ink,
                         borderColor = if (allVisibleSelected) palette.cinnabar else palette.lineStrong,
@@ -564,7 +589,7 @@ internal fun DesktopCatalogPage(
                 )
             }
         } else {
-            LazyColumn(
+            BanReadCenteredLazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -591,11 +616,14 @@ internal fun DesktopCatalogPage(
             color = palette.surface,
             shadowElevation = 0.dp,
         ) {
-            Column(modifier = Modifier.navigationBarsPadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding().imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .banReadCenteredContent()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -665,7 +693,7 @@ private fun CatalogBookRow(
                 contentAlignment = Alignment.Center,
             ) {
                 if (selected) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = palette.onAccent, modifier = Modifier.size(13.dp))
                 }
             }
 
@@ -678,7 +706,7 @@ private fun CatalogBookRow(
             ) {
                 Text(
                     text = book.title.take(1).ifBlank { "书" },
-                    color = Color.White,
+                    color = contrastOnColor(parseHexColorOrFallback(book.clothColor)),
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -700,7 +728,7 @@ private fun CatalogBookRow(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (book.hasCompanionCache) {
-                        Text("✦", color = palette.pine, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Icon(BanReadIcons.Sparkles, contentDescription = "含伴读", tint = palette.pine, modifier = Modifier.size(12.dp))
                     }
                 }
                 Text(
@@ -729,7 +757,7 @@ private fun CatalogBookRow(
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text("↓", color = palette.cinnabar, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Icon(BanReadIcons.Download, contentDescription = null, tint = palette.cinnabar, modifier = Modifier.size(13.dp))
                     }
                 }
             }
@@ -754,12 +782,15 @@ internal fun DesktopPullOutboxPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .banReadCenteredContent()
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -840,7 +871,7 @@ internal fun DesktopPullOutboxPage(
                                     ) {
                                         Text(
                                             text = (meta?.title ?: ticket.uid.raw).take(1),
-                                            color = Color.White,
+                                            color = contrastOnColor(parseHexColorOrFallback(meta?.clothColor)),
                                             fontFamily = FontFamily.Serif,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.sp,
@@ -856,7 +887,7 @@ internal fun DesktopPullOutboxPage(
                                     )
                                 }
                                 if (ticket.includeCache) {
-                                    Text("✦ 含伴读", color = palette.pine, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("含伴读", color = palette.pine, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -899,9 +930,12 @@ internal fun DesktopPullOutboxPage(
         }
 
         Surface(color = palette.surface, shadowElevation = 0.dp) {
-            Column(modifier = Modifier.navigationBarsPadding()) {
+            Column(
+                modifier = Modifier.navigationBarsPadding().imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Box(modifier = Modifier.banReadCenteredContent().padding(horizontal = 14.dp, vertical = 10.dp)) {
                     CompactActionButton(
                         label = if (panel.isPullingBundles) "入架中…" else "一键入架 (${panel.outboxTickets.size})",
                         primary = true,
@@ -938,11 +972,14 @@ internal fun DesktopHealthAndPairPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
+                .banReadCenteredContent()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             color = palette.surfaceSubtle,
             shape = RoundedCornerShape(10.dp),
@@ -1013,7 +1050,7 @@ internal fun DesktopHealthAndPairPage(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .banReadCenteredContent()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

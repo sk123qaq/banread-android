@@ -1,0 +1,13 @@
+<resources>
+    <style name="Theme.BanRead" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">#131720</item>
+    </style>
+
+    <style name="Theme.BanRead.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#131720</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_seal</item>
+        <item name="postSplashScreenTheme">@style/Theme.BanRead</item>
+    </style>
+</resources>

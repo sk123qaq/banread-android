@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import app.banread.app.ui.components.BanReadIcons
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,6 +90,7 @@ import app.banread.model.BlockId
 import app.banread.model.ExtItem
 import app.banread.model.Provenance
 import app.banread.model.ToolId
+import app.banread.app.ui.common.userFacingFailureText
 
 @Composable
 fun CompanionSheetOverlay(
@@ -357,7 +362,7 @@ private fun CompanionDragHandleHeader(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "▾",
+                        text = "视角",
                         color = palette.ink3,
                         fontSize = 11.sp,
                     )
@@ -416,7 +421,7 @@ private fun CompanionDragHandleHeader(
                         }
                     }
                 }
-                IconButton(onClick = onCloseClick, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onCloseClick, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "收起伴读抽屉",
@@ -467,7 +472,7 @@ private fun CompanionSelectionBanner(
                 val primaryBlock = state.selectedBlockIds.firstOrNull()
                 if (primaryBlock != null) {
                     SingleLinePill(
-                        text = "↗ 定位原文",
+                        text = "定位原文",
                         containerColor = palette.surface,
                         contentColor = palette.indigo,
                         borderColor = palette.indigo,
@@ -560,12 +565,11 @@ private fun CompanionToolMatrix(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    text = toolGlyph(tool.toolId.raw),
-                                    color = if (selected) fgColor else if (isReady) palette.pine else palette.ink2,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
+                                Icon(
+                                    imageVector = toolIcon(tool.toolId.raw),
+                                    contentDescription = null,
+                                    tint = if (selected) fgColor else if (isReady) palette.pine else palette.ink2,
+                                    modifier = Modifier.size(17.dp),
                                 )
                                 Text(
                                     text = tool.label,
@@ -589,18 +593,19 @@ private fun CompanionToolMatrix(
     }
 }
 
-private fun toolGlyph(toolId: String): String = when (toolId) {
-    "chapter_map" -> "◎"
-    "causal_loop", "historical_causality", "system_flow", "flow_swimlane" -> "↻"
-    "concept_matrix", "element_matrix", "quadrant_matrix", "term_contrast" -> "⊞"
-    "metric_chart", "sensitivity_chart", "tension_curve", "parallel_timeline" -> "∿"
-    "relation_graph", "power_hierarchy", "lineage_dag", "derivation_dag", "argument_map", "decision_tree" -> "❖"
-    "spatial_route" -> "⌖"
-    "method_audit", "boundary_check", "counterexample_lab", "critique" -> "⌕"
-    "actor_incentives", "sparring_dossier", "compare_context" -> "⚖"
-    "checklist", "historical_dossier", "concept_glossary", "craft_notes" -> "≡"
-    "explain", "translate", "ask" -> "✦"
-    else -> "◇"
+private fun toolIcon(toolId: String): ImageVector = when (toolId) {
+    "chapter_map" -> BanReadIcons.ListBullet
+    "causal_loop", "historical_causality", "system_flow", "flow_swimlane" -> BanReadIcons.GraphNodes
+    "concept_matrix", "element_matrix", "quadrant_matrix", "term_contrast" -> BanReadIcons.MatrixGrid
+    "metric_chart", "sensitivity_chart", "tension_curve", "parallel_timeline" -> BanReadIcons.TrendChart
+    "relation_graph", "power_hierarchy", "lineage_dag", "derivation_dag", "argument_map", "decision_tree" ->
+        BanReadIcons.GraphNodes
+    "spatial_route" -> BanReadIcons.LinkArrow
+    "method_audit", "boundary_check", "counterexample_lab", "critique" -> BanReadIcons.ShieldAudit
+    "actor_incentives", "sparring_dossier", "compare_context" -> BanReadIcons.ShieldAudit
+    "checklist", "historical_dossier", "concept_glossary", "craft_notes" -> BanReadIcons.ListBullet
+    "explain", "translate", "ask" -> BanReadIcons.Sparkles
+    else -> BanReadIcons.ListBullet
 }
 
 @Composable
@@ -666,14 +671,7 @@ private fun CompanionStageBody(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = when (failure) {
-                            is AppFailure.ProviderAuthOrQuota -> failure.message
-                            is AppFailure.CapacityPreflightBlocked -> failure.reason
-                            is AppFailure.UnsupportedDrmOrFormat -> failure.reason
-                            is AppFailure.ScannedPdfNeedsOcr -> "扫描版 PDF 需先执行 OCR 或使用框选图问"
-                            is AppFailure.NetworkOrSyncConflict -> failure.message
-                            else -> failure.toString()
-                        },
+                        text = userFacingFailureText(failure, "伴读生成未完成，请重试"),
                         color = palette.ink2,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
@@ -768,11 +766,12 @@ private fun CompanionStageBody(
                     fontSize = 13.sp,
                 )
                 SingleLinePill(
-                    text = "✦ 重新生成",
+                    text = "重新生成",
                     containerColor = palette.cinnabar,
-                    contentColor = Color.White,
+                    contentColor = palette.onAccent,
                     borderColor = palette.cinnabar,
                     onClick = onRetryTool,
+                    leadingIcon = BanReadIcons.Sparkles,
                 )
             }
             if (state.streamingMarkdown.isNotBlank()) {
@@ -801,10 +800,11 @@ private fun CompanionStageBody(
                         .background(palette.surfaceSubtle),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = toolGlyph(state.activeToolId.raw),
-                        color = palette.ink2,
-                        fontSize = 18.sp,
+                    Icon(
+                        imageVector = toolIcon(state.activeToolId.raw),
+                        contentDescription = null,
+                        tint = palette.ink2,
+                        modifier = Modifier.size(21.dp),
                     )
                 }
                 Text(
@@ -822,13 +822,24 @@ private fun CompanionStageBody(
                         color = palette.cinnabar,
                         shape = RoundedCornerShape(999.dp),
                     ) {
-                        Text(
-                            text = "✦ 开始生成",
-                            color = Color.White,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                        Row(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = BanReadIcons.Sparkles,
+                                contentDescription = null,
+                                tint = palette.onAccent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "开始生成",
+                                color = palette.onAccent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                     if (state.selectedText.isNotBlank() && state.scopeChoice != CompanionScopeChoice.SELECTION) {
                         SingleLinePill(
@@ -1141,7 +1152,8 @@ private fun ExtItemRow(
                 ) {
                     item.blocks.forEach { bid ->
                         SingleLinePill(
-                            text = "↗ ${bid.value}",
+                            text = bid.value,
+                            leadingIcon = BanReadIcons.LinkArrow,
                             containerColor = palette.cinnabarSoft,
                             contentColor = palette.cinnabar,
                             borderColor = palette.cinnabar,
@@ -1233,15 +1245,16 @@ private fun CompanionQaInputBar(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp),
+                        .defaultMinSize(minHeight = 44.dp),
                     color = palette.paper,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, palette.line),
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp),
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (inputText.isEmpty()) {
@@ -1266,7 +1279,7 @@ private fun CompanionQaInputBar(
                 val canSend = inputText.isNotBlank()
                 Surface(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(44.dp)
                         .clickable(enabled = canSend) {
                             val q = inputText.trim()
                             if (q.isNotEmpty()) {

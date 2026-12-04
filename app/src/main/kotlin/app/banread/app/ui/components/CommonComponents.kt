@@ -15,12 +15,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,9 +58,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -92,6 +113,45 @@ fun formatProfileBadge(
     return profileName
 }
 
+/**
+ * Caps page content at a comfortable measure on tablets and landscape phones.
+ *
+ * The parent container must center its children (for example
+ * `Column(horizontalAlignment = Alignment.CenterHorizontally)`).
+ */
+fun Modifier.banReadCenteredContent(maxWidth: Dp = 640.dp): Modifier =
+    this.widthIn(max = maxWidth).fillMaxWidth()
+
+/**
+ * A [LazyColumn] whose viewport still spans the full width (so the side margins
+ * stay scrollable) while every item is centered inside a [maxWidth] column.
+ */
+@Composable
+fun BanReadCenteredLazyColumn(
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 640.dp,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: LazyListScope.() -> Unit,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val extraSide = ((this.maxWidth - maxWidth) / 2).coerceAtLeast(0.dp)
+        val layoutDirection = LocalLayoutDirection.current
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = contentPadding.calculateStartPadding(layoutDirection) + extraSide,
+                end = contentPadding.calculateEndPadding(layoutDirection) + extraSide,
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding(),
+            ),
+            verticalArrangement = verticalArrangement,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content,
+        )
+    }
+}
+
 @Composable
 fun BanReadSeal(
     size: Dp = 24.dp,
@@ -107,7 +167,7 @@ fun BanReadSeal(
     ) {
         Text(
             text = "伴",
-            color = Color.White,
+            color = palette.onAccent,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Bold,
             fontSize = (size.value * 0.56f).sp,
@@ -131,16 +191,20 @@ fun BanReadTopBar(
         color = palette.surface,
         shadowElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.statusBarsPadding()) {
+        Column(
+            modifier = Modifier
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .defaultMinSize(minHeight = 52.dp)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onBack, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "返回",
@@ -189,7 +253,8 @@ fun BanReadBottomNav(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(54.dp)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .defaultMinSize(minHeight = 56.dp)
                     .padding(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
@@ -226,40 +291,17 @@ private fun BottomNavItem(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (glyph != null) {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .border(
-                        width = if (selected) 1.5.dp else 1.dp,
-                        color = tint,
-                        shape = RoundedCornerShape(4.dp),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = glyph,
-                    color = tint,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        } else {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = if (glyph != null) BanReadIcons.Bookshelf else Icons.Filled.Settings,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,
@@ -308,28 +350,63 @@ fun SingleLinePill(
     contentColor: Color? = null,
     borderColor: Color? = null,
     onClick: (() -> Unit)? = null,
+    selected: Boolean? = null,
+    role: Role = Role.Button,
+    leadingIcon: ImageVector? = null,
 ) {
     val palette = BanReadTheme.palette
     val bg = containerColor ?: palette.surfaceSubtle
     val fg = contentColor ?: palette.ink2
     val border = borderColor ?: palette.line
     Surface(
-        modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clickable(role = role, onClick = onClick)
+                        .then(
+                            if (selected != null) {
+                                Modifier.semantics {
+                                    this.role = role
+                                    this.selected = selected
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                } else {
+                    Modifier
+                },
+            ),
         color = bg,
         shape = RoundedCornerShape(999.dp),
         border = BorderStroke(if (palette.isEink) 1.dp else 0.75.dp, border),
         shadowElevation = 0.dp,
     ) {
-        Text(
-            text = text,
-            color = fg,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Text(
+                text = text,
+                color = fg,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -416,7 +493,7 @@ fun PerspectivePickerDialog(
                                     SingleLinePill(
                                         text = label,
                                         containerColor = if (subSel) palette.cinnabar else palette.surfaceSubtle,
-                                        contentColor = if (subSel) Color.White else palette.ink,
+                                        contentColor = if (subSel) palette.onAccent else palette.ink,
                                         borderColor = if (subSel) palette.cinnabar else palette.lineStrong,
                                         onClick = { onSelect(profile.readType, key) },
                                     )
@@ -538,7 +615,8 @@ fun ClickableBlockMarkdownText(
                 ) {
                     blockRefs.forEach { bid ->
                         SingleLinePill(
-                            text = "↗ ${bid.value}",
+                            text = bid.value,
+                            leadingIcon = BanReadIcons.LinkArrow,
                             containerColor = palette.cinnabarSoft,
                             contentColor = palette.cinnabar,
                             borderColor = palette.cinnabar,
@@ -564,12 +642,12 @@ fun CompactActionButton(
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.height(34.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = modifier.defaultMinSize(minHeight = 40.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = palette.cinnabar,
-                contentColor = Color.White,
+                contentColor = palette.onAccent,
             ),
         ) {
             Text(text = label, fontSize = 12.sp, maxLines = 1, softWrap = false)
@@ -578,8 +656,8 @@ fun CompactActionButton(
         OutlinedButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.height(34.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = modifier.defaultMinSize(minHeight = 40.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             shape = RoundedCornerShape(8.dp),
             border = BorderStroke(1.dp, palette.lineStrong),
             colors = ButtonDefaults.outlinedButtonColors(
@@ -671,7 +749,7 @@ fun RemoteCursorBannerCard(
             SingleLinePill(
                 text = "跳转",
                 containerColor = palette.cinnabar,
-                contentColor = Color.White,
+                contentColor = palette.onAccent,
                 borderColor = palette.cinnabar,
                 onClick = onJump,
             )

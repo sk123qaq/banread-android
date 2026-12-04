@@ -127,7 +127,7 @@ fun ReaderTocDrawer(
                             ReaderTocTab.BOOKMARKS -> "书签 ${state.bookmarks.size}"
                         },
                         containerColor = if (active) palette.cinnabar else palette.surfaceSubtle,
-                        contentColor = if (active) Color.White else palette.ink,
+                        contentColor = if (active) palette.onAccent else palette.ink,
                         borderColor = if (active) palette.cinnabar else palette.lineStrong,
                         onClick = { onSelectTab(tab) },
                     )
@@ -512,7 +512,7 @@ fun AnnotationEditBar(
                         SingleLinePill(
                             text = label,
                             containerColor = if (style == activeStyle) palette.cinnabar else palette.surfaceSubtle,
-                            contentColor = if (style == activeStyle) Color.White else palette.ink,
+                            contentColor = if (style == activeStyle) palette.onAccent else palette.ink,
                             borderColor = if (style == activeStyle) palette.cinnabar else palette.lineStrong,
                             onClick = { onSelectStyle(style) },
                         )

@@ -13,7 +13,22 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import app.banread.app.ui.components.BanReadSeal
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Text
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.AnimatedContent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -144,6 +159,7 @@ class MainActivity : ComponentActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         appContainer = (application as BanReadApplication).container
@@ -386,15 +402,33 @@ private fun BanReadAppRoot(
         onDispose {}
     }
 
-    when (val route = currentRoute) {
+    val routePalette = BanReadTheme.palette
+    AnimatedContent(
+        targetState = currentRoute,
+        contentKey = { route ->
+            when (route) {
+                is BanReadRoute.ReflowReader -> "reflow|${route.workId.raw}"
+                is BanReadRoute.BookDetail -> "detail|${route.workId.raw}"
+                is BanReadRoute.PdfReader -> "pdf|${route.workId.raw}"
+                BanReadRoute.Bookshelf -> "bookshelf"
+                BanReadRoute.Settings -> "settings"
+            }
+        },
+        transitionSpec = {
+            if (routePalette.isEink) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                fadeIn(animationSpec = routePalette.tweenSpec()) togetherWith
+                    fadeOut(animationSpec = routePalette.tweenSpec())
+            }
+        },
+        label = "banread_route",
+    ) { route ->
+        when (route) {
         BanReadRoute.Bookshelf -> {
             val loadedDeps = bookshelfDeps
             if (loadedDeps == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(BanReadTheme.palette.paper),
-                )
+                BanReadWarmupPlaceholder()
             } else {
                 val (vault, registry) = loadedDeps
                 val bookshelfVm: BookshelfViewModel = viewModel(
@@ -422,11 +456,7 @@ private fun BanReadAppRoot(
         BanReadRoute.Settings -> {
             val loadedDeps = bookshelfDeps
             if (loadedDeps == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(BanReadTheme.palette.paper),
-                )
+                BanReadWarmupPlaceholder()
             } else {
                 val settingsVm: SettingsViewModel = viewModel(
                     key = "settings",
@@ -456,11 +486,7 @@ private fun BanReadAppRoot(
         is BanReadRoute.BookDetail -> {
             val loadedDeps = bookshelfDeps
             if (loadedDeps == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(BanReadTheme.palette.paper),
-                )
+                BanReadWarmupPlaceholder()
             } else {
                 val (vault, registry) = loadedDeps
                 val detailVm: BookDetailViewModel = viewModel(
@@ -680,6 +706,36 @@ private fun BanReadAppRoot(
                 onOpenSettingsForVision = {
                     navigateTo(BanReadRoute.Settings)
                 },
+            )
+        }
+    }
+    }
+}
+
+@Composable
+private fun BanReadWarmupPlaceholder() {
+    val palette = BanReadTheme.palette
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.paper),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            BanReadSeal(size = 56.dp)
+            Text(
+                text = "伴读",
+                color = palette.ink,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "正在准备书库…",
+                color = palette.ink3,
+                fontSize = 12.sp,
             )
         }
     }

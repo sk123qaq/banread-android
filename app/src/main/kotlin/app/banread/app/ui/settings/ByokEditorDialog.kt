@@ -1,5 +1,12 @@
 package app.banread.app.ui.settings
 
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewTreeObserver
+import androidx.compose.foundation.layout.widthIn
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import app.banread.app.ui.theme.contrastOnColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,7 +18,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -51,6 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.window.DialogProperties
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.CompactActionButton
@@ -81,6 +94,31 @@ fun ByokEditorDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
+    val dialogView = LocalView.current
+    val density = LocalDensity.current
+    var imeBottomDp by remember { mutableStateOf(0.dp) }
+
+    fun updateImeInset(view: View) {
+        val rootInsets = ViewCompat.getRootWindowInsets(view)
+        val imeBottomPx = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        val navBottomPx = rootInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+        val rect = Rect()
+        view.getWindowVisibleDisplayFrame(rect)
+        // 对话框窗口与状态栏存在偏移，按可见区域反推窗口底部被键盘覆盖的高度。
+        val bottomInsetPx = if (imeBottomPx > navBottomPx) {
+            (view.rootView.height - rect.bottom + rect.top).coerceIn(0, view.rootView.height)
+        } else {
+            0
+        }
+        imeBottomDp = with(density) { bottomInsetPx.toDp() }
+    }
+
+    DisposableEffect(dialogView) {
+        val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateImeInset(dialogView) }
+        dialogView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        dialogView.post { updateImeInset(dialogView) }
+        onDispose { dialogView.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener) }
+    }
     val currentPreset = ProviderPresetCatalog.findById(editor.selectedPresetId)
     var showPresetPicker by remember { mutableStateOf(false) }
 
@@ -95,18 +133,33 @@ fun ByokEditorDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = true,
+        ),
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = if (imeBottomDp > 0.dp) imeBottomDp else 0.dp)
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
         Surface(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 20.dp),
+                .then(if (imeBottomDp > 0.dp) Modifier.fillMaxHeight() else Modifier),
             color = palette.paper,
             shape = RoundedCornerShape(18.dp),
             border = BorderStroke(palette.borderWidth, palette.line),
             shadowElevation = 8.dp,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (imeBottomDp > 0.dp) Modifier.fillMaxHeight() else Modifier),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -119,7 +172,7 @@ fun ByokEditorDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                             Icon(Icons.Filled.Close, contentDescription = "关闭", tint = palette.ink2, modifier = Modifier.size(18.dp))
                         }
                         Text(
@@ -129,7 +182,7 @@ fun ByokEditorDialog(
                         )
                     }
                     if (editor.isEditMode) {
-                        IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onRemove, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                             Icon(Icons.Filled.Delete, contentDescription = "移除", tint = palette.danger, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -139,8 +192,10 @@ fun ByokEditorDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .heightIn(max = 540.dp)
+                        .then(
+                            if (imeBottomDp > 0.dp) Modifier.weight(1f)
+                            else Modifier.weight(1f, fill = false).heightIn(max = 540.dp),
+                        )
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -161,7 +216,7 @@ fun ByokEditorDialog(
                             ) {
                                 Text(
                                     text = badgeText,
-                                    color = Color.White,
+                                    color = contrastOnColor(badgeColor),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -176,7 +231,7 @@ fun ByokEditorDialog(
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "${currentPreset?.displayName ?: "自定义"} · $kindLabel ${if (showPresetPicker) "▴" else "▾"}",
+                                    text = "${currentPreset?.displayName ?: "自定义"} · $kindLabel ${if (showPresetPicker) "（收起）" else "（展开）"}",
                                     color = palette.cinnabar,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -204,6 +259,7 @@ fun ByokEditorDialog(
                                             onApplyPreset(preset.id)
                                             showPresetPicker = false
                                         },
+                                        selected = selected,
                                     )
                                 }
                             }
@@ -239,7 +295,7 @@ fun ByokEditorDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "✓ 本地模型免密钥",
+                                    text = "本地模型免密钥",
                                     color = palette.pine,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -385,7 +441,7 @@ fun ByokEditorDialog(
                                     ) {
                                         Text(
                                             text = level.labelZh,
-                                            color = if (selected) Color.White else palette.ink2,
+                                            color = if (selected) palette.onAccent else palette.ink2,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -436,6 +492,7 @@ fun ByokEditorDialog(
                     )
                 }
             }
+        }
         }
     }
 }
