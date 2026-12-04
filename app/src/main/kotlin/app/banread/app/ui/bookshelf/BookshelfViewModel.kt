@@ -6,184 +6,56 @@ import androidx.lifecycle.viewModelScope
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.LibraryVault
-import app.banread.model.ReadProfileId
+import app.banread.model.ReadingAnchor
+import app.banread.model.ReaderEngine
 import app.banread.model.WorkId
 import app.banread.model.WorkSummary
+import app.banread.model.WorkOutline
+import app.banread.model.ImportedWork
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
-import app.banread.app.ui.common.userFacingErrorText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class BookshelfUiState(
     val allWorks: List<WorkSummary> = emptyList(),
     val filteredWorks: List<WorkSummary> = emptyList(),
     val profiles: List<ReadProfile> = emptyList(),
-    val selectedProfileFilter: ReadProfileId? = null,
+    val selectedProfileFilter: app.banread.model.ReadProfileId? = null,
     val searchQuery: String = "",
     val isImporting: Boolean = false,
     val statusMessage: String? = null,
     val importErrorTitle: String? = null,
     val importErrorDetail: String? = null,
     val pendingDeleteWork: WorkSummary? = null,
+    val statusFilter: BookshelfStatusFilter = BookshelfStatusFilter.ALL,
+    val sortOption: BookshelfSortOption = BookshelfSortOption.LAST_READ,
+    val progressByWork: Map<WorkId, WorkProgressSnapshot> = emptyMap(),
+    val batchMode: Boolean = false,
+    val selectedWorkIds: Set<WorkId> = emptySet(),
+    val pendingBatchDelete: Boolean = false,
+    val editingWork: WorkSummary? = null,
+    val isSavingMetadata: Boolean = false,
 )
 
 class BookshelfViewModel(
     private val libraryVault: LibraryVault,
     private val profileRegistry: ProfileRegistry,
     private val onPurgeWorkState: suspend (WorkId) -> Unit = {},
+    private val readerEngine: ReaderEngine? = null,
+    private val pdfPageCountResolver: suspend (WorkId) -> Int = { 0 },
 ) : ViewModel() {
-
-    private val deduplicatedProfiles: List<ReadProfile> =
-        profileRegistry.profiles.distinctBy { it.readType }
-
-    private val selectedFilter = MutableStateFlow<ReadProfileId?>(null)
-    private val searchQuery = MutableStateFlow("")
-    private val localOverlay = MutableStateFlow(LocalBookshelfOverlay())
-
-    val uiState: StateFlow<BookshelfUiState> = combine(
-        libraryVault.observeWorks(),
-        selectedFilter,
-        searchQuery,
-        localOverlay,
-    ) { works, filter, query, overlay ->
-        val trimmed = query.trim().lowercase()
-        val filtered = works.filter { work ->
-            val matchesProfile = filter == null || work.readProfileId == filter
-            val matchesQuery = trimmed.isEmpty() ||
-                work.title.lowercase().contains(trimmed) ||
-                work.author.lowercase().contains(trimmed)
-            matchesProfile && matchesQuery
-        }
-        BookshelfUiState(
-            allWorks = works,
-            filteredWorks = filtered,
-            profiles = deduplicatedProfiles,
-            selectedProfileFilter = filter,
-            searchQuery = query,
-            isImporting = overlay.isImporting,
-            statusMessage = overlay.statusMessage,
-            importErrorTitle = overlay.importErrorTitle,
-            importErrorDetail = overlay.importErrorDetail,
-            pendingDeleteWork = overlay.pendingDeleteWork,
-        )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = BookshelfUiState(profiles = deduplicatedProfiles),
-    )
-
-    fun selectProfileFilter(profileId: ReadProfileId?) {
-        selectedFilter.value = profileId
-    }
-
-    fun updateSearchQuery(query: String) {
-        searchQuery.value = query
-    }
-
-    fun profileDisplayName(profileId: ReadProfileId): String =
-        profileRegistry.profileById(profileId).name
-
-    fun importLocalUri(sourceUri: String, displayName: String? = null) {
-        viewModelScope.launch {
-            localOverlay.value = localOverlay.value.copy(
-                isImporting = true,
-                importErrorTitle = null,
-                importErrorDetail = null,
-                statusMessage = null,
-            )
-
-            val lowerName = (displayName ?: sourceUri).lowercase()
-            val result = when {
-                lowerName.endsWith(".bcbook") -> libraryVault.ingestStudyPack(sourceUri)
-                lowerName.endsWith(".zip") -> {
-                    val packResult = libraryVault.ingestStudyPack(sourceUri)
-                    if (packResult.isFailure && packResult.exceptionOrNull()?.message?.contains("manifest.json", ignoreCase = true) == true) {
-                        libraryVault.importLocalBook(sourceUri, displayName)
-                    } else {
-                        packResult
-                    }
-                }
-                else -> libraryVault.importLocalBook(sourceUri, displayName)
-            }
-
-            result.fold(
-                onSuccess = { imported ->
-                    localOverlay.value = localOverlay.value.copy(
-                        isImporting = false,
-                        statusMessage = "已导入《${imported.title}》",
-                    )
-                },
-                onFailure = { error ->
-                    val failure = (error as? AppFailureException)?.failure
-                    val (title, detail) = when (failure) {
-                        is AppFailure.UnsupportedDrmOrFormat -> {
-                            val isDrm = failure.reason.contains("DRM", ignoreCase = true) ||
-                                failure.reason.contains("KFX", ignoreCase = true) ||
-                                failure.reason.contains("rights", ignoreCase = true) ||
-                                failure.reason.contains("encrypt", ignoreCase = true)
-                            if (isDrm) {
-                                "受 DRM 保护的文件无法导入" to
-                                    "检测到 Kindle KFX / Adobe DRM 等受版权保护加密格式（${failure.reason}）。伴读仅支持无 DRM 的 EPUB、MOBI、AZW3、PDF 与 .bcbook 伴读包。"
-                            } else {
-                                "不支持或损坏的图书格式" to
-                                    "无法解析所选文件（${failure.reason}）。请确认文件为无 DRM 的 EPUB、MOBI、AZW3、PDF 或 .bcbook。"
-                            }
-                        }
-                        else -> "导入失败" to userFacingErrorText(error, "读取本地文件时发生错误")
-                    }
-                    localOverlay.value = localOverlay.value.copy(
-                        isImporting = false,
-                        importErrorTitle = title,
-                        importErrorDetail = detail,
-                    )
-                },
-            )
-        }
-    }
-
-    fun requestDeleteWork(work: WorkSummary) {
-        localOverlay.value = localOverlay.value.copy(pendingDeleteWork = work)
-    }
-
-    fun dismissDeleteDialog() {
-        localOverlay.value = localOverlay.value.copy(pendingDeleteWork = null)
-    }
-
-    fun confirmDeleteWork() {
-        val target = localOverlay.value.pendingDeleteWork ?: return
-        viewModelScope.launch {
-            localOverlay.value = localOverlay.value.copy(pendingDeleteWork = null)
-            libraryVault.deleteWork(target.workId).fold(
-                onSuccess = {
-                    runCatching { onPurgeWorkState(target.workId) }
-                    localOverlay.value = localOverlay.value.copy(
-                        statusMessage = "已移除《${target.title}》",
-                    )
-                },
-                onFailure = { err ->
-                    localOverlay.value = localOverlay.value.copy(
-                        statusMessage = "移除失败：${userFacingErrorText(err, "未知错误")}",
-                    )
-                },
-            )
-        }
-    }
-
-    fun dismissImportError() {
-        localOverlay.value = localOverlay.value.copy(
-            importErrorTitle = null,
-            importErrorDetail = null,
-        )
-    }
-
-    fun clearStatusMessage() {
-        localOverlay.value = localOverlay.value.copy(statusMessage = null)
-    }
 
     private data class LocalBookshelfOverlay(
         val isImporting: Boolean = false,
@@ -191,17 +63,445 @@ class BookshelfViewModel(
         val importErrorTitle: String? = null,
         val importErrorDetail: String? = null,
         val pendingDeleteWork: WorkSummary? = null,
+        val statusFilter: BookshelfStatusFilter = BookshelfStatusFilter.ALL,
+        val sortOption: BookshelfSortOption = BookshelfSortOption.LAST_READ,
+        val batchMode: Boolean = false,
+        val selectedWorkIds: Set<WorkId> = emptySet(),
+        val pendingBatchDelete: Boolean = false,
+        val editingWork: WorkSummary? = null,
+        val isSavingMetadata: Boolean = false,
     )
+
+    private val overlay = MutableStateFlow(LocalBookshelfOverlay())
+    private val selectedFilter = MutableStateFlow<app.banread.model.ReadProfileId?>(null)
+    private val searchQuery = MutableStateFlow("")
+    private val chapterCountCache = mutableMapOf<WorkId, Int>()
+    private val pdfPageCache = mutableMapOf<WorkId, Int>()
+    private val chapterCountLock = Mutex()
+    private val importLock = Mutex()
+
+    private val progressByWork = MutableStateFlow<Map<WorkId, WorkProgressSnapshot>>(emptyMap())
+
+    private val baseFlow = combine(
+        libraryVault.observeWorks(),
+        selectedFilter,
+        searchQuery,
+    ) { works, filter, query ->
+        BaseSnapshot(works, filter, query)
+    }
+
+    init {
+        viewModelScope.launch {
+            (readerEngine?.observeAllProgress() ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+                .collect { shards ->
+                    progressByWork.value = withContext(Dispatchers.IO) {
+                        shards.associate { shard -> shard.workId to progressFor(shard) }
+                    }
+                }
+        }
+    }
+
+    val uiState: StateFlow<BookshelfUiState> = combine(
+        baseFlow,
+        overlay,
+        progressByWork,
+    ) { base, local, progress ->
+        val filtered = sortAndFilterWorks(
+            works = base.works,
+            filter = local.statusFilter,
+            sort = local.sortOption,
+            progressByWork = progress,
+            profileFilter = { work -> base.filter == null || work.readProfileId == base.filter },
+            query = base.query,
+        )
+        BookshelfUiState(
+            allWorks = base.works,
+            filteredWorks = filtered,
+            profiles = profileRegistry.profiles,
+            selectedProfileFilter = base.filter,
+            searchQuery = base.query,
+            isImporting = local.isImporting,
+            statusMessage = local.statusMessage,
+            importErrorTitle = local.importErrorTitle,
+            importErrorDetail = local.importErrorDetail,
+            pendingDeleteWork = local.pendingDeleteWork,
+            statusFilter = local.statusFilter,
+            sortOption = local.sortOption,
+            progressByWork = progress,
+            batchMode = local.batchMode,
+            selectedWorkIds = local.selectedWorkIds,
+            pendingBatchDelete = local.pendingBatchDelete,
+            editingWork = local.editingWork,
+            isSavingMetadata = local.isSavingMetadata,
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, BookshelfUiState())
+
+    private class BaseSnapshot(
+        val works: List<WorkSummary>,
+        val filter: app.banread.model.ReadProfileId?,
+        val query: String,
+    )
+
+    private suspend fun progressFor(shard: app.banread.model.DeviceProgressShard): WorkProgressSnapshot {
+        val totalChapters = chapterCountLock.withLock {
+            chapterCountCache.getOrPut(shard.workId) {
+                runCatching {
+                    val outline: WorkOutline = libraryVault.getWorkOutline(shard.workId)
+                    outline.bodyChapters.size + outline.notesChapters.size + outline.frontBackChapters.size
+                }.getOrDefault(0)
+            }
+        }
+        val pageCount = if (shard.cursor is ReadingAnchor.PdfPage) {
+            chapterCountLock.withLock {
+                pdfPageCache.getOrPut(shard.workId) {
+                    runCatching { pdfPageCountResolver(shard.workId) }.getOrDefault(0)
+                }
+            }
+        } else {
+            0
+        }
+        return computeWorkReadingProgress(shard, totalChapters, pageCount)
+    }
+
+    fun selectProfileFilter(filter: app.banread.model.ReadProfileId?) {
+        selectedFilter.value = filter
+    }
+
+    fun updateSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+
+    fun updateStatusFilter(filter: BookshelfStatusFilter) {
+        overlay.value = overlay.value.copy(statusFilter = filter)
+    }
+
+    fun updateSortOption(option: BookshelfSortOption) {
+        overlay.value = overlay.value.copy(sortOption = option)
+    }
+
+    fun resetFilters() {
+        searchQuery.value = ""
+        selectedFilter.value = null
+        overlay.value = overlay.value.copy(statusFilter = BookshelfStatusFilter.ALL)
+    }
+
+    fun profileDisplayName(profileId: app.banread.model.ReadProfileId?): String =
+        profileRegistry.profiles.firstOrNull { it.readType == profileId }?.name ?: "通用"
+
+    fun importLocalUri(sourceUri: String, displayName: String? = null) {
+        viewModelScope.launch {
+            importLock.withLock {
+                overlay.value = overlay.value.copy(isImporting = true)
+                try {
+                    val imported: Result<ImportedWork> = when {
+                        displayName.orEmpty().endsWith(".bcbook", ignoreCase = true) ->
+                            libraryVault.ingestStudyPack(sourceUri)
+                        displayName.orEmpty().endsWith(".zip", ignoreCase = true) -> {
+                            val pack = libraryVault.ingestStudyPack(sourceUri)
+                            pack.recoverCatching { failure ->
+                                if (failure.message.orEmpty().contains("manifest.json")) {
+                                    libraryVault.importLocalBook(sourceUri, displayName).getOrThrow()
+                                } else {
+                                    throw failure
+                                }
+                            }
+                        }
+                        else -> libraryVault.importLocalBook(sourceUri, displayName)
+                    }
+                    imported.fold(
+                        onSuccess = { work ->
+                            val message = if (work.alreadyExisted) {
+                                "《${work.title}》已在书架中（跳过重复导入）"
+                            } else {
+                                "已导入《${work.title}》"
+                            }
+                            overlay.value = overlay.value.copy(
+                                isImporting = false,
+                                statusMessage = message,
+                                importErrorTitle = null,
+                                importErrorDetail = null,
+                            )
+                        },
+                        onFailure = { failure ->
+                            showImportFailure(failure)
+                        },
+                    )
+                } catch (failure: Throwable) {
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
+                    showImportFailure(failure)
+                }
+            }
+        }
+    }
+
+    fun importLocalUris(items: List<Pair<String, String?>>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            importLock.withLock {
+                overlay.value = overlay.value.copy(isImporting = true)
+                var successCount = 0
+                var duplicateCount = 0
+                var importedTitle = ""
+                var duplicateTitle = ""
+                val failures = mutableListOf<String>()
+                items.forEach { (sourceUri, displayName) ->
+                    val result = runCatching {
+                        when {
+                            displayName.orEmpty().endsWith(".bcbook", ignoreCase = true) ->
+                                libraryVault.ingestStudyPack(sourceUri).getOrThrow()
+                            else -> libraryVault.importLocalBook(sourceUri, displayName).getOrThrow()
+                        }
+                    }
+                    result.fold(
+                        onSuccess = { work ->
+                            if (work.alreadyExisted) {
+                                duplicateCount++
+                                duplicateTitle = work.title
+                            } else {
+                                successCount++
+                                importedTitle = work.title
+                            }
+                        },
+                        onFailure = { failure ->
+                            if (failure is kotlinx.coroutines.CancellationException) throw failure
+                            failures += "${displayName ?: sourceUri.substringAfterLast('/')}：${failure.message ?: "导入失败"}"
+                        },
+                    )
+                }
+                val summaryParts = buildList {
+                    if (successCount > 0) add("新增 $successCount 本")
+                    if (duplicateCount > 0) add("跳过重复 $duplicateCount 本")
+                    if (failures.isNotEmpty()) add("失败 ${failures.size} 本")
+                }
+                val singleMessage = when {
+                    items.size != 1 || failures.isNotEmpty() -> null
+                    duplicateCount == 1 -> "《$duplicateTitle》已在书架中（跳过重复导入）"
+                    successCount == 1 -> "已导入《$importedTitle》"
+                    else -> null
+                }
+                overlay.value = overlay.value.copy(
+                    isImporting = false,
+                    statusMessage = singleMessage
+                        ?: if (summaryParts.isEmpty()) null else "导入完成：${summaryParts.joinToString("，")}",
+                    importErrorTitle = if (failures.isEmpty()) null else "部分图书导入失败",
+                    importErrorDetail = failures.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                )
+            }
+        }
+    }
+
+    private fun showImportFailure(failure: Throwable) {
+        val appFailure = (failure as? AppFailureException)?.failure
+        overlay.value = overlay.value.copy(
+            isImporting = false,
+            importErrorTitle = when (appFailure) {
+                is AppFailure.UnsupportedDrmOrFormat -> "检测到 DRM 或不受支持的格式"
+                else -> "导入失败"
+            },
+            importErrorDetail = when (appFailure) {
+                is AppFailure.UnsupportedDrmOrFormat ->
+                    if (appFailure.reason.contains("DRM", ignoreCase = true) ||
+                        appFailure.reason.contains("KFX", ignoreCase = true)
+                    ) {
+                        "检测到 Kindle KFX / Adobe DRM 等受保护格式，伴读不会绕过 DRM。请导入无 DRM 的 EPUB、MOBI、AZW3、PDF 或 TXT。"
+                    } else {
+                        "不支持或损坏的图书格式。请确认文件完整后重试。"
+                    }
+                else -> failure.message ?: "导入时发生未知错误"
+            },
+        )
+    }
+
+    fun requestDeleteWork(work: WorkSummary) {
+        overlay.value = overlay.value.copy(pendingDeleteWork = work)
+    }
+
+    fun dismissDeleteDialog() {
+        overlay.value = overlay.value.copy(pendingDeleteWork = null)
+    }
+
+    fun confirmDeleteWork() {
+        val work = overlay.value.pendingDeleteWork ?: return
+        viewModelScope.launch {
+            libraryVault.deleteWork(work.workId).fold(
+                onSuccess = {
+                    onPurgeWorkState(work.workId)
+                    overlay.value = overlay.value.copy(
+                        pendingDeleteWork = null,
+                        statusMessage = "已移除《${work.title}》",
+                        selectedWorkIds = overlay.value.selectedWorkIds - work.workId,
+                    )
+                },
+                onFailure = { failure ->
+                    overlay.value = overlay.value.copy(
+                        pendingDeleteWork = null,
+                        statusMessage = "移除失败：${failure.message ?: "无法移出书架"}",
+                    )
+                },
+            )
+        }
+    }
+
+    fun openEditDialog(work: WorkSummary) {
+        overlay.value = overlay.value.copy(editingWork = work)
+    }
+
+    fun dismissEditDialog() {
+        overlay.value = overlay.value.copy(editingWork = null)
+    }
+
+    fun saveMetadata(
+        title: String,
+        author: String,
+        clothColor: String?,
+        coverSourceUri: String?,
+        clearCover: Boolean,
+    ) {
+        val work = overlay.value.editingWork ?: return
+        viewModelScope.launch {
+            overlay.value = overlay.value.copy(isSavingMetadata = true)
+            val result = libraryVault.updateWorkMetadata(
+                workId = work.workId,
+                title = title,
+                author = author,
+                clothColor = clothColor,
+                coverSourceUri = coverSourceUri,
+                clearCover = clearCover,
+            )
+            result.fold(
+                onSuccess = { updated ->
+                    overlay.value = overlay.value.copy(
+                        isSavingMetadata = false,
+                        editingWork = null,
+                        statusMessage = "已更新《${updated.title}》",
+                    )
+                },
+                onFailure = { failure ->
+                    overlay.value = overlay.value.copy(
+                        isSavingMetadata = false,
+                        importErrorTitle = "保存失败",
+                        importErrorDetail = failure.message ?: "无法保存书籍信息",
+                    )
+                },
+            )
+        }
+    }
+
+    fun overrideWorkProfile(work: WorkSummary) {
+        viewModelScope.launch {
+            val next = profileRegistry.profiles
+                .firstOrNull { it.readType != work.readProfileId }
+                ?: return@launch
+            runCatching { libraryVault.overrideProfile(work.workId, next.readType, work.literatureSubKind) }
+                .onSuccess {
+                    overlay.value = overlay.value.copy(statusMessage = "已将《${work.title}》切换为${next.name}视角")
+                }
+                .onFailure { failure ->
+                    overlay.value = overlay.value.copy(
+                        importErrorTitle = "切换视角失败",
+                        importErrorDetail = failure.message ?: "无法切换阅读视角",
+                    )
+                }
+        }
+    }
+
+    fun enterBatchMode() {
+        overlay.value = overlay.value.copy(batchMode = true)
+    }
+
+    fun exitBatchMode() {
+        overlay.value = overlay.value.copy(batchMode = false, selectedWorkIds = emptySet())
+    }
+
+    fun toggleSelectWork(workId: WorkId) {
+        val current = overlay.value.selectedWorkIds
+        overlay.value = overlay.value.copy(
+            selectedWorkIds = if (workId in current) current - workId else current + workId,
+        )
+    }
+
+    fun toggleSelectAllFiltered() {
+        val current = uiState.value
+        val filteredIds = current.filteredWorks.map { it.workId }.toSet()
+        val allSelected = filteredIds.isNotEmpty() && current.selectedWorkIds.containsAll(filteredIds)
+        overlay.value = overlay.value.copy(
+            selectedWorkIds = if (allSelected) current.selectedWorkIds - filteredIds else current.selectedWorkIds + filteredIds,
+        )
+    }
+
+    fun applyBatchPerspective() {
+        val state = uiState.value
+        val targets = state.allWorks.filter { it.workId in state.selectedWorkIds }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            val next = profileRegistry.profiles.firstOrNull() ?: return@launch
+            var success = 0
+            targets.forEach { work ->
+                runCatching { libraryVault.overrideProfile(work.workId, next.readType, work.literatureSubKind) }
+                    .onSuccess { success++ }
+            }
+            overlay.value = overlay.value.copy(
+                statusMessage = "已为 $success 本书切换为${next.name}视角",
+                selectedWorkIds = emptySet(),
+            )
+        }
+    }
+
+    fun requestBatchDelete() {
+        if (overlay.value.selectedWorkIds.isEmpty()) return
+        overlay.value = overlay.value.copy(pendingBatchDelete = true)
+    }
+
+    fun dismissBatchDelete() {
+        overlay.value = overlay.value.copy(pendingBatchDelete = false)
+    }
+
+    fun confirmBatchDelete() {
+        val ids = overlay.value.selectedWorkIds
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            var removed = 0
+            ids.forEach { id ->
+                libraryVault.deleteWork(id).onSuccess {
+                    onPurgeWorkState(id)
+                    removed++
+                }
+            }
+            overlay.value = overlay.value.copy(
+                pendingBatchDelete = false,
+                batchMode = false,
+                selectedWorkIds = emptySet(),
+                statusMessage = "已移出 $removed 本书",
+            )
+        }
+    }
+
+    fun dismissImportError() {
+        overlay.value = overlay.value.copy(importErrorTitle = null, importErrorDetail = null)
+    }
+
+    fun clearStatusMessage() {
+        overlay.value = overlay.value.copy(statusMessage = null)
+    }
 
     companion object {
         fun factory(
             libraryVault: LibraryVault,
             profileRegistry: ProfileRegistry,
             onPurgeWorkState: suspend (WorkId) -> Unit = {},
+            readerEngine: ReaderEngine? = null,
+            pdfPageCountResolver: suspend (WorkId) -> Int = { 0 },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                BookshelfViewModel(libraryVault, profileRegistry, onPurgeWorkState) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return BookshelfViewModel(
+                    libraryVault,
+                    profileRegistry,
+                    onPurgeWorkState,
+                    readerEngine,
+                    pdfPageCountResolver,
+                ) as T
+            }
         }
     }
 }

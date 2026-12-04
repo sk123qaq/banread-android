@@ -25,6 +25,8 @@ internal enum class DetectedFormat {
     MOBI,
     AZW3,
     PDF,
+    TXT,
+    MD,
     KFX_DRM,
     UNKNOWN,
 }
@@ -105,7 +107,7 @@ internal object LocalBookInspector {
         }
     }
 
-    fun sniffFormat(file: File): DetectedFormat {
+    fun sniffFormat(file: File, displayName: String? = null, sourceUri: String? = null): DetectedFormat {
         val header = ByteArray(1024)
         val read = file.inputStream().use { it.read(header) }
         if (read <= 0) return DetectedFormat.UNKNOWN
@@ -135,7 +137,41 @@ internal object LocalBookInspector {
             }
         }
 
+        val extensionSource = listOfNotNull(file.name, displayName, sourceUri?.substringBefore('?')).joinToString(" ")
+        val extension = extensionSource.split('.', '/', '\\', '?', '#', '&', ' ')
+            .lastOrNull { it.isNotBlank() }
+            ?.lowercase()
+        val textual = when {
+            extension == null -> false
+            extension == "txt" || extension == "text" -> true
+            extension == "md" || extension == "markdown" -> true
+            else -> false
+        }
+        if (textual) {
+            if (slice.any { it == 0.toByte() }) return DetectedFormat.UNKNOWN
+            if (file.length() <= 0L) return DetectedFormat.UNKNOWN
+            if (file.length() > TextBookParser.MAX_TEXT_BOOK_BYTES) return DetectedFormat.UNKNOWN
+            return if (extension == "md" || extension == "markdown") DetectedFormat.MD else DetectedFormat.TXT
+        }
+
         return DetectedFormat.UNKNOWN
+    }
+
+    fun cleanImportedBookTitle(raw: String?, fallback: String): String {
+        val value = raw.orEmpty().trim()
+        if (value.isEmpty()) return fallback
+        val withoutQuery = value.substringBefore('?').substringBefore('#')
+        val decoded = decodePercentOnly(withoutQuery).trim()
+        val stripped = decoded
+            .substringAfterLast('/')
+            .substringAfterLast(':')
+            .replace(Regex("(?i)\\.(epub|mobi|azw3|azw|pdf|txt|md|markdown|bcbook|zip)$"), "")
+            .trim()
+        if (stripped.isEmpty()) return fallback
+        if (Regex("^(?:msf|raw|document|primary|home|content):.*$", RegexOption.IGNORE_CASE).matches(stripped)) {
+            return fallback
+        }
+        return stripped.ifBlank { fallback }
     }
 
 
@@ -705,12 +741,15 @@ internal object LocalBookInspector {
         return sb.toString()
     }
 
-    private data class XhtmlExtractionResult(
+    internal data class XhtmlExtractionResult(
         val title: String,
         val hasBodyHeading: Boolean,
         val blocks: List<ParsedBlock>,
         val blockIndexToHtmlIds: Map<Int, Set<String>>,
     )
+
+    internal fun extractBlocksFromXhtmlForMobi(xhtml: String, chapterPath: String): XhtmlExtractionResult =
+        extractBlocksFromXhtml(xhtml, chapterPath)
 
     private fun extractBlocksFromXhtml(xhtml: String, chapterPath: String): XhtmlExtractionResult {
         val blocks = mutableListOf<ParsedBlock>()
@@ -1102,197 +1141,28 @@ internal object LocalBookInspector {
         val author: String,
         val subjects: List<String>,
         val chapters: List<RoleAndSplit.RawChapterCandidate>,
+        val images: Map<String, ByteArray> = emptyMap(),
+        val cover: MobiBookParser.ExtractedCover? = null,
     )
 
     fun inspectAndParseMobi(file: File): ParsedMobiResult {
-        val bytes = file.readBytes()
-        if (bytes.size < 86) {
-            throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Corrupt MOBI/AZW3 header"))
-        }
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        val pdbName = String(bytes, 0, 32, Charsets.UTF_8).trimEnd('\u0000').trim()
-        val numRecords = buf.getShort(76).toInt() and 0xFFFF
-        if (numRecords < 1 || 78 + numRecords * 8 > bytes.size) {
-            throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Invalid PalmDB record table"))
-        }
-
-        val recordOffsets = IntArray(numRecords)
-        for (i in 0 until numRecords) {
-            recordOffsets[i] = buf.getInt(78 + i * 8)
-        }
-        val r0Start = recordOffsets[0]
-        val r0End = if (numRecords > 1) recordOffsets[1] else bytes.size
-        if (r0Start < 0 || r0End > bytes.size || r0End - r0Start < 16) {
-            throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Invalid MOBI Record 0"))
-        }
-
-        val r0 = ByteBuffer.wrap(bytes, r0Start, r0End - r0Start).slice().order(ByteOrder.BIG_ENDIAN)
-        val compression = r0.getShort(0).toInt() and 0xFFFF
-        val textRecordCount = r0.getShort(8).toInt() and 0xFFFF
-        val encryptionType = r0.getShort(12).toInt() and 0xFFFF
-
-        if (encryptionType != 0) {
-            throw AppFailureException(
-                AppFailure.UnsupportedDrmOrFormat("MOBI/AZW3 is DRM-encrypted (encryption_type=$encryptionType)"),
-            )
-        }
-
-        var title = pdbName.ifBlank { file.nameWithoutExtension }
-        var author = ""
-        val subjects = mutableListOf<String>()
-        var formatName = if (file.extension.equals("azw3", ignoreCase = true)) "AZW3" else "MOBI"
-        var charset = Charsets.UTF_8
-
-        val r0Len = r0End - r0Start
-        if (r0Len >= 132 && String(bytes, r0Start + 16, 4, Charsets.US_ASCII) == "MOBI") {
-            val mobiHeaderLenL = r0.getInt(20).toLong()
-            val textEncoding = r0.getInt(28)
-            charset = if (textEncoding == 1252) Charset.forName("windows-1252") else Charsets.UTF_8
-            val fileVersion = r0.getInt(36)
-            if (fileVersion >= 8) formatName = "AZW3"
-
-            val fullNameOffsetL = r0.getInt(84).toLong()
-            val fullNameLenL = r0.getInt(88).toLong()
-            if (fullNameOffsetL > 0L && fullNameLenL > 0L && fullNameOffsetL + fullNameLenL <= r0Len.toLong()) {
-                val parsedName = String(
-                    bytes,
-                    r0Start + fullNameOffsetL.toInt(),
-                    fullNameLenL.toInt(),
-                    charset,
-                ).trim()
-                if (parsedName.isNotEmpty()) title = parsedName
-            }
-
-            val exthFlags = r0.getInt(128)
-            if ((exthFlags and 0x40) != 0) {
-                val exthStartL = 16L + mobiHeaderLenL
-                if (mobiHeaderLenL >= 0L &&
-                    exthStartL + 12L <= r0Len.toLong() &&
-                    String(bytes, r0Start + exthStartL.toInt(), 4, Charsets.US_ASCII) == "EXTH"
-                ) {
-                    val exthStart = exthStartL.toInt()
-                    val exthCount = r0.getInt(exthStart + 8)
-                    val r0EndL = r0End.toLong()
-                    var pos = r0Start.toLong() + exthStartL + 12L
-                    for (i in 0 until exthCount.coerceIn(0, 128)) {
-                        if (pos + 8L > r0EndL) break
-                        val recType = buf.getInt(pos.toInt())
-                        val recLen = buf.getInt(pos.toInt() + 4).toLong()
-                        if (recLen < 8L || pos + recLen > r0EndL) break
-                        val value = String(bytes, pos.toInt() + 8, (recLen - 8L).toInt(), charset)
-                            .trim('\u0000').trim()
-                        when (recType) {
-                            100 -> if (value.isNotEmpty()) author = value
-                            105 -> if (value.isNotEmpty()) subjects += value
-                            503 -> if (value.isNotEmpty()) title = value
-                        }
-                        pos += recLen
-                    }
-                }
-            }
-        }
-
-        // Decode text when compression is uncompressed (1) or PalmDOC LZ77 (2)
-        val rawText = if (compression == 1 || compression == 2) {
-            val outStream = java.io.ByteArrayOutputStream()
-            val maxIdx = minOf(textRecordCount, numRecords - 1)
-            for (recIdx in 1..maxIdx) {
-                val start = recordOffsets[recIdx]
-                val end = if (recIdx + 1 < numRecords) recordOffsets[recIdx + 1] else bytes.size
-                if (start < 0 || end > bytes.size || end <= start) continue
-                val recBytes = bytes.copyOfRange(start, end)
-                val decoded = if (compression == 1) recBytes else decompressPalmDoc(recBytes)
-                outStream.write(decoded)
-            }
-            outStream.toByteArray().toString(charset)
-        } else {
-            // HuffCDIC (17480): original is registered for foliate-js mobi.js in Slice 3
-            ""
-        }
-
-        val cleanBody = if (rawText.isNotBlank()) {
-            TextSanitizer.cleanInline(rawText.replace(Regex("<[^>]+>"), "\n\n"))
-        } else {
-            ""
-        }
-
-        val blocks = if (cleanBody.isNotBlank()) {
-            MarkdownBlockParser.parse(cleanBody, fallbackTitle = title).blocks
-        } else {
-            listOf(
-                ParsedBlock(
-                    id = "B01",
-                    blockIndex = 0,
-                    kind = MarkdownBlockKind.PARAGRAPH,
-                    headingPath = title,
-                    cleanText = title,
-                    charStart = 0,
-                    charEnd = title.length,
-                ),
-            )
-        }
-
-        val candidate = RoleAndSplit.RawChapterCandidate(
-            n = "01",
-            stem = "01_$title",
-            fileName = "01_book.md",
-            title = title,
-            role = ChapterRole.BODY,
-            chars = blocks.sumOf { TextSanitizer.nonSpaceCount(it.cleanText) },
-            blocks = blocks,
-            rawMarkdown = cleanBody,
-            rawContentBytes = cleanBody.toByteArray(Charsets.UTF_8),
-        )
-
+        val parsed = MobiBookParser.parse(file)
         return ParsedMobiResult(
-            formatName = formatName,
-            title = title,
-            author = author,
-            subjects = subjects,
-            chapters = listOf(candidate),
+            formatName = parsed.formatName,
+            title = cleanImportedBookTitle(parsed.title, file.nameWithoutExtension),
+            author = parsed.author,
+            subjects = parsed.subjects,
+            chapters = parsed.chapters,
+            images = parsed.images,
+            cover = parsed.cover,
         )
     }
 
-    private fun decompressPalmDoc(src: ByteArray): ByteArray {
-        val out = ArrayList<Byte>(src.size * 2)
-        var i = 0
-        while (i < src.size) {
-            val b = src[i].toInt() and 0xFF
-            i++
-            when {
-                b == 0 -> out.add(0)
-                b in 1..8 -> {
-                    val count = minOf(b, src.size - i)
-                    for (k in 0 until count) {
-                        out.add(src[i + k])
-                    }
-                    i += count
-                }
-                b in 0x09..0x7F -> out.add(b.toByte())
-                b in 0x80..0xBF -> {
-                    if (i >= src.size) break
-                    val b2 = src[i].toInt() and 0xFF
-                    i++
-                    val pair = (b shl 8) or b2
-                    val dist = (pair ushr 3) and 0x7FF
-                    val len = (pair and 0x07) + 3
-                    if (dist > 0 && dist <= out.size) {
-                        var pos = out.size - dist
-                        repeat(len) {
-                            out.add(out[pos])
-                            pos++
-                        }
-                    }
-                }
-                else -> {
-                    out.add(' '.code.toByte())
-                    out.add((b xor 0x80).toByte())
-                }
-            }
-        }
-        return out.toByteArray()
-    }
-
+    fun inspectAndParseTextOrMarkdown(
+        file: File,
+        format: DetectedFormat,
+        displayName: String,
+    ): TextBookParser.ParsedTextBook = TextBookParser.parse(file, format, displayName)
 
     fun probeIsScannedPdf(pdfFile: File): Boolean {
         val windows = samplePdfWindows(pdfFile)

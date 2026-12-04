@@ -1317,21 +1317,33 @@ class SettingsViewModel(
     fun openShareSendDialog(
         channel: ShareChannel = ShareChannel.R2_RELAY,
         mode: SharePresentationMode = SharePresentationMode.QR,
+        preselectedWorkIds: List<WorkId> = emptyList(),
     ) {
         viewModelScope.launch {
             val works = runCatching { libraryVault?.listWorks().orEmpty() }.getOrDefault(_uiState.value.shareWorks)
-            val chosenWork = _uiState.value.shareSend.selectedWorkId
-                ?.takeIf { id -> works.any { it.workId == id } }
+            val validPreselected = preselectedWorkIds.filter { id -> works.any { it.workId == id } }
+            val chosenWork = validPreselected.firstOrNull()
+                ?: _uiState.value.shareSend.selectedWorkId
+                    ?.takeIf { id -> works.any { it.workId == id } }
                 ?: works.firstOrNull()?.workId
             val syncSnap = runCatching { syncCoordinator?.getSyncStatus() }.getOrNull() ?: _uiState.value.syncStatus
             val prevSelections = _uiState.value.shareSend.bookSelections
             val mergedSelections = LinkedHashMap<WorkId, BookShareSelection>()
             works.forEach { w ->
                 val prev = prevSelections[w.workId]
+                val preselected = validPreselected.isEmpty() && w.workId == chosenWork ||
+                    w.workId in validPreselected
                 mergedSelections[w.workId] = prev ?: BookShareSelection(
-                    selected = w.workId == chosenWork,
+                    selected = preselected,
                     mode = BookShareMode.NOTE_ONLY,
                 )
+            }
+            if (validPreselected.isNotEmpty()) {
+                validPreselected.forEach { id ->
+                    val prev = mergedSelections[id]
+                    mergedSelections[id] = (prev ?: BookShareSelection(mode = BookShareMode.NOTE_ONLY))
+                        .copy(selected = true)
+                }
             }
             if (mergedSelections.values.none { it.selected } && chosenWork != null) {
                 mergedSelections[chosenWork] = BookShareSelection(selected = true, mode = BookShareMode.NOTE_ONLY)

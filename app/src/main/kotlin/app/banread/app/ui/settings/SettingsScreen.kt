@@ -166,6 +166,17 @@ fun SettingsScreen(
         }
     }
 
+    LaunchedEffect(state.shareSend.isOpen) {
+        if (state.shareSend.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
+            transferTab = when {
+                state.shareSend.channel == ShareChannel.OFFLINE_PACKAGE -> TransferHubTab.OFFLINE
+                state.shareSend.presentationMode == SharePresentationMode.QR -> TransferHubTab.QR
+                else -> TransferHubTab.LINK
+            }
+            subPage = SettingsSubPage.TRANSFER_HUB
+        }
+    }
+
     LaunchedEffect(state.shareSend.pendingSystemSharePaths) {
         val paths = state.shareSend.pendingSystemSharePaths
         if (paths.isEmpty()) return@LaunchedEffect

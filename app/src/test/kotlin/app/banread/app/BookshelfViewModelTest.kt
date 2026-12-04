@@ -121,9 +121,11 @@ class BookshelfViewModelTest {
     fun `confirmDeleteWork cascades purge only when libraryVault deleteWork succeeds`() = runTest {
         val purged = mutableListOf<WorkId>()
         val okVault = FakeLibraryVault()
-        val okVm = BookshelfViewModel(okVault, loadTestProfileRegistry()) { workId ->
-            purged += workId
-        }
+        val okVm = BookshelfViewModel(
+            okVault,
+            loadTestProfileRegistry(),
+            onPurgeWorkState = { workId -> purged += workId },
+        )
         val book1 = sampleWorkSummary("w_cascade_1", "级联删除成功书")
         okVault.worksFlow.value = listOf(book1)
         okVm.requestDeleteWork(book1)
@@ -136,9 +138,11 @@ class BookshelfViewModelTest {
                 Result.failure(IllegalStateException("db delete failed"))
         }
         val purgedOnFail = mutableListOf<WorkId>()
-        val failVm = BookshelfViewModel(failingVault, loadTestProfileRegistry()) { workId ->
-            purgedOnFail += workId
-        }
+        val failVm = BookshelfViewModel(
+            failingVault,
+            loadTestProfileRegistry(),
+            onPurgeWorkState = { workId -> purgedOnFail += workId },
+        )
         val book2 = sampleWorkSummary("w_cascade_2", "级联删除失败书")
         baseVault.worksFlow.value = listOf(book2)
         failVm.requestDeleteWork(book2)

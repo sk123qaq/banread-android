@@ -37,6 +37,8 @@ internal enum class WorkFormat(val storedValue: String) {
     MOBI("MOBI"),
     AZW3("AZW3"),
     PDF("PDF"),
+    TXT("TXT"),
+    MD("MD"),
     BCBOOK("BCBOOK"),
     ;
 
@@ -190,6 +192,21 @@ internal interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWork(work: WorkEntity)
+
+    @Query(
+        "UPDATE works SET title = :title, author = :author, clothColor = :clothColor, " +
+            "coverRel = :coverRel, coverWidth = :coverWidth, coverHeight = :coverHeight " +
+            "WHERE workId = :workId",
+    )
+    suspend fun updateWorkMetadata(
+        workId: String,
+        title: String,
+        author: String,
+        clothColor: String,
+        coverRel: String?,
+        coverWidth: Int?,
+        coverHeight: Int?,
+    ): Int
 
     @Query(
         "UPDATE works SET readProfileId = :readProfileId, literatureSubKind = :literatureSubKind, " +

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import kotlinx.coroutines.flow.Flow
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -55,6 +56,12 @@ internal interface ReaderDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProgress(entity: ReadingProgressEntity)
+
+    @Query("SELECT * FROM reading_progress ORDER BY updatedAtMs DESC")
+    fun observeAllProgress(): Flow<List<ReadingProgressEntity>>
+
+    @Query("SELECT * FROM reading_progress ORDER BY updatedAtMs DESC")
+    suspend fun listAllProgress(): List<ReadingProgressEntity>
 
     @Query(
         "SELECT * FROM annotations WHERE workId = :workId AND deletedAtMs IS NULL " +

@@ -131,6 +131,27 @@ internal interface CompanionDao {
     @Query("SELECT * FROM companion_results WHERE workId = :workId ORDER BY createdAtMs ASC")
     suspend fun getResultsForWork(workId: String): List<CompanionResultEntity>
 
+    @Query(
+        "UPDATE companion_results SET isPinned = :isPinned, lastAccessedAtMs = :updatedAtMs " +
+            "WHERE workId = :workId AND scopeKey = :scopeKey AND toolId = :toolId",
+    )
+    suspend fun updatePinnedByKey(
+        workId: String,
+        scopeKey: String,
+        toolId: String,
+        isPinned: Boolean,
+        updatedAtMs: Long,
+    ): Int
+
+    @Query(
+        "DELETE FROM companion_results WHERE workId = :workId " +
+            "AND scopeKey = :scopeKey AND toolId = :toolId",
+    )
+    suspend fun deleteResultByKey(workId: String, scopeKey: String, toolId: String): Int
+
+    @Query("DELETE FROM companion_results WHERE workId = :workId AND isPinned = 0")
+    suspend fun deleteUnpinnedResultsForWork(workId: String): Int
+
     @Query("SELECT * FROM qa_threads WHERE workId = :workId ORDER BY threadId ASC, turnIndex ASC")
     suspend fun getAllQaTurnsForWork(workId: String): List<QaThreadEntity>
 

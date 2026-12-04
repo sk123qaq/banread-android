@@ -34,10 +34,17 @@ fun formatAnnotationsAsMarkdown(
         builder.append("\n## ").append(chapterTitle).append('\n')
         entries.forEach { entry ->
             builder.append('\n')
-            builder.append("- **").append(styleLabel(entry.colorToken)).append("**")
             val snippet = anchorSnippet(entry.anchor)
-            if (snippet.isNotBlank()) {
-                builder.append("：「").append(snippet).append("」")
+            if (AnnotationTokens.isBookmark(entry.colorToken)) {
+                builder.append("- **书签**")
+                if (snippet.isNotBlank()) {
+                    builder.append("：").append(snippet)
+                }
+            } else {
+                builder.append("- **").append(styleLabel(entry.colorToken)).append("**")
+                if (snippet.isNotBlank()) {
+                    builder.append("：「").append(snippet).append("」")
+                }
             }
             builder.append('\n')
             if (entry.comment.isNotBlank()) {
@@ -61,5 +68,5 @@ private fun styleLabel(colorToken: String): String {
 private fun anchorSnippet(anchor: ReadingAnchor): String = when (anchor) {
     is ReadingAnchor.BlockOffset -> anchor.snippet
     is ReadingAnchor.ReflowCfi -> anchor.textQuote.exact
-    is ReadingAnchor.PdfPage -> ""
+    is ReadingAnchor.PdfPage -> "第 ${anchor.pageIndex + 1} 页"
 }

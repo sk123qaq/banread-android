@@ -32,9 +32,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -372,6 +374,41 @@ internal class DefaultReaderEngine(
             cursor = decodeAnchor(saved.cursorJson),
             updatedAtEpochMs = saved.updatedAtMs,
         )
+    }
+
+    override fun observeAllProgress(): Flow<List<DeviceProgressShard>> =
+        dao.observeAllProgress().map { rows -> mergeProgressRows(rows) }
+
+    override suspend fun listAllProgress(): List<DeviceProgressShard> = withContext(ioDispatcher) {
+        mergeProgressRows(dao.listAllProgress())
+    }
+
+    private fun mergeProgressRows(rows: List<ReadingProgressEntity>): List<DeviceProgressShard> {
+        val merged = LinkedHashMap<String, DeviceProgressShard>()
+        for (row in rows) {
+            val shard = runCatching {
+                DeviceProgressShard(
+                    workId = WorkId(row.workId),
+                    deviceId = deviceId,
+                    cursor = decodeAnchor(row.cursorJson),
+                    updatedAtEpochMs = row.updatedAtMs,
+                )
+            }.getOrNull() ?: continue
+            merged[row.workId] = shard
+        }
+        val pending = synchronized(pendingProgressLock) { pendingProgressByWork.values.toList() }
+        for (write in pending) {
+            val existing = merged[write.workId.raw]
+            if (existing == null || write.updatedAtMs >= existing.updatedAtEpochMs) {
+                merged[write.workId.raw] = DeviceProgressShard(
+                    workId = write.workId,
+                    deviceId = deviceId,
+                    cursor = write.anchor,
+                    updatedAtEpochMs = write.updatedAtMs,
+                )
+            }
+        }
+        return merged.values.toList()
     }
 
     override suspend fun listNoteLogEntries(workId: WorkId, includeDeleted: Boolean): List<NoteLogEntry> =

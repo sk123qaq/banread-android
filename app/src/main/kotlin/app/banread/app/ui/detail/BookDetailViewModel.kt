@@ -3,27 +3,53 @@ package app.banread.app.ui.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import app.banread.app.ui.bookshelf.computeWorkReadingProgress
+import app.banread.app.ui.common.userFacingErrorText
+import app.banread.app.ui.reader.formatAnnotationsAsMarkdown
+import app.banread.model.AnnotationTokens
 import app.banread.model.BlockId
 import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterOutlineItem
+import app.banread.model.CompanionArchiveItem
+import app.banread.model.CompanionEngine
+import app.banread.model.HighlightStyle
 import app.banread.model.LibraryVault
+import app.banread.model.NoteLogEntry
 import app.banread.model.ReadProfileId
 import app.banread.model.ReaderEngine
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.TextQuote
+import app.banread.model.ToolId
 import app.banread.model.WorkId
 import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
-import app.banread.app.ui.common.userFacingErrorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+enum class BookDetailTab {
+    TOC,
+    ANNOTATIONS,
+    ARCHIVE,
+}
+
+enum class AnnotationFilter(val label: String) {
+    ALL("全部"),
+    BOOKMARK("书签"),
+    WITH_NOTE("含笔记"),
+    YELLOW("鹅黄"),
+    GREEN("竹青"),
+    BLUE("群青"),
+    PINK("胭脂"),
+    PURPLE("丁香"),
+}
 
 data class BookDetailUiState(
     val isLoading: Boolean = true,
@@ -33,11 +59,41 @@ data class BookDetailUiState(
     val allProfiles: List<ReadProfile> = emptyList(),
     val literatureSubKindHints: Map<String, String> = emptyMap(),
     val currentOrdinal: ChapterOrdinal? = null,
+    val currentPageIndex: Int? = null,
+    val pendingCompanionOpen: Pair<ChapterOrdinal, ToolId>? = null,
     val frontBackExpanded: Boolean = false,
     val showPerspectivePicker: Boolean = false,
     val errorMessage: String? = null,
     val pendingNavigationMode: ReadingSurfaceMode? = null,
-)
+    val progressPercent: Int = 0,
+    val totalMinutes: Int = 0,
+    val remainingMinutes: Int = 0,
+    val totalBodyChapters: Int = 0,
+    val notes: List<NoteLogEntry> = emptyList(),
+    val archiveItems: List<CompanionArchiveItem> = emptyList(),
+    val selectedTab: BookDetailTab = BookDetailTab.TOC,
+    val annotationFilter: AnnotationFilter = AnnotationFilter.ALL,
+    val editingNote: NoteLogEntry? = null,
+    val isCompanionBusy: Boolean = false,
+    val isSavingMetadata: Boolean = false,
+    val showEditMetadata: Boolean = false,
+    val snackbarMessage: String? = null,
+    val exportedMarkdown: String? = null,
+    val bookDeleted: Boolean = false,
+) {
+    val filteredNotes: List<NoteLogEntry>
+        get() = when (annotationFilter) {
+            AnnotationFilter.ALL -> notes
+            AnnotationFilter.BOOKMARK -> notes.filter { AnnotationTokens.isBookmark(it.colorToken) }
+            AnnotationFilter.WITH_NOTE -> notes.filter {
+                !AnnotationTokens.isBookmark(it.colorToken) && it.comment.isNotBlank()
+            }
+            else -> notes.filter {
+                !AnnotationTokens.isBookmark(it.colorToken) &&
+                    AnnotationTokens.parseColorKey(it.colorToken) == annotationFilter.name
+            }
+        }
+}
 
 class BookDetailViewModel(
     private val workId: WorkId,
@@ -45,6 +101,9 @@ class BookDetailViewModel(
     private val readerEngine: ReaderEngine,
     private val profileRegistry: ProfileRegistry,
     private val pdfReaderEngine: ReaderEngine? = null,
+    private val companionEngine: CompanionEngine? = null,
+    private val onPurgeWorkState: suspend (WorkId) -> Unit = {},
+    private val pdfPageCountResolver: suspend (WorkId) -> Int = { 0 },
 ) : ViewModel() {
 
     private val deduplicatedProfiles = profileRegistry.profiles.distinctBy { it.readType }
@@ -67,31 +126,91 @@ class BookDetailViewModel(
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-            runCatching {
+            try {
                 val summary = libraryVault.getWorkSummary(workId)
                 val outline = libraryVault.getWorkOutline(workId)
-                val progressEngine = activeEngineFor(resolveReaderMode(summary))
+                if (summary == null && outline == null) {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        errorMessage = "找不到这本书，可能已被移出书架",
+                    )
+                    return@launch
+                }
+                val mode = resolveReaderMode(summary)
+                val progressEngine = activeEngineFor(mode)
+                val snapshot = runCatching { progressEngine.snapshotProgress(workId) }.getOrNull()
+                val totalChapters = outline.bodyChapters.size
+                val pageCount = if (mode == ReadingSurfaceMode.PDF_FIXED) {
+                    runCatching { pdfPageCountResolver(workId) }.getOrDefault(0)
+                } else {
+                    0
+                }
+                val progress = computeWorkReadingProgress(snapshot, totalChapters, pageCount)
+                val totalMinutes = outline.bodyChapters.sumOf { it.estimatedMinutes }.coerceAtLeast(1)
+                val remaining = ((100 - progress.percent) / 100.0 * totalMinutes).roundToInt()
+                val notes = runCatching {
+                    progressEngine.listNoteLogEntries(workId, includeDeleted = false)
+                }.getOrDefault(emptyList())
+                val archive = companionEngine?.let { engine ->
+                    runCatching { engine.listArchiveItems(workId) }.getOrDefault(emptyList())
+                }.orEmpty()
                 val currentOrdinal = progressEngine.activeState.value
                     .takeIf { it.workId == workId }
                     ?.currentCursor
                     ?.ordinal
-                    ?: runCatching { progressEngine.snapshotProgress(workId)?.cursor?.ordinal }.getOrNull()
-                val profileId = outline.readProfileId ?: summary?.readProfileId ?: profileRegistry.defaultReadType
-                val profile = profileRegistry.profileById(profileId)
+                    ?: snapshot?.cursor?.ordinal
+                val profileId = outline.readProfileId ?: summary?.readProfileId
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    summary = summary,
+                    summary = summary ?: _uiState.value.summary,
                     outline = outline,
-                    activeProfile = profile,
+                    activeProfile = profileId?.let { profileRegistry.profileById(it) },
                     currentOrdinal = currentOrdinal,
+                    currentPageIndex = progress.pageIndex,
+                    progressPercent = progress.percent,
+                    totalMinutes = totalMinutes,
+                    remainingMinutes = remaining.coerceAtLeast(0),
+                    totalBodyChapters = totalChapters,
+                    notes = notes,
+                    archiveItems = archive,
+                    errorMessage = null,
                 )
-            }.onFailure { err ->
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    errorMessage = userFacingErrorText(err, "无法加载书籍目录"),
+                    errorMessage = userFacingErrorText(failure, "无法加载书籍目录"),
                 )
             }
         }
+    }
+
+    fun selectTab(tab: BookDetailTab) {
+        _uiState.value = _uiState.value.copy(selectedTab = tab)
+        if (tab == BookDetailTab.ARCHIVE) refreshArchive()
+        if (tab == BookDetailTab.ANNOTATIONS) refreshAnnotations()
+    }
+
+    fun refreshArchive() {
+        val engine = companionEngine ?: return
+        viewModelScope.launch {
+            val items = runCatching { engine.listArchiveItems(workId) }.getOrDefault(emptyList())
+            _uiState.value = _uiState.value.copy(archiveItems = items)
+        }
+    }
+
+    private fun refreshAnnotations() {
+        viewModelScope.launch {
+            val notes = runCatching {
+                readerEngine.listNoteLogEntries(workId, includeDeleted = false)
+            }.getOrDefault(emptyList())
+            _uiState.value = _uiState.value.copy(notes = notes)
+        }
+    }
+
+    fun setAnnotationFilter(filter: AnnotationFilter) {
+        _uiState.value = _uiState.value.copy(annotationFilter = filter)
     }
 
     fun toggleFrontBackExpanded() {
@@ -113,25 +232,26 @@ class BookDetailViewModel(
             val outline = libraryVault.getWorkOutline(workId)
             val summary = libraryVault.getWorkSummary(workId)
             _uiState.value = _uiState.value.copy(
-                summary = summary,
+                summary = summary ?: _uiState.value.summary,
                 outline = outline,
                 activeProfile = profileRegistry.profileById(profileId),
                 showPerspectivePicker = false,
+                snackbarMessage = "已切换阅读视角",
             )
         }
     }
 
     fun onContinueReadingClicked() {
-        val mode = resolveReaderMode()
+        val mode = resolveReaderMode(_uiState.value.summary)
         if (navigationJob?.isActive == true) return
         navigationJob = viewModelScope.launch {
             try {
                 activeEngineFor(mode).open(workId, mode)
                 _uiState.value = _uiState.value.copy(pendingNavigationMode = mode)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(e, "无法打开阅读界面"))
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(failure, "无法打开阅读界面"))
             }
         }
     }
@@ -140,47 +260,294 @@ class BookDetailViewModel(
         jumpToOrdinal(item.ordinal)
     }
 
-    private fun jumpToOrdinal(ordinal: ChapterOrdinal) {
-        val mode = resolveReaderMode()
+    fun jumpToOrdinal(ordinal: ChapterOrdinal) {
+        val mode = resolveReaderMode(_uiState.value.summary)
         if (navigationJob?.isActive == true) return
         navigationJob = viewModelScope.launch {
             try {
                 val engine = activeEngineFor(mode)
                 engine.open(workId, mode)
-                val anchor = runCatching {
-                    libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
-                }.getOrElse {
-                    if (mode == ReadingSurfaceMode.PDF_FIXED) {
-                        ReadingAnchor.PdfPage(ordinal = ordinal, pageIndex = (ordinal.value - 1).coerceAtLeast(0), normalizedBoxes = emptyList())
-                    } else {
-                        ReadingAnchor.ReflowCfi(
-                            ordinal = ordinal,
-                            href = "OEBPS/ch_${ordinal.twoDigit()}.xhtml",
-                            progression = 0f,
-                            totalProgression = 0f,
-                            cfi = "",
-                            textQuote = TextQuote("", "", ""),
-                            blockId = null,
-                        )
-                    }
-                }
-                engine.goTo(anchor)
+                engine.goTo(resolveAnchorFor(mode, ordinal))
+                engine.flushPendingProgress()
                 _uiState.value = _uiState.value.copy(
                     currentOrdinal = ordinal,
                     pendingNavigationMode = mode,
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(e, "无法打开阅读界面"))
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(errorMessage = userFacingErrorText(failure, "无法打开阅读界面"))
             }
         }
+    }
+
+    fun jumpToAnnotation(entry: NoteLogEntry) {
+        val mode = resolveReaderMode(_uiState.value.summary)
+        if (navigationJob?.isActive == true) return
+        navigationJob = viewModelScope.launch {
+            try {
+                val engine = activeEngineFor(mode)
+                engine.open(workId, mode)
+                engine.goTo(entry.anchor, highlightPulseMs = 2_000L)
+                engine.flushPendingProgress()
+                _uiState.value = _uiState.value.copy(pendingNavigationMode = mode)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(snackbarMessage = userFacingErrorText(failure, "定位批注失败"))
+            }
+        }
+    }
+
+    fun jumpToArchiveItem(item: CompanionArchiveItem) {
+        val ordinal = item.ordinal ?: return
+        jumpToOrdinal(ordinal)
+        _uiState.value = _uiState.value.copy(
+            pendingCompanionOpen = ordinal to item.toolId,
+            selectedTab = BookDetailTab.ARCHIVE,
+        )
+    }
+
+    fun consumePendingCompanionOpen() {
+        _uiState.value = _uiState.value.copy(pendingCompanionOpen = null)
+    }
+
+    fun cycleHighlightColor(entry: NoteLogEntry) {
+        if (AnnotationTokens.isBookmark(entry.colorToken)) return
+        viewModelScope.launch {
+            val keys = listOf("YELLOW", "GREEN", "BLUE", "PINK", "PURPLE")
+            val style = AnnotationTokens.parseStyle(entry.colorToken)
+            val current = keys.indexOf(AnnotationTokens.parseColorKey(entry.colorToken))
+            val next = keys[(current + 1).coerceAtLeast(0) % keys.size]
+            val token = AnnotationTokens.encode(style, next)
+            val updated = readerEngine.updateAnnotation(workId, entry.noteId, token, entry.comment)
+            _uiState.value = _uiState.value.copy(
+                snackbarMessage = if (updated) "已换为${colorLabel(next)}高亮" else "换色失败",
+                notes = if (updated) {
+                    _uiState.value.notes.map {
+                        if (it.noteId == entry.noteId) it.copy(colorToken = token) else it
+                    }
+                } else {
+                    _uiState.value.notes
+                },
+            )
+        }
+    }
+
+    fun openNoteEditor(entry: NoteLogEntry) {
+        _uiState.value = _uiState.value.copy(editingNote = entry)
+    }
+
+    fun dismissNoteEditor() {
+        _uiState.value = _uiState.value.copy(editingNote = null)
+    }
+
+    fun saveNote(comment: String) {
+        val entry = _uiState.value.editingNote ?: return
+        viewModelScope.launch {
+            val updated = readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment)
+            _uiState.value = _uiState.value.copy(
+                editingNote = null,
+                snackbarMessage = if (updated) "笔记已保存" else "保存笔记失败",
+                notes = if (updated) {
+                    _uiState.value.notes.map {
+                        if (it.noteId == entry.noteId) it.copy(comment = comment) else it
+                    }
+                } else {
+                    _uiState.value.notes
+                },
+            )
+        }
+    }
+
+    fun deleteAnnotation(entry: NoteLogEntry) {
+        viewModelScope.launch {
+            readerEngine.deleteAnnotation(workId, entry.noteId)
+            _uiState.value = _uiState.value.copy(
+                notes = _uiState.value.notes.filterNot { it.noteId == entry.noteId },
+                snackbarMessage = "已删除批注",
+            )
+        }
+    }
+
+    fun exportAnnotations() {
+        val state = _uiState.value
+        val outline = state.outline ?: return
+        val titles = buildMap {
+            (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters).forEach {
+                put(it.ordinal, it.title)
+            }
+        }
+        _uiState.value = state.copy(
+            exportedMarkdown = formatAnnotationsAsMarkdown(
+                state.summary?.title ?: outline.title,
+                state.filteredNotes,
+                titles,
+            ),
+        )
+    }
+
+    fun consumeExportedMarkdown() {
+        _uiState.value = _uiState.value.copy(exportedMarkdown = null)
+    }
+
+    fun toggleArchivePin(item: CompanionArchiveItem) {
+        val engine = companionEngine ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isCompanionBusy = true)
+            val updated = engine.setArtifactPinnedByKey(
+                workId = workId,
+                scopeKey = item.scopeKey,
+                toolId = item.toolId,
+                pinned = !item.isPinned,
+            )
+            _uiState.value = _uiState.value.copy(
+                isCompanionBusy = false,
+                snackbarMessage = when {
+                    !updated -> "更新置顶状态失败"
+                    item.isPinned -> "已取消置顶"
+                    else -> "已置顶，清理缓存时会保留"
+                },
+                archiveItems = if (updated) {
+                    _uiState.value.archiveItems
+                        .map {
+                            if (it.scopeKey == item.scopeKey && it.toolId == item.toolId) {
+                                it.copy(isPinned = !item.isPinned)
+                            } else {
+                                it
+                            }
+                        }
+                        .sortedWith(
+                            compareByDescending<CompanionArchiveItem> { it.isPinned }
+                                .thenByDescending { it.updatedAtMs },
+                        )
+                } else {
+                    _uiState.value.archiveItems
+                },
+            )
+        }
+    }
+
+    fun deleteArchiveItem(item: CompanionArchiveItem) {
+        val engine = companionEngine ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isCompanionBusy = true)
+            val deleted = engine.deleteCachedArtifact(workId, item.scopeKey, item.toolId)
+            _uiState.value = _uiState.value.copy(
+                isCompanionBusy = false,
+                snackbarMessage = if (deleted) "已删除该伴读记录" else "删除失败",
+                archiveItems = if (deleted) {
+                    _uiState.value.archiveItems.filterNot {
+                        it.scopeKey == item.scopeKey && it.toolId == item.toolId
+                    }
+                } else {
+                    _uiState.value.archiveItems
+                },
+            )
+        }
+    }
+
+    fun clearUnpinnedCompanionCache() {
+        val engine = companionEngine ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isCompanionBusy = true)
+            val removed = engine.clearUnpinnedWorkCache(workId)
+            _uiState.value = _uiState.value.copy(
+                isCompanionBusy = false,
+                snackbarMessage = if (removed > 0) "已清理 $removed 条未置顶伴读缓存" else "没有可清理的未置顶缓存",
+            )
+            refresh()
+        }
+    }
+
+    fun openEditMetadata() {
+        _uiState.value = _uiState.value.copy(showEditMetadata = true)
+    }
+
+    fun dismissEditMetadata() {
+        _uiState.value = _uiState.value.copy(showEditMetadata = false)
+    }
+
+    fun saveMetadata(
+        title: String,
+        author: String,
+        clothColor: String?,
+        coverSourceUri: String?,
+        clearCover: Boolean,
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSavingMetadata = true)
+            libraryVault.updateWorkMetadata(workId, title, author, clothColor, coverSourceUri, clearCover).fold(
+                onSuccess = { updated ->
+                    _uiState.value = _uiState.value.copy(
+                        isSavingMetadata = false,
+                        showEditMetadata = false,
+                        summary = updated,
+                        snackbarMessage = "已更新《${updated.title}》",
+                    )
+                    refresh()
+                },
+                onFailure = { failure ->
+                    _uiState.value = _uiState.value.copy(
+                        isSavingMetadata = false,
+                        snackbarMessage = userFacingErrorText(failure, "保存书籍信息失败"),
+                    )
+                },
+            )
+        }
+    }
+
+    fun deleteBook() {
+        viewModelScope.launch {
+            libraryVault.deleteWork(workId).fold(
+                onSuccess = {
+                    runCatching { onPurgeWorkState(workId) }
+                    _uiState.value = _uiState.value.copy(bookDeleted = true)
+                },
+                onFailure = { failure ->
+                    _uiState.value = _uiState.value.copy(
+                        snackbarMessage = userFacingErrorText(failure, "移出书架失败"),
+                    )
+                },
+            )
+        }
+    }
+
+    fun consumePendingNavigation() {
+        _uiState.value = _uiState.value.copy(pendingNavigationMode = null)
+    }
+
+    fun consumeSnackbar() {
+        _uiState.value = _uiState.value.copy(snackbarMessage = null)
     }
 
     private fun activeEngineFor(mode: ReadingSurfaceMode): ReaderEngine =
         if (mode == ReadingSurfaceMode.PDF_FIXED) (pdfReaderEngine ?: readerEngine) else readerEngine
 
-    private fun resolveReaderMode(summary: WorkSummary? = _uiState.value.summary): ReadingSurfaceMode {
+    private suspend fun resolveAnchorFor(mode: ReadingSurfaceMode, ordinal: ChapterOrdinal): ReadingAnchor =
+        runCatching {
+            libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
+        }.getOrElse {
+            if (mode == ReadingSurfaceMode.PDF_FIXED) {
+                ReadingAnchor.PdfPage(
+                    ordinal = ordinal,
+                    pageIndex = (ordinal.value - 1).coerceAtLeast(0),
+                    normalizedBoxes = emptyList(),
+                )
+            } else {
+                ReadingAnchor.ReflowCfi(
+                    ordinal = ordinal,
+                    href = "OEBPS/ch_${ordinal.twoDigit()}.xhtml",
+                    progression = 0f,
+                    totalProgression = 0f,
+                    cfi = "",
+                    textQuote = TextQuote("", "", ""),
+                    blockId = null,
+                )
+            }
+        }
+
+    private fun resolveReaderMode(summary: WorkSummary?): ReadingSurfaceMode {
         return if (summary != null && ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
             ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
         ) {
@@ -190,8 +557,12 @@ class BookDetailViewModel(
         }
     }
 
-    fun consumePendingNavigation() {
-        _uiState.value = _uiState.value.copy(pendingNavigationMode = null)
+    private fun colorLabel(key: String): String = when (key) {
+        "GREEN" -> "竹青"
+        "BLUE" -> "群青"
+        "PINK" -> "胭脂"
+        "PURPLE" -> "丁香"
+        else -> "鹅黄"
     }
 
     companion object {
@@ -201,10 +572,22 @@ class BookDetailViewModel(
             readerEngine: ReaderEngine,
             profileRegistry: ProfileRegistry,
             pdfReaderEngine: ReaderEngine? = null,
+            companionEngine: CompanionEngine? = null,
+            onPurgeWorkState: suspend (WorkId) -> Unit = {},
+            pdfPageCountResolver: suspend (WorkId) -> Int = { 0 },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                BookDetailViewModel(workId, libraryVault, readerEngine, profileRegistry, pdfReaderEngine) as T
+                BookDetailViewModel(
+                    workId,
+                    libraryVault,
+                    readerEngine,
+                    profileRegistry,
+                    pdfReaderEngine,
+                    companionEngine,
+                    onPurgeWorkState,
+                    pdfPageCountResolver,
+                ) as T
         }
     }
 }

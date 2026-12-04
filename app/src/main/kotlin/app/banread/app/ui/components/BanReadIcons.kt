@@ -121,6 +121,21 @@ object BanReadIcons {
         moveTo(7f, 15f); lineTo(11f, 10f); lineTo(14f, 13f); lineTo(18f, 7f)
     }
 
+
+    val Sort: ImageVector = strokeIcon("Sort") {
+        moveTo(4f, 6f); lineTo(16f, 6f)
+        moveTo(4f, 12f); lineTo(12f, 12f)
+        moveTo(4f, 18f); lineTo(8f, 18f)
+        moveTo(17f, 9f); lineTo(17f, 20f)
+        moveTo(14.4f, 17.4f); lineTo(17f, 20f); lineTo(19.6f, 17.4f)
+    }
+
+    val Pin: ImageVector = strokeIcon("Pin") {
+        moveTo(9f, 3f); lineTo(15f, 3f)
+        moveTo(10f, 3f); lineTo(10f, 9f); lineTo(6.5f, 13f); lineTo(17.5f, 13f); lineTo(14f, 9f); lineTo(14f, 3f)
+        moveTo(12f, 13f); lineTo(12f, 21f)
+    }
+
     val ShieldAudit: ImageVector = strokeIcon("ShieldAudit") {
         moveTo(12f, 3f); lineTo(19f, 6f); lineTo(19f, 12f)
         curveTo(19f, 16.5f, 15.8f, 19.6f, 12f, 21f)
