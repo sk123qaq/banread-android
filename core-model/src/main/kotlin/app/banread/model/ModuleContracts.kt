@@ -8,6 +8,9 @@ import java.io.File
 
 interface LibraryVault {
     suspend fun importLocalBook(sourceUri: String): Result<ImportedWork>
+
+    suspend fun importLocalBook(sourceUri: String, displayName: String?): Result<ImportedWork> =
+        importLocalBook(sourceUri)
     suspend fun ingestStudyPack(zipUriOrFile: String): Result<ImportedWork>
     suspend fun prepareTextPdfReflow(workId: WorkId): Flow<ReflowPrepProgress>
     suspend fun getWorkOutline(workId: WorkId): WorkOutline
