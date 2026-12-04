@@ -4,29 +4,52 @@ import app.banread.app.IncomingAppIntent
 import app.banread.app.IncomingIntentRouter
 import app.banread.app.IncomingIntentSnapshot
 import app.banread.app.ui.bookshelf.BookshelfSortOption
+import app.banread.app.ui.bookshelf.BookshelfViewModel
 import app.banread.app.ui.bookshelf.BookshelfStatusFilter
 import app.banread.app.ui.bookshelf.ReadingStatus
 import app.banread.app.ui.bookshelf.computeWorkReadingProgress
 import app.banread.app.ui.bookshelf.sortAndFilterWorks
+import app.banread.app.ui.detail.AnnotationFilter
+import app.banread.app.ui.detail.BookDetailTab
+import app.banread.app.ui.detail.BookDetailViewModel
 import app.banread.app.ui.reader.formatAnnotationsAsMarkdown
 import app.banread.model.AnnotationTokens
+import app.banread.model.AppFailure
+import app.banread.model.AppFailureException
+import app.banread.model.AuditedArtifact
+import app.banread.model.ChapterOutlineItem
+import app.banread.model.CompanionArchiveItem
 import app.banread.model.BlockId
 import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterRole
 import app.banread.model.DeviceId
 import app.banread.model.DeviceProgressShard
 import app.banread.model.HighlightStyle
+import app.banread.model.ImportedWork
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReadProfileId
 import app.banread.model.ReadingAnchor
+import app.banread.model.ReadingSurfaceMode
 import app.banread.model.TextQuote
+import app.banread.model.ToolId
+import app.banread.model.WorkOutline
 import app.banread.model.WorkId
 import app.banread.model.WorkSummary
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class W25BookshelfDetailAndIntentTest {
+
+    @get:Rule
+    val mainRule = MainDispatcherRule()
 
     @Test
     fun `bc-pair uri becomes a desktop pairing payload`() {
@@ -317,4 +340,329 @@ class W25BookshelfDetailAndIntentTest {
         supportedModes = setOf(app.banread.model.ReadingSurfaceMode.REFLOWABLE),
         addedAtMs = addedAtMs,
     )
+
+    @Test
+    fun `multi import reports new duplicate and failed counts`() = runTest {
+        val vault = FakeLibraryVault()
+        val registry = loadTestProfileRegistry()
+        val vm = BookshelfViewModel(vault, registry)
+        vault.importLocalHandler = { uri ->
+            when (uri) {
+                "file:///new.txt" -> Result.success(
+                    ImportedWork(
+                        workId = WorkId("local_new"),
+                        title = "新书",
+                        author = "作者",
+                        readProfileId = ReadProfileId("literature"),
+                        literatureSubKind = null,
+                        clothColor = "#2C4056",
+                        supportedModes = setOf(ReadingSurfaceMode.REFLOWABLE),
+                        alreadyExisted = false,
+                    ),
+                )
+                "file:///dup.txt" -> Result.success(
+                    ImportedWork(
+                        workId = WorkId("local_dup"),
+                        title = "旧书",
+                        author = "作者",
+                        readProfileId = ReadProfileId("literature"),
+                        literatureSubKind = null,
+                        clothColor = "#2C4056",
+                        supportedModes = setOf(ReadingSurfaceMode.REFLOWABLE),
+                        alreadyExisted = true,
+                    ),
+                )
+                else -> Result.failure(
+                    AppFailureException(AppFailure.UnsupportedDrmOrFormat("MOBI/AZW3 is DRM-encrypted")),
+                )
+            }
+        }
+
+        vm.importLocalUris(
+            listOf(
+                "file:///new.txt" to "新书.txt",
+                "file:///dup.txt" to "旧书.txt",
+                "file:///bad.mobi" to "坏书.mobi",
+            ),
+        )
+
+        val message = vm.uiState.value.statusMessage.orEmpty()
+        assertTrue(message, message.contains("新增 1"))
+        assertTrue(message, message.contains("跳过重复 1"))
+        assertTrue(message, message.contains("失败 1"))
+        assertFalse(vm.uiState.value.isImporting)
+    }
+
+    @Test
+    fun `zip study pack failure falls back to direct book import`() = runTest {
+        val vault = FakeLibraryVault()
+        val registry = loadTestProfileRegistry()
+        val vm = BookshelfViewModel(vault, registry)
+        var ingestCalls = 0
+        var importCalls = 0
+        vault.ingestPackHandler = {
+            ingestCalls++
+            Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("manifest.json is missing")))
+        }
+        vault.importLocalHandler = {
+            importCalls++
+            Result.success(
+                ImportedWork(
+                    workId = WorkId("local_zip"),
+                    title = "压缩包",
+                    author = "作者",
+                    readProfileId = ReadProfileId("literature"),
+                    literatureSubKind = null,
+                    clothColor = "#2C4056",
+                    supportedModes = setOf(ReadingSurfaceMode.REFLOWABLE),
+                ),
+            )
+        }
+
+        vm.importLocalUri("file:///book.zip", "book.zip")
+
+        assertEquals(1, ingestCalls)
+        assertEquals(1, importCalls)
+        assertTrue(vm.uiState.value.statusMessage.orEmpty().contains("压缩包"))
+    }
+
+    @Test
+    fun `batch perspective applies to selection and leaves batch mode`() = runTest {
+        val vault = FakeLibraryVault()
+        val registry = loadTestProfileRegistry()
+        val vm = BookshelfViewModel(vault, registry)
+        vault.worksFlow.value = listOf(
+            sampleWorkSummary("w1", "第一本"),
+            sampleWorkSummary("w2", "第二本"),
+        )
+
+        vm.enterBatchMode()
+        vm.toggleSelectWork(WorkId("w1"))
+        vm.applyBatchPerspective(ReadProfileId("history"))
+
+        assertEquals(WorkId("w1") to ReadProfileId("history"), vault.overriddenProfiles.single().let { it.first to it.second })
+        assertFalse(vm.uiState.value.batchMode)
+        assertTrue(vm.uiState.value.selectedWorkIds.isEmpty())
+    }
+
+    @Test
+    fun `metadata dialog saves title author and cloth color`() = runTest {
+        val vault = FakeLibraryVault()
+        val registry = loadTestProfileRegistry()
+        val vm = BookshelfViewModel(vault, registry)
+        val work = sampleWorkSummary("w1", "旧名")
+        vault.worksFlow.value = listOf(work)
+
+        vm.openEditDialog(work)
+        assertEquals("w1", vm.uiState.value.editingWork?.workId?.raw)
+
+        vm.saveMetadata("新名", "新作者", "#2F6A52", null, false)
+
+        assertEquals(Triple(WorkId("w1"), "新名", "新作者"), vault.metadataUpdates.single())
+        assertNull(vm.uiState.value.editingWork)
+        assertEquals("新名", vault.worksFlow.value.single().title)
+    }
+
+    @Test
+    fun `detail tabs load annotations archive and keep commented bookmarks under with note`() = runTest {
+        val vault = FakeLibraryVault()
+        val reader = FakeReaderEngine()
+        val companion = FakeCompanionEngine(loadTestProfileRegistry())
+        val work = sampleWorkSummary("b1", "测试书")
+        vault.worksFlow.value = listOf(work)
+        vault.outlines["b1"] = WorkOutline(
+            workId = WorkId("b1"),
+            title = "测试书",
+            bodyChapters = listOf(
+                ChapterOutlineItem(ChapterOrdinal(1), "第一章", ChapterRole.BODY, estimatedMinutes = 5),
+            ),
+            notesChapters = emptyList(),
+            frontBackChapters = emptyList(),
+        )
+        reader.mergedRemoteNotes += NoteLogEntry(
+            noteId = "n1",
+            workId = WorkId("b1"),
+            deviceId = DeviceId("d1"),
+            anchor = ReadingAnchor.ReflowCfi(
+                ordinal = ChapterOrdinal(1),
+                href = "OEBPS/ch_01.xhtml",
+                progression = 0.2f,
+                totalProgression = 0.1f,
+                cfi = "epubcfi(/6/2[c01]!/4/2)",
+                textQuote = TextQuote("", "原文片段", ""),
+                blockId = BlockId("B01"),
+            ),
+            colorToken = AnnotationTokens.BOOKMARK,
+            comment = "书签笔记",
+            updatedAtEpochMs = 10L,
+        )
+        companion.archiveItems = listOf(
+            CompanionArchiveItem(
+                workId = WorkId("b1"),
+                scopeKey = "note:01:demo",
+                toolId = ToolId("explain"),
+                promptVersion = 1,
+                ordinal = ChapterOrdinal(1),
+                caption = "桌面笔记",
+                summary = "桌面旁批",
+                isDesktopNote = true,
+                isDiagram = false,
+                isPinned = true,
+                tokenCost = 0,
+                byteSize = 128,
+                createdAtMs = 1,
+                updatedAtMs = 2,
+                artifact = AuditedArtifact.MarkdownReadCard(caption = "桌面笔记", markdown = "# 桌面旁批"),
+            ),
+        )
+
+        val vm = BookDetailViewModel(
+            workId = WorkId("b1"),
+            libraryVault = vault,
+            readerEngine = reader,
+            profileRegistry = loadTestProfileRegistry(),
+            companionEngine = companion,
+        )
+
+        assertEquals(BookDetailTab.TOC, vm.uiState.value.selectedTab)
+        assertEquals(1, vm.uiState.value.notes.size)
+        assertEquals(1, vm.uiState.value.archiveItems.size)
+
+        vm.selectTab(BookDetailTab.ANNOTATIONS)
+        vm.setAnnotationFilter(AnnotationFilter.WITH_NOTE)
+        assertEquals(1, vm.uiState.value.filteredNotes.size)
+
+        vm.setAnnotationFilter(AnnotationFilter.BOOKMARK)
+        assertEquals(1, vm.uiState.value.filteredNotes.size)
+    }
+
+    @Test
+    fun `jumping to an annotation flushes progress and routes pdf anchors to the pdf engine`() = runTest {
+        val vault = FakeLibraryVault()
+        val reader = FakeReaderEngine()
+        val pdf = FakeReaderEngine()
+        val work = sampleWorkSummary("p1", "扫描书", format = "PDF", isScannedPdf = true)
+        vault.worksFlow.value = listOf(work)
+        vault.outlines["p1"] = WorkOutline(
+            workId = WorkId("p1"),
+            title = "扫描书",
+            bodyChapters = emptyList(),
+            notesChapters = emptyList(),
+            frontBackChapters = emptyList(),
+        )
+        val entry = NoteLogEntry(
+            noteId = "p-note",
+            workId = WorkId("p1"),
+            deviceId = DeviceId("d1"),
+            anchor = ReadingAnchor.PdfPage(
+                ordinal = ChapterOrdinal(1),
+                pageIndex = 4,
+                normalizedBoxes = emptyList(),
+            ),
+            colorToken = AnnotationTokens.encode(HighlightStyle.BACKGROUND, "yellow"),
+            comment = "第 5 页",
+            updatedAtEpochMs = 5L,
+        )
+        reader.mergedRemoteNotes += entry
+        pdf.mergedRemoteNotes += entry
+
+        val vm = BookDetailViewModel(
+            workId = WorkId("p1"),
+            libraryVault = vault,
+            readerEngine = reader,
+            profileRegistry = loadTestProfileRegistry(),
+            pdfReaderEngine = pdf,
+            pdfPageCountResolver = { 10 },
+        )
+
+        vm.jumpToAnnotation(entry)
+
+        assertEquals(0, reader.goToCalls.size)
+        assertEquals(2_000L, pdf.goToCalls.single().second)
+        assertTrue(pdf.flushCalls >= 1)
+        assertEquals(ReadingSurfaceMode.PDF_FIXED, vm.uiState.value.pendingNavigationMode)
+    }
+
+    @Test
+    fun `archive desktop note jump exposes jump metadata without requesting an llm`() = runTest {
+        val vault = FakeLibraryVault()
+        val reader = FakeReaderEngine()
+        val companion = FakeCompanionEngine(loadTestProfileRegistry())
+        vault.worksFlow.value = listOf(sampleWorkSummary("b2", "归档书"))
+        vault.outlines["b2"] = WorkOutline(
+            workId = WorkId("b2"),
+            title = "归档书",
+            bodyChapters = listOf(
+                ChapterOutlineItem(ChapterOrdinal(2), "第二章", ChapterRole.BODY, estimatedMinutes = 4),
+            ),
+            notesChapters = emptyList(),
+            frontBackChapters = emptyList(),
+        )
+        val item = CompanionArchiveItem(
+            workId = WorkId("b2"),
+            scopeKey = "note:02:demo",
+            toolId = ToolId("explain"),
+            promptVersion = 1,
+            ordinal = ChapterOrdinal(2),
+            caption = "桌面置顶笔记",
+            summary = "已置顶摘要",
+            isDesktopNote = true,
+            isDiagram = false,
+            isPinned = true,
+            tokenCost = 0,
+            byteSize = 256,
+            createdAtMs = 1,
+            updatedAtMs = 2,
+            artifact = AuditedArtifact.MarkdownReadCard(caption = "桌面置顶笔记", markdown = "# 摘要"),
+        )
+        companion.archiveItems = listOf(item)
+        val vm = BookDetailViewModel(
+            workId = WorkId("b2"),
+            libraryVault = vault,
+            readerEngine = reader,
+            profileRegistry = loadTestProfileRegistry(),
+            companionEngine = companion,
+        )
+
+        vm.jumpToArchiveItem(item)
+
+        val jump = vm.uiState.value.pendingCompanionOpen
+        assertNotNull(jump)
+        assertEquals(true, jump?.isDesktopNote)
+        assertEquals("note:02:demo", jump?.scopeKey)
+        assertEquals(ToolId("explain"), jump?.toolId)
+        assertTrue(reader.flushCalls >= 1)
+        assertTrue(companion.runToolRequests.isEmpty())
+        assertEquals(ReadingSurfaceMode.REFLOWABLE, vm.uiState.value.pendingNavigationMode)
+    }
+
+    @Test
+    fun `deleting a work marks state deleted and a reload clears it`() = runTest {
+        val vault = FakeLibraryVault()
+        val reader = FakeReaderEngine()
+        val work = sampleWorkSummary("d1", "待删书")
+        vault.worksFlow.value = listOf(work)
+        vault.outlines["d1"] = WorkOutline(
+            workId = WorkId("d1"),
+            title = "待删书",
+            bodyChapters = emptyList(),
+            notesChapters = emptyList(),
+            frontBackChapters = emptyList(),
+        )
+        var purged = 0
+        val vm = BookDetailViewModel(
+            workId = WorkId("d1"),
+            libraryVault = vault,
+            readerEngine = reader,
+            profileRegistry = loadTestProfileRegistry(),
+            onPurgeWorkState = { purged++ },
+        )
+
+        vm.deleteBook()
+
+        assertTrue(vm.uiState.value.bookDeleted)
+        assertEquals(1, purged)
+        assertEquals(listOf(WorkId("d1")), vault.deletedWorkIds)
+    }
+
 }

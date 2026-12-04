@@ -158,6 +158,50 @@ class W25ReaderProgressListTest {
         assertEquals(null, engine.activeState.value.workId)
     }
 
+    @Test
+    fun `pending progress newer than the stored row wins in listAllProgress`() = runTest {
+        val dao = db.readerDao()
+        val stored = ReadingAnchor.ReflowCfi(
+            ordinal = ChapterOrdinal(1),
+            href = "OEBPS/ch_01.xhtml",
+            progression = 0.1f,
+            totalProgression = 0.1f,
+            cfi = "epubcfi(/6/2!/4/2)",
+            textQuote = TextQuote("", "开篇", ""),
+        )
+        dao.upsertProgress(
+            ReadingProgressEntity(
+                workId = "local_pending",
+                surfaceMode = "reflowable",
+                cursorJson = json.encodeToString(ReadingAnchor.serializer(), stored),
+                updatedAtMs = 1_000L,
+            ),
+        )
+
+        val pendingAnchor = ReadingAnchor.BlockOffset(
+            ordinal = ChapterOrdinal(4),
+            blockId = app.banread.model.BlockId("B03"),
+            charStart = 2,
+            charEnd = 10,
+            snippet = "新的进度",
+        )
+        val persist = DefaultReaderEngine::class.java.declaredMethods.single {
+            it.name.startsWith("scheduleDebouncedProgressPersist")
+        }
+        persist.isAccessible = true
+        persist.invoke(
+            engine,
+            "local_pending",
+            app.banread.model.ReadingSurfaceMode.REFLOWABLE,
+            pendingAnchor,
+        )
+
+        val shard = engine.listAllProgress().single { it.workId.raw == "local_pending" }
+
+        assertEquals(pendingAnchor, shard.cursor)
+        assertTrue(shard.updatedAtEpochMs >= 1_000L)
+    }
+
     private class StubRenderer : BookRendererPort {
         private val events = MutableSharedFlow<ReadingAnchor>(extraBufferCapacity = 8)
         override val locationEvents: Flow<ReadingAnchor> = events.asSharedFlow()
