@@ -86,4 +86,35 @@ class ReaderCssGeneratorTest {
         val darkCss = ReaderCssGenerator.generate(typography, ReaderTheme.SLATE_NIGHT)
         assertTrue(darkCss.contains("#FBBF24"))
     }
+
+    @Test
+    fun `honest system font families map to stable stacks`() {
+        val defaultCss = ReaderCssGenerator.generate(typography.copy(fontFamily = ""), ReaderTheme.PAPER_LIGHT)
+        assertTrue(defaultCss.contains("font-family: system-ui, -apple-system, \"Noto Sans CJK SC\", sans-serif"))
+
+        val systemUiCss = ReaderCssGenerator.generate(typography.copy(fontFamily = "system-ui"), ReaderTheme.PAPER_LIGHT)
+        assertTrue(systemUiCss.contains("font-family: system-ui, -apple-system, \"Noto Sans CJK SC\", sans-serif"))
+        assertFalse(systemUiCss.contains("\"LXGW WenKai\""))
+
+        val serifCss = ReaderCssGenerator.generate(typography.copy(fontFamily = "Noto Serif CJK SC"), ReaderTheme.PAPER_LIGHT)
+        assertTrue(serifCss.contains("\"Noto Serif CJK SC\", \"Source Han Serif SC\", \"Songti SC\", serif"))
+
+        val sansCss = ReaderCssGenerator.generate(typography.copy(fontFamily = "Noto Sans CJK SC"), ReaderTheme.PAPER_LIGHT)
+        assertTrue(sansCss.contains("\"Noto Sans CJK SC\", \"Source Han Sans SC\", \"PingFang SC\", sans-serif"))
+    }
+
+    @Test
+    fun `text alignment left emits left and justify emits justify`() {
+        val leftCss = ReaderCssGenerator.generate(typography, ReaderTheme.PAPER_LIGHT, TextAlignment.LEFT)
+        assertTrue(leftCss.contains("text-align: left"))
+
+        val justifyCss = ReaderCssGenerator.generate(typography, ReaderTheme.PAPER_LIGHT, TextAlignment.JUSTIFY)
+        assertTrue(justifyCss.contains("text-align: justify"))
+    }
+
+    @Test
+    fun `custom imported family still falls back to noto serif`() {
+        val css = ReaderCssGenerator.generate(typography.copy(fontFamily = "BanReadSong"), ReaderTheme.PAPER_LIGHT)
+        assertTrue(css.contains("\"BanReadSong\", \"Noto Serif CJK SC\", serif"))
+    }
 }

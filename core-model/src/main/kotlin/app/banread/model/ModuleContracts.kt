@@ -24,6 +24,7 @@ interface LibraryVault {
     suspend fun resolveCoverFile(workId: WorkId): File?
     suspend fun resolveOriginalBookFile(workId: WorkId): File? = null
     suspend fun deleteWork(workId: WorkId): Result<Unit>
+    suspend fun searchBlocks(workId: WorkId, query: String, limit: Int = 100): List<BookSearchHit> = emptyList()
 }
 
 data class ImportedWork(
@@ -116,6 +117,13 @@ interface ReaderEngine {
     suspend fun listNoteLogEntries(workId: WorkId, includeDeleted: Boolean = true): List<NoteLogEntry> = emptyList()
     suspend fun mergeRemoteAnnotations(workId: WorkId, entries: List<NoteLogEntry>): Int = 0
     suspend fun deleteAnnotation(workId: WorkId, noteId: String) {}
+    suspend fun updateAnnotation(
+        workId: WorkId,
+        noteId: String,
+        colorToken: String,
+        comment: String,
+    ): Boolean = false
+    suspend fun searchInBook(workId: WorkId, query: String, limit: Int = 100): List<BookSearchHit> = emptyList()
     suspend fun migrateWorkState(fromWorkId: WorkId, toWorkId: WorkId) {}
     suspend fun deleteWorkState(workId: WorkId) {}
 }
@@ -147,6 +155,68 @@ data class TypographyProfile(
     val paragraphSpacingDp: Float,
     val horizontalMarginDp: Float,
     val squeezeChinesePunctuation: Boolean = true,
+    val textAlignment: TextAlignment = TextAlignment.JUSTIFY,
+)
+
+enum class TextAlignment {
+    LEFT,
+    JUSTIFY,
+}
+
+enum class HighlightStyle {
+    BACKGROUND,
+    SOLID,
+    WAVY,
+}
+
+/**
+ * Encodes annotation style and color into the single `colorToken` column, keeping the database
+ * schema and the multi-device sync payload untouched.
+ */
+object AnnotationTokens {
+    const val BOOKMARK = "BOOKMARK"
+
+    private const val SOLID_PREFIX = "SOLID"
+    private const val WAVY_PREFIX = "WAVY"
+    private const val DEFAULT_COLOR = "YELLOW"
+
+    fun isBookmark(colorToken: String): Boolean =
+        colorToken.trim().equals(BOOKMARK, ignoreCase = true)
+
+    fun encode(style: HighlightStyle, colorKey: String): String {
+        val upper = colorKey.trim().uppercase().ifBlank { DEFAULT_COLOR }
+        return when (style) {
+            HighlightStyle.BACKGROUND -> upper
+            HighlightStyle.SOLID -> "$SOLID_PREFIX:$upper"
+            HighlightStyle.WAVY -> "$WAVY_PREFIX:$upper"
+        }
+    }
+
+    fun parseStyle(colorToken: String): HighlightStyle {
+        val prefix = colorToken.substringBefore(':', missingDelimiterValue = "")
+            .trim()
+            .uppercase()
+        return when (prefix) {
+            SOLID_PREFIX, "SOLID_UNDERLINE" -> HighlightStyle.SOLID
+            WAVY_PREFIX, "WAVY_UNDERLINE" -> HighlightStyle.WAVY
+            else -> HighlightStyle.BACKGROUND
+        }
+    }
+
+    fun parseColorKey(colorToken: String): String {
+        val raw = if (colorToken.contains(':')) colorToken.substringAfter(':') else colorToken
+        return raw.trim().uppercase().ifBlank { DEFAULT_COLOR }
+    }
+}
+
+data class BookSearchHit(
+    val ordinal: ChapterOrdinal,
+    val chapterTitle: String,
+    val blockId: BlockId? = null,
+    val cfi: String = "",
+    val snippet: String,
+    val matchStart: Int = 0,
+    val matchEnd: Int = 0,
 )
 
 enum class ReaderTheme {

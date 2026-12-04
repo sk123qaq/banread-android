@@ -8,6 +8,7 @@ import app.banread.model.AppFailureException
 import app.banread.model.BcBookManifest
 import app.banread.model.BlockId
 import app.banread.model.BookBlock
+import app.banread.model.BookSearchHit
 import app.banread.model.BookSlice
 import app.banread.model.BookSourceHash
 import app.banread.model.ChapterContentHash
@@ -634,6 +635,48 @@ internal class RoomLibraryVault private constructor(
             dao.deleteWorkTree(workId.raw)
             deleteWorkFilesOnDisk(workId.raw, existing?.originalFilePath)
         }
+    }
+
+    override suspend fun searchBlocks(workId: WorkId, query: String, limit: Int): List<BookSearchHit> =
+        withContext(Dispatchers.IO) {
+            val needle = query.trim()
+            if (needle.isEmpty() || limit <= 0) return@withContext emptyList()
+            val pattern = "%" + escapeSqlLike(needle) + "%"
+            val rows = dao.searchBlocks(workId.raw, pattern, limit)
+            if (rows.isEmpty()) return@withContext emptyList()
+            val titles = dao.getChapters(workId.raw).associate { it.ordinal to it.title }
+            rows.mapNotNull { row -> row.toSearchHit(needle, titles[row.ordinal]) }
+        }
+
+    private fun escapeSqlLike(raw: String): String = buildString(raw.length) {
+        for (ch in raw) {
+            when (ch) {
+                '\\', '%', '_' -> append('\\').append(ch)
+                else -> append(ch)
+            }
+        }
+    }
+
+    private fun ChapterBlockEntity.toSearchHit(needle: String, chapterTitle: String?): BookSearchHit? {
+        val matchIndex = cleanText.indexOf(needle, ignoreCase = true)
+        if (matchIndex < 0) return null
+        val contextRadius = 36
+        val snippetStart = maxOf(0, matchIndex - contextRadius)
+        val snippetEnd = minOf(cleanText.length, matchIndex + needle.length + contextRadius)
+        val leadingEllipsis = if (snippetStart > 0) "…" else ""
+        val trailingEllipsis = if (snippetEnd < cleanText.length) "…" else ""
+        val snippet = leadingEllipsis +
+            cleanText.substring(snippetStart, snippetEnd) +
+            trailingEllipsis
+        val matchStart = leadingEllipsis.length + (matchIndex - snippetStart)
+        return BookSearchHit(
+            ordinal = ChapterOrdinal(maxOf(1, ordinal)),
+            chapterTitle = chapterTitle.orEmpty(),
+            blockId = BlockId(blockId),
+            snippet = snippet,
+            matchStart = matchStart,
+            matchEnd = matchStart + needle.length,
+        )
     }
 
     private fun workSandboxDir(workIdRaw: String): File = File(filesRoot, "works/$workIdRaw")

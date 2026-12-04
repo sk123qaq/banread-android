@@ -2,6 +2,7 @@ package app.banread.app.data
 
 import android.content.Context
 import app.banread.model.ReaderTheme
+import app.banread.model.TextAlignment
 import app.banread.reader.PaginationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,9 @@ class AppPreferencesStoreTest {
         assertEquals(12f, state.typography.paragraphSpacingDp, 0.01f)
         assertEquals(20f, state.typography.horizontalMarginDp, 0.01f)
         assertTrue(state.typography.squeezeChinesePunctuation)
+        assertEquals(TextAlignment.JUSTIFY, state.typography.textAlignment)
+        assertFalse(state.keepScreenOn)
+        assertFalse(state.followSystemDark)
     }
 
     @Test
@@ -74,8 +78,11 @@ class AppPreferencesStoreTest {
                 paragraphSpacingDp = 18f,
                 horizontalMarginDp = 30f,
                 squeezeChinesePunctuation = false,
+                textAlignment = TextAlignment.LEFT,
             ),
         )
+        first.setKeepScreenOn(true)
+        first.setFollowSystemDark(true)
 
         val second = SharedPrefsAppPreferencesStore(context)
         val state = second.state.value
@@ -88,6 +95,29 @@ class AppPreferencesStoreTest {
         assertEquals(18f, state.typography.paragraphSpacingDp, 0.01f)
         assertEquals(30f, state.typography.horizontalMarginDp, 0.01f)
         assertFalse(state.typography.squeezeChinesePunctuation)
+        assertEquals(TextAlignment.LEFT, state.typography.textAlignment)
+        assertTrue(state.keepScreenOn)
+        assertTrue(state.followSystemDark)
+    }
+
+    @Test
+    fun `an unknown alignment token falls back to justified text`() {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString("typo_text_alignment", "SIDEWAYS")
+            .commit()
+
+        val store = SharedPrefsAppPreferencesStore(context)
+
+        assertEquals(TextAlignment.JUSTIFY, store.state.value.typography.textAlignment)
+    }
+
+    @Test
+    fun `effective reader theme follows the system only when asked to`() {
+        assertEquals(ReaderTheme.SEPIA_WARM, resolveEffectiveReaderTheme(ReaderTheme.SEPIA_WARM, false, true))
+        assertEquals(ReaderTheme.SLATE_NIGHT, resolveEffectiveReaderTheme(ReaderTheme.PAPER_LIGHT, true, true))
+        assertEquals(ReaderTheme.AMOLED_BLACK, resolveEffectiveReaderTheme(ReaderTheme.AMOLED_BLACK, true, true))
+        assertEquals(ReaderTheme.SEPIA_WARM, resolveEffectiveReaderTheme(ReaderTheme.SLATE_NIGHT, true, false))
+        assertEquals(ReaderTheme.PAPER_LIGHT, resolveEffectiveReaderTheme(ReaderTheme.PAPER_LIGHT, true, false))
     }
 
     private companion object {

@@ -217,6 +217,13 @@ internal interface LibraryDao {
     @Query("SELECT * FROM chapter_blocks WHERE workId = :workId ORDER BY ordinal ASC, blockIndex ASC")
     suspend fun getAllBlocksForWork(workId: String): List<ChapterBlockEntity>
 
+    @Query(
+        "SELECT * FROM chapter_blocks WHERE workId = :workId " +
+            "AND cleanText LIKE :pattern ESCAPE '\\' " +
+            "ORDER BY ordinal ASC, blockIndex ASC LIMIT :limit",
+    )
+    suspend fun searchBlocks(workId: String, pattern: String, limit: Int): List<ChapterBlockEntity>
+
     @Query("SELECT * FROM footnotes WHERE workId = :workId ORDER BY sourceChapterOrdinal ASC, footnoteId ASC")
     suspend fun getFootnotesForWork(workId: String): List<FootnoteEntity>
 
