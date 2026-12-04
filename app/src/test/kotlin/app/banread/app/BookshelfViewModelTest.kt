@@ -92,6 +92,32 @@ class BookshelfViewModelTest {
     }
 
     @Test
+    fun `local import forwards the picked display name to the vault`() = runTest {
+        val vault = FakeLibraryVault()
+        val vm = BookshelfViewModel(vault, loadTestProfileRegistry())
+        vault.importLocalHandler = {
+            Result.success(
+                ImportedWork(
+                    workId = WorkId("local_pdf_01"),
+                    title = "营造法式",
+                    author = "",
+                    readProfileId = ReadProfileId("literature"),
+                    literatureSubKind = null,
+                    clothColor = "#8C6B4F",
+                    supportedModes = setOf(ReadingSurfaceMode.PDF_FIXED),
+                ),
+            )
+        }
+
+        vm.importLocalUri(
+            "content://com.android.providers.downloads.documents/document/msf%3A42",
+            displayName = "营造法式.pdf",
+        )
+
+        assertEquals("营造法式.pdf", vault.lastImportDisplayName)
+    }
+
+    @Test
     fun `confirmDeleteWork cascades purge only when libraryVault deleteWork succeeds`() = runTest {
         val purged = mutableListOf<WorkId>()
         val okVault = FakeLibraryVault()

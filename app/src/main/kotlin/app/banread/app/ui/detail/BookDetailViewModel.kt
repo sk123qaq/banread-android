@@ -44,6 +44,7 @@ class BookDetailViewModel(
     private val libraryVault: LibraryVault,
     private val readerEngine: ReaderEngine,
     private val profileRegistry: ProfileRegistry,
+    private val pdfReaderEngine: ReaderEngine? = null,
 ) : ViewModel() {
 
     private val deduplicatedProfiles = profileRegistry.profiles.distinctBy { it.readType }
@@ -69,11 +70,12 @@ class BookDetailViewModel(
             runCatching {
                 val summary = libraryVault.getWorkSummary(workId)
                 val outline = libraryVault.getWorkOutline(workId)
-                val currentOrdinal = readerEngine.activeState.value
+                val progressEngine = activeEngineFor(resolveReaderMode(summary))
+                val currentOrdinal = progressEngine.activeState.value
                     .takeIf { it.workId == workId }
                     ?.currentCursor
                     ?.ordinal
-                    ?: runCatching { readerEngine.snapshotProgress(workId)?.cursor?.ordinal }.getOrNull()
+                    ?: runCatching { progressEngine.snapshotProgress(workId)?.cursor?.ordinal }.getOrNull()
                 val profileId = outline.readProfileId ?: summary?.readProfileId ?: profileRegistry.defaultReadType
                 val profile = profileRegistry.profileById(profileId)
                 _uiState.value = _uiState.value.copy(
@@ -124,7 +126,7 @@ class BookDetailViewModel(
         if (navigationJob?.isActive == true) return
         navigationJob = viewModelScope.launch {
             try {
-                readerEngine.open(workId, mode)
+                activeEngineFor(mode).open(workId, mode)
                 _uiState.value = _uiState.value.copy(pendingNavigationMode = mode)
             } catch (e: CancellationException) {
                 throw e
@@ -143,7 +145,8 @@ class BookDetailViewModel(
         if (navigationJob?.isActive == true) return
         navigationJob = viewModelScope.launch {
             try {
-                readerEngine.open(workId, mode)
+                val engine = activeEngineFor(mode)
+                engine.open(workId, mode)
                 val anchor = runCatching {
                     libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
                 }.getOrElse {
@@ -161,7 +164,7 @@ class BookDetailViewModel(
                         )
                     }
                 }
-                readerEngine.goTo(anchor)
+                engine.goTo(anchor)
                 _uiState.value = _uiState.value.copy(
                     currentOrdinal = ordinal,
                     pendingNavigationMode = mode,
@@ -174,8 +177,10 @@ class BookDetailViewModel(
         }
     }
 
-    private fun resolveReaderMode(): ReadingSurfaceMode {
-        val summary = _uiState.value.summary
+    private fun activeEngineFor(mode: ReadingSurfaceMode): ReaderEngine =
+        if (mode == ReadingSurfaceMode.PDF_FIXED) (pdfReaderEngine ?: readerEngine) else readerEngine
+
+    private fun resolveReaderMode(summary: WorkSummary? = _uiState.value.summary): ReadingSurfaceMode {
         return if (summary != null && ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
             ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
         ) {
@@ -195,10 +200,11 @@ class BookDetailViewModel(
             libraryVault: LibraryVault,
             readerEngine: ReaderEngine,
             profileRegistry: ProfileRegistry,
+            pdfReaderEngine: ReaderEngine? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                BookDetailViewModel(workId, libraryVault, readerEngine, profileRegistry) as T
+                BookDetailViewModel(workId, libraryVault, readerEngine, profileRegistry, pdfReaderEngine) as T
         }
     }
 }

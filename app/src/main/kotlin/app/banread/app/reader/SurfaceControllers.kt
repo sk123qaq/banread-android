@@ -4,8 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.webkit.WebView
 import app.banread.model.AuditedArtifact
+import app.banread.model.ChapterOrdinal
 import app.banread.model.NormalizedRect
 import app.banread.model.ReaderTheme
+import app.banread.model.ReadingAnchor
 import app.banread.model.VizHostEvent
 import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.FootnoteClickEvent
@@ -43,6 +45,8 @@ interface PdfSurfaceController {
     val viewportState: StateFlow<PdfViewportState>
     fun setZoomAndPan(scale: Float, panX: Float, panY: Float)
     fun setAutoCrop(enabled: Boolean)
+    fun setInvertColors(enabled: Boolean)
+    suspend fun goToPage(pageIndex: Int)
     suspend fun nextPage()
     suspend fun prevPage()
     suspend fun renderCurrentPage(targetWidthPx: Int): RenderedPdfPage?
@@ -56,6 +60,9 @@ class PdfiumSurfaceController(
     override fun setZoomAndPan(scale: Float, panX: Float, panY: Float) =
         adapter.setZoomAndPan(scale, panX, panY)
     override fun setAutoCrop(enabled: Boolean) = adapter.setAutoCrop(enabled)
+    override fun setInvertColors(enabled: Boolean) = adapter.setInvertColors(enabled)
+    override suspend fun goToPage(pageIndex: Int) =
+        adapter.navigate(ReadingAnchor.PdfPage(ChapterOrdinal(pageIndex + 1), pageIndex, emptyList()))
     override suspend fun nextPage() = adapter.nextPage()
     override suspend fun prevPage() = adapter.prevPage()
     override suspend fun renderCurrentPage(targetWidthPx: Int): RenderedPdfPage? =

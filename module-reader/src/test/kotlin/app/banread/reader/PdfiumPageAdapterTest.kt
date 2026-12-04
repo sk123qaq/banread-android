@@ -1,12 +1,16 @@
 package app.banread.reader
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.ParcelFileDescriptor
 import app.banread.model.ChapterOrdinal
+import app.banread.model.NormalizedRect
 import app.banread.model.ReadingAnchor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
@@ -24,6 +28,57 @@ class PdfiumPageAdapterTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+
+    @Test
+    fun `invert colors toggle is reflected in the viewport state`() {
+        val adapter = PdfiumPageAdapter()
+
+        assertFalse(adapter.viewportState.value.invertColors)
+        adapter.setInvertColors(true)
+        assertTrue(adapter.viewportState.value.invertColors)
+        adapter.setInvertColors(false)
+        assertFalse(adapter.viewportState.value.invertColors)
+    }
+
+    @Test
+    fun `render pixels are clamped to the safe width range and the ten megapixel budget`() {
+        val normal = PdfiumPageAdapter.clampedRenderPixels(1080, 1.414f)
+        assertEquals(1080, normal.first)
+        assertTrue(normal.second > 0)
+        assertTrue(normal.first.toLong() * normal.second.toLong() <= 10_000_000L)
+
+        val tooWide = PdfiumPageAdapter.clampedRenderPixels(5000, 1.4f)
+        assertTrue(tooWide.first in 2000..2880)
+        assertTrue(tooWide.first.toLong() * tooWide.second.toLong() <= 10_000_000L)
+
+        val tiny = PdfiumPageAdapter.clampedRenderPixels(1, 1f)
+        assertEquals(64, tiny.first)
+        assertEquals(64, tiny.second)
+
+        val banner = PdfiumPageAdapter.clampedRenderPixels(2880, 120f)
+        assertTrue(banner.first >= 64)
+        assertTrue(banner.second >= 64)
+        assertTrue(banner.first.toLong() * banner.second.toLong() <= 10_000_000L)
+    }
+
+    @Test
+    fun `content bounding box samples rows without allocating a full frame buffer`() {
+        val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        val black = IntArray(41 * 51) { Color.BLACK }
+        bitmap.setPixels(black, 0, 41, 20, 30, 41, 51)
+
+        val box = PdfiumPageAdapter.detectContentBoundingBox(bitmap)
+
+        assertEquals(0.18f, box.left, 0.02f)
+        assertEquals(0.28f, box.top, 0.02f)
+        assertEquals(0.63f, box.right, 0.02f)
+        assertEquals(0.83f, box.bottom, 0.02f)
+
+        bitmap.eraseColor(Color.WHITE)
+        assertEquals(NormalizedRect(0f, 0f, 1f, 1f), PdfiumPageAdapter.detectContentBoundingBox(bitmap))
+    }
 
     @Test
     fun `renderer construction failure closes the opened file descriptor`() {

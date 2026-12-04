@@ -81,7 +81,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
 | `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[x] DONE (8f3e61f, 2026-12-04)` |
 | `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[ ] TODO` |
-| `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
+| `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[x] DONE (f0db736, 2026-12-03)` |
 | `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
 | `W2-5` | Wave 2 | 书架、详情页与多格式导入升级（排序进度与批量 / 详情三 Tab / `foliate-js` 解析 MOBI / TXT+MD / `ACTION_VIEW`） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-1` | `[ ] TODO` |
 | `W3-0` | Wave 3 | 🎨 **设置中心 / 同步 / 传书中心静态 HTML 原型设计与评审**（覆盖第 3 节 单元 6～8） | 🎨 **原型本身** | 2h | `W2-0` | `[ ] TODO` |
@@ -361,6 +361,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
   - [x] Round-2 补齐：`DefaultReaderEngineFontScaleTest`（`applySystemFontScale(1.3f)` 重推 `font-size: 23.4px !important`，`1.302f` 不重复重推；`3f`→36.0px、`0.1f`→14.4px 钳制）、`W21ThemeAndA11yGuardTest` 新增 `resolveAppFile()` 与 Compose/WebView/Viz 三方色板一致性（`#DF745D`、`#181817`）、`UserFacingErrorsTest` 新增 6 类网络/文件异常中文化且不泄露类名用例。
   - [x] 实跑结果（2026-12-03）：`JAVA_HOME=…temurin-21 ANDROID_HOME=…/Android/Sdk ./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease -Pbanread.allowUnsignedRelease=true` exit 0（app 115 / core-model 31 / ai 27 / companion 17 / library 48 / reader 54 / sync 35 / viz 23，`lint-results-debug.txt` 0 errors / 58 warnings）；无签名 `:app:assembleRelease` 在 `:app:verifyReleaseSigningConfig` fail-closed exit 1；TLA+ `ReaderSessionCore.cfg`/`ReaderSession.cfg` exit 0、`ReaderSessionUnlocked.cfg` exit 12 `is violated`；模拟器三主题实测（run `artifacts/verify-banread/20261203T144423Z`）书架/详情/阅读器/伴读/设置 + BYOK 键盘态截图核验：暗色药丸与「在读」徽章无白字隐形、BYOK `取消/保存` 位于键盘上方。说明：本机模拟器 WebView 正文（含 `origin/main` 基线对照）不渲染文字，属既有环境问题，非本 PR 回归。
   - [x] Round-2 实跑结果（2026-12-04）：新增 `BanReadCenteredLazyColumn` 与纵向滚动页居中后，书籍详情、设置主页/模型子页、云同步、桌面连接四页与传书中心全部内容及底部操作栏限制 640dp 居中，`CloudSyncPage` 重复 `.imePadding()` 已移除；`ByokEditorDialog` 改用 `ViewCompat.getRootWindowInsets` 判断 IME 可见性并用 `getWindowVisibleDisplayFrame` 换算窗口遮挡高度，去掉 `+28.dp`，未弹键盘时不再误判；`ReflowReaderScreen` 伴读 FAB 与划词芯片补回 `Sparkles` 矢量图标、`PdfReaderScreen` 发送图问补图标、`BanReadIcons.GraphNodes` 改为三节点圆弧图、桌面连接 `✓ 全选` 改为 `SingleLinePill` + `Icons.Filled.Check`。复跑全量门禁 exit 0（app 117 / core-model 31 / ai 27 / companion 17 / library 48 / reader 56 / sync 35 / viz 23，合计 354 tests 0 failed / 0 skipped，`lint-results-debug.txt` 0 errors / 58 warnings）；`./gradlew :app:assembleRelease` 仍在 `:app:verifyReleaseSigningConfig` fail-closed exit 1；TLA+ 三配置结果不变（Core/Session exit 0、Unlocked exit 12 `is violated`，states 与 TTrace 已清理）；模拟器实测 run `artifacts/verify-banread/20261204T012405Z`：`r2-byok-idle-night.png`（夜墨未弹键盘弹窗自然包裹居中）、`r2-byok-ime-night.png`（键盘弹出后 `取消/保存` 完整位于键盘上方）、`r2-reader-night.png`（伴读 FAB 显示矢量火花图标）、`r2-companion-night.png`（因果反馈回路图三节点图标清晰）。
+  - [x] 合并 `origin/main`（`d79ca41`，含 PR #33 `W2-3`）后复测（2026-12-04）：冲突仅落在 `PdfReaderScreen.kt` 与 `PdfReaderViewModel.kt`，以 `origin/main` 的 W2-3 实现为基准并叠加本项改造（`框选图问`/`自动裁白边`/`夜间反色` 补 `selected` 与矢量图标、`发送图问` 火花图标、`ScannedCropPromptDialog` 补 `.imePadding()`、PDF 重排提示改走 `userFacingErrorText`）；全量门禁 exit 0，350＋W2-3 新增测试全部通过、`lint-results-debug.txt` 0 errors，Release 仍 fail-closed，TLA+ 三配置结果不变。
 
 ---
 
@@ -381,15 +382,16 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W2-3` PDF 阅读器体验追平与导入/识别修复
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：3～4h ｜ **依赖**：`W2-0`, `W2-1`, `W1-3`
+#### [x] `W2-3` PDF 阅读器体验追平与导入/识别修复
+- **状态**：`[x] DONE (96de11e, 2026-12-03)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：3～4h ｜ **依赖**：`W2-0`, `W2-1`, `W1-3`
 - **要改的文件与内容**：
-  - [ ] **真实渲染 adapter 已算出的视图能力**：`PdfReaderScreen.kt:234-340` 真实应用 `RenderedPdfPage.contentBox`（自动裁白边）、`invertColors`（暗色/夜墨/纯黑反色 `ColorMatrix` 滤镜）以及 `overlays` 批注/高亮绘制，并优化高倍率缩放时重绘清晰度。
-  - [ ] **沉浸 HUD 与手势修复**：替换三层常驻栏为点击切换沉浸 HUD，新增页码拖动滑块、点击页码直达跳转弹窗、书签、主题/夜间切换、左右滑动/点击翻页；修复横屏宽高比适配与 `panX`/`panY` 边界夹紧。
-  - [ ] **按拍板 #3 处理重排按钮与增强图问**：仅当 `WorkSummary.supportedModes` 真实包含 `REFLOWABLE` 时显示「切换流式重排」，纯本地 PDF 隐藏；框选图问 Sheet 补齐多轮追问、复制与存为本书笔记；渲染失败显示错误态与重试按钮。
-  - [ ] **PDF 导入与详情打通**：`MainActivity.kt:324-327` 不再跳过详情页；`BookshelfViewModel.kt:88-109` 透传 SAF `DISPLAY_NAME` 解决 PDF 标题变成 `msf%3A...` 的问题；改进 `LocalBookInspector.kt:1220-1236` `probeIsScannedPdf()`（借助 `PdfRenderer`/流解析替代仅扫前 2MB ASCII）。
+  - [x] **真实渲染 adapter 已算出的视图能力**：`PdfReaderScreen.kt:234-340` 真实应用 `RenderedPdfPage.contentBox`（自动裁白边）、`invertColors`（暗色/夜墨/纯黑反色 `ColorMatrix` 滤镜）以及 `overlays` 批注/高亮绘制，并优化高倍率缩放时重绘清晰度。
+  - [x] **沉浸 HUD 与手势修复**：替换三层常驻栏为点击切换沉浸 HUD，新增页码拖动滑块、点击页码直达跳转弹窗、书签、主题/夜间切换、左右滑动/点击翻页；修复横屏宽高比适配与 `panX`/`panY` 边界夹紧。
+  - [x] **按拍板 #3 处理重排按钮与增强图问**：仅当 `WorkSummary.supportedModes` 真实包含 `REFLOWABLE` 时显示「切换流式重排」，纯本地 PDF 隐藏；框选图问 Sheet 补齐多轮追问、复制与存为本书笔记；渲染失败显示错误态与重试按钮。
+  - [x] **PDF 导入与详情打通**：`MainActivity.kt:324-327` 不再跳过详情页；`BookshelfViewModel.kt:88-109` 透传 SAF `DISPLAY_NAME` 解决 PDF 标题变成 `msf%3A...` 的问题；改进 `LocalBookInspector.kt:1220-1236` `probeIsScannedPdf()`（借助 `PdfRenderer`/流解析替代仅扫前 2MB ASCII）。
 - **验收与测试**：
-  - [ ] 新增 `PdfReaderViewModel` / `PdfiumPageAdapter` / 导入标题与扫描版识别测试；真机/模拟器核验夜间反色与自动裁白边截图；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - [x] 新增 `PdfReaderViewModel` / `PdfiumPageAdapter` / 导入标题与扫描版识别测试；真机/模拟器核验夜间反色与自动裁白边截图；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+    - 实测（2026-12-03, f0db736）：`./gradlew :core-model:test testDebugUnitTest` 378 tests / 0 failed / 0 skipped（含 CommentHygieneGuardTest、PdfReaderW23Test、PdfImportAndScanDetectionTest、PdfiumPageAdapterTest）；`:app:lintDebug` 0 errors；`:app:assembleDebug` 与 `:app:assembleRelease -Pbanread.allowUnsignedRelease=true` 均通过；模拟器 `banread-verify` 实测导入 `w23-verify-sample.pdf` 标题为 `w23-verify-sample`、纯 PDF 进入详情页、裁白边/夜间反色/跳页/书签截图留证，`annotations` 写入 `BOOKMARK`、`reading_progress` 推进到 `PDF_FIXED` 第 2 页。
 
 ---
 

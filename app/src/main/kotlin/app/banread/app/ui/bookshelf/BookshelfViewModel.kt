@@ -103,12 +103,12 @@ class BookshelfViewModel(
                 lowerName.endsWith(".zip") -> {
                     val packResult = libraryVault.ingestStudyPack(sourceUri)
                     if (packResult.isFailure && packResult.exceptionOrNull()?.message?.contains("manifest.json", ignoreCase = true) == true) {
-                        libraryVault.importLocalBook(sourceUri)
+                        libraryVault.importLocalBook(sourceUri, displayName)
                     } else {
                         packResult
                     }
                 }
-                else -> libraryVault.importLocalBook(sourceUri)
+                else -> libraryVault.importLocalBook(sourceUri, displayName)
             }
 
             result.fold(
