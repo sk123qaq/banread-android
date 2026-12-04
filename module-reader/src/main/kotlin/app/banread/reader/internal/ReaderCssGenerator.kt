@@ -68,10 +68,13 @@ internal object ReaderCssGenerator {
             )
         }
 
-        val fontFamilyCss = if (typography.fontFamily.isNotBlank()) {
-            """"${escapeCssString(typography.fontFamily)}", "Noto Serif CJK SC", serif"""
-        } else {
-            """"Noto Serif CJK SC", serif"""
+        val fontFamilyCss = when (typography.fontFamily.trim()) {
+            "", "system-ui" -> """system-ui, -apple-system, "Noto Sans CJK SC", sans-serif"""
+            "Noto Serif CJK SC" ->
+                """"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", serif"""
+            "Noto Sans CJK SC" ->
+                """"Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", sans-serif"""
+            else -> """"${escapeCssString(typography.fontFamily)}", "Noto Serif CJK SC", serif"""
         }
         val sansFamily = """"Noto Sans CJK SC", "PingFang SC", sans-serif"""
         val monoFamily = """ui-monospace, "JetBrains Mono", "Noto Sans Mono CJK SC", monospace"""

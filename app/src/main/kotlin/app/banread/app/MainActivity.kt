@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import app.banread.app.ui.bookshelf.BookshelfViewModel
 import app.banread.app.ui.companion.CompanionDetent
 import app.banread.app.ui.companion.CompanionScopeChoice
 import app.banread.app.ui.companion.CompanionSheetOverlay
+import app.banread.app.data.resolveEffectiveReaderTheme
 import app.banread.app.ui.companion.CompanionUiState
 import app.banread.app.ui.companion.CompanionViewModel
 import app.banread.app.ui.detail.BookDetailScreen
@@ -167,7 +169,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by appContainer.appPreferences.state.collectAsState()
             val incomingPayload by pendingExternalPayload
-            val isDarkTheme = BanReadPalettes.forTheme(prefs.theme).isDark
+            val systemInDark = isSystemInDarkTheme()
+            val effectiveTheme = resolveEffectiveReaderTheme(
+                selectedTheme = prefs.theme,
+                followSystemDark = prefs.followSystemDark,
+                systemIsDark = systemInDark,
+            )
+            val isDarkTheme = BanReadPalettes.forTheme(effectiveTheme).isDark
 
             LaunchedEffect(isDarkTheme) {
                 val barStyle = if (isDarkTheme) {
@@ -181,7 +189,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            BanReadTheme(readerTheme = prefs.theme) {
+            BanReadTheme(readerTheme = effectiveTheme) {
                 BanReadAppRoot(
                     container = appContainer,
                     volumeTurnEnabled = prefs.volumeKeyPageTurn,

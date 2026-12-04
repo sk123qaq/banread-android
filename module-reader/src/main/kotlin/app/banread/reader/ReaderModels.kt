@@ -8,10 +8,17 @@ import app.banread.model.ReadingAnchor
 
 typealias PaginationMode = app.banread.model.PaginationMode
 
-enum class TextAlignment {
-    LEFT,
-    JUSTIFY,
+typealias TextAlignment = app.banread.model.TextAlignment
+
+enum class ReaderTapZone {
+    PREV,
+    NEXT,
+    CENTER,
 }
+
+data class AnnotationClickEvent(
+    val noteId: String,
+)
 
 data class ThemeColorSpec(
     val backgroundHex: String,

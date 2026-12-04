@@ -1,10 +1,12 @@
 package app.banread.reader.internal
 
 import androidx.room.withTransaction
+import app.banread.model.AnnotationTokens
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.BlockId
 import app.banread.model.BookRendererPort
+import app.banread.model.BookSearchHit
 import app.banread.model.ChapterOrdinal
 import app.banread.model.DeviceId
 import app.banread.model.DeviceProgressShard
@@ -19,9 +21,9 @@ import app.banread.model.ReadingSurfaceMode
 import app.banread.model.TextQuote
 import app.banread.model.TypographyProfile
 import app.banread.model.WorkId
+import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.PaginationMode
 import app.banread.reader.RegisteredFont
-import app.banread.reader.TextAlignment
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -83,7 +85,6 @@ internal class DefaultReaderEngine(
         squeezeChinesePunctuation = true,
     )
     private var currentTheme = ReaderTheme.PAPER_LIGHT
-    private var currentAlignment = TextAlignment.JUSTIFY
     private var currentPaginationMode: PaginationMode? = null
     private var currentSystemFontScale: Float = 1f
     private var hasPushedInitialStyles = false
@@ -167,7 +168,7 @@ internal class DefaultReaderEngine(
             startCollectingLocationEvents(workId)
             pushStylesToRendererLocked()
             if (existingNotes.isNotEmpty()) {
-                rendererPort.renderDecorations(existingNotes)
+                rendererPort.renderDecorations(existingNotes.filterNotBookmarks())
             }
 
             ReaderSessionHandle(
@@ -230,7 +231,7 @@ internal class DefaultReaderEngine(
                 }
                 pushStylesToRendererLocked()
                 if (activeNotes.isNotEmpty()) {
-                    rendererPort.renderDecorations(activeNotes)
+                    rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
                 }
             } else {
                 withContext(ioDispatcher) {
@@ -337,7 +338,7 @@ internal class DefaultReaderEngine(
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
             if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(loaded)
+                rendererPort.renderDecorations(loaded.filterNotBookmarks())
             }
         }
     }
@@ -417,7 +418,7 @@ internal class DefaultReaderEngine(
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
             if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(activeNotes)
+                rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
             }
             activeNotes.size
         }
@@ -440,10 +441,67 @@ internal class DefaultReaderEngine(
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
             if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(activeNotes)
+                rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
             }
         }
     }
+
+    override suspend fun updateAnnotation(
+        workId: WorkId,
+        noteId: String,
+        colorToken: String,
+        comment: String,
+    ): Boolean = mutex.withLock {
+        val now = System.currentTimeMillis()
+        val activeNotes = withContext(ioDispatcher) {
+            val existing = dao.findAnnotation(workId.raw, noteId)
+            if (existing == null || existing.deletedAtMs != null) {
+                null
+            } else {
+                dao.upsertAnnotation(
+                    existing.copy(
+                        deviceId = deviceId.raw,
+                        colorToken = colorToken,
+                        comment = comment,
+                        updatedAtMs = maxOf(now, existing.updatedAtMs + 1L),
+                    ),
+                )
+                dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
+            }
+        } ?: return@withLock false
+        if (_activeState.value.workId == workId) {
+            rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+        }
+        true
+    }
+
+    override suspend fun searchInBook(workId: WorkId, query: String, limit: Int): List<BookSearchHit> {
+        val needle = query.trim()
+        if (needle.isEmpty() || limit <= 0) return emptyList()
+        val renderer = rendererPort
+        if (renderer is FoliateWebAdapter && _activeState.value.workId == workId) {
+            val foliateHits = renderer.searchInBook(needle, limit)
+            if (!foliateHits.isNullOrEmpty()) {
+                val titles = runCatching { libraryVault.getWorkOutline(workId) }.getOrNull()
+                    ?.let { outline ->
+                        (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
+                            .associate { it.ordinal to it.title }
+                    }
+                    .orEmpty()
+                return foliateHits.map { hit ->
+                    if (hit.chapterTitle.isBlank()) {
+                        hit.copy(chapterTitle = titles[hit.ordinal].orEmpty())
+                    } else {
+                        hit
+                    }
+                }
+            }
+        }
+        return libraryVault.searchBlocks(workId, needle, limit)
+    }
+
+    private fun List<NoteLogEntry>.filterNotBookmarks(): List<NoteLogEntry> =
+        filterNot { AnnotationTokens.isBookmark(it.colorToken) }
 
     override suspend fun migrateWorkState(fromWorkId: WorkId, toWorkId: WorkId) {
         if (fromWorkId == toWorkId) return
@@ -631,7 +689,7 @@ internal class DefaultReaderEngine(
         val css = ReaderCssGenerator.generate(
             typography = currentTypography,
             theme = currentTheme,
-            alignment = currentAlignment,
+            alignment = currentTypography.textAlignment,
             registeredFonts = registeredFonts,
             systemFontScale = currentSystemFontScale,
         )
@@ -762,8 +820,9 @@ internal class DefaultReaderEngine(
     private companion object {
         const val DEFAULT_PROGRESS_DEBOUNCE_MS = 350L
         val BUILTIN_FONT_FAMILIES = setOf(
+            "",
+            "system-ui",
             "Noto Serif CJK SC",
-            "LXGW WenKai",
             "Noto Sans CJK SC",
         )
     }

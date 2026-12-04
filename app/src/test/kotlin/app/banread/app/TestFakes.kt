@@ -9,6 +9,7 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.AuditedArtifact
 import app.banread.model.BlockId
+import app.banread.model.BookSearchHit
 import app.banread.model.BookSlice
 import app.banread.model.ChapterContentHash
 import app.banread.model.ChapterOrdinal
@@ -44,10 +45,12 @@ import app.banread.model.WorkId
 import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
 import app.banread.model.registry.ProfileRegistry
+import app.banread.reader.AnnotationClickEvent
 import app.banread.reader.FootnoteClickEvent
 import app.banread.reader.PaginationMode
 import app.banread.reader.PdfAnnotationOverlay
 import app.banread.reader.PdfViewportState
+import app.banread.reader.ReaderTapZone
 import app.banread.reader.RenderedPdfPage
 import app.banread.reader.TextSelectionEvent
 import kotlinx.coroutines.flow.Flow
@@ -83,6 +86,7 @@ internal class FakeLibraryVault : LibraryVault {
     var ingestPackHandler: suspend (String) -> Result<ImportedWork> = {
         Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("Not configured")))
     }
+    var blockSearchHandler: (WorkId, String, Int) -> List<BookSearchHit> = { _, _, _ -> emptyList() }
     val deletedWorkIds = mutableListOf<WorkId>()
     val overriddenProfiles = mutableListOf<Triple<WorkId, ReadProfileId, String?>>()
     var lastImportDisplayName: String? = null
@@ -168,6 +172,9 @@ internal class FakeLibraryVault : LibraryVault {
 
     override suspend fun resolveCoverFile(workId: WorkId): File? = null
 
+    override suspend fun searchBlocks(workId: WorkId, query: String, limit: Int): List<BookSearchHit> =
+        blockSearchHandler(workId, query, limit)
+
     override suspend fun deleteWork(workId: WorkId): Result<Unit> {
         deletedWorkIds += workId
         worksFlow.value = worksFlow.value.filterNot { it.workId == workId }
@@ -181,6 +188,7 @@ internal class FakeReaderEngine : ReaderEngine {
 
     var initialOrdinalByWork = mutableMapOf<String, ChapterOrdinal>()
     var openCalls = 0
+    var openError: Throwable? = null
     var applyAppearanceCalls = 0
     val appliedThemes = mutableListOf<ReaderTheme>()
     val appliedTypographies = mutableListOf<TypographyProfile>()
@@ -192,6 +200,7 @@ internal class FakeReaderEngine : ReaderEngine {
 
     override suspend fun open(workId: WorkId, modePreference: ReadingSurfaceMode): ReaderSessionHandle {
         openCalls++
+        openError?.let { throw it }
         val startOrd = initialOrdinalByWork.getOrPut(workId.raw) { ChapterOrdinal(2) }
         val anchor = ReadingAnchor.ReflowCfi(
             ordinal = startOrd,
@@ -241,6 +250,7 @@ internal class FakeReaderEngine : ReaderEngine {
 
     var annotationSeq = 0
     val deletedNoteIds = mutableListOf<String>()
+    val deletedAnnotationIds: List<String> get() = deletedNoteIds
 
     override suspend fun saveAnnotation(
         workId: WorkId,
@@ -265,7 +275,9 @@ internal class FakeReaderEngine : ReaderEngine {
     override suspend fun deleteAnnotation(workId: WorkId, noteId: String) {
         deletedNoteIds += noteId
         val index = mergedRemoteNotes.indexOfFirst { it.noteId == noteId }
-        if (index >= 0) mergedRemoteNotes[index] = mergedRemoteNotes[index].copy(deletedAtEpochMs = 2_000L)
+        if (index >= 0) {
+            mergedRemoteNotes[index] = mergedRemoteNotes[index].copy(deletedAtEpochMs = 2_000L)
+        }
     }
 
     val mergedRemoteNotes = mutableListOf<NoteLogEntry>()
@@ -285,6 +297,30 @@ internal class FakeReaderEngine : ReaderEngine {
     override suspend fun listNoteLogEntries(workId: WorkId, includeDeleted: Boolean): List<NoteLogEntry> =
         mergedRemoteNotes.filter { it.workId == workId && (includeDeleted || it.deletedAtEpochMs == null) }
 
+    var searchHits: List<BookSearchHit> = emptyList()
+    val updatedAnnotations = mutableListOf<Triple<String, String, String>>()
+
+    override suspend fun updateAnnotation(
+        workId: WorkId,
+        noteId: String,
+        colorToken: String,
+        comment: String,
+    ): Boolean {
+        updatedAnnotations += Triple(noteId, colorToken, comment)
+        val index = mergedRemoteNotes.indexOfFirst { it.noteId == noteId }
+        if (index < 0) return false
+        val existing = mergedRemoteNotes[index]
+        mergedRemoteNotes[index] = existing.copy(
+            colorToken = colorToken,
+            comment = comment,
+            updatedAtEpochMs = existing.updatedAtEpochMs + 1L,
+        )
+        return true
+    }
+
+    override suspend fun searchInBook(workId: WorkId, query: String, limit: Int): List<BookSearchHit> =
+        searchHits.take(limit)
+
     override suspend fun mergeRemoteAnnotations(workId: WorkId, entries: List<NoteLogEntry>): Int {
         mergedRemoteNotes += entries
         return mergedRemoteNotes.count { it.workId == workId && it.deletedAtEpochMs == null }
@@ -298,9 +334,35 @@ internal class FakeReflowSurfaceController : ReflowSurfaceController {
     private val _selections = MutableSharedFlow<TextSelectionEvent>(extraBufferCapacity = 8)
     override val selectionEvents: Flow<TextSelectionEvent> = _selections.asSharedFlow()
 
+    private val _tapZones = MutableSharedFlow<ReaderTapZone>(extraBufferCapacity = 8)
+    override val tapZoneEvents: Flow<ReaderTapZone> = _tapZones.asSharedFlow()
+
+    private val _annotationClicks = MutableSharedFlow<AnnotationClickEvent>(extraBufferCapacity = 8)
+    override val annotationClickEvents: Flow<AnnotationClickEvent> = _annotationClicks.asSharedFlow()
+
     var prevCount = 0
     var nextCount = 0
     var lastPaginationMode: PaginationMode? = null
+    var searchResults: List<BookSearchHit>? = null
+    var clearSearchCalls = 0
+    val searchQueries = mutableListOf<String>()
+
+    override suspend fun searchInBook(query: String, maxResults: Int): List<BookSearchHit>? {
+        searchQueries += query
+        return searchResults
+    }
+
+    override fun clearSearch() {
+        clearSearchCalls++
+    }
+
+    fun emitTapZone(zone: ReaderTapZone) {
+        _tapZones.tryEmit(zone)
+    }
+
+    fun emitAnnotationClick(event: AnnotationClickEvent) {
+        _annotationClicks.tryEmit(event)
+    }
 
     override fun prevPage() {
         prevCount++

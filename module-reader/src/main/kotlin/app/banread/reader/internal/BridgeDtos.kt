@@ -1,11 +1,13 @@
 package app.banread.reader.internal
 
 import app.banread.model.BlockId
+import app.banread.model.BookSearchHit
 import app.banread.model.ChapterOrdinal
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReadingAnchor
 import app.banread.model.TextQuote
 import app.banread.reader.FootnoteClickEvent
+import app.banread.reader.ReaderTapZone
 import app.banread.reader.SelectionRect
 import app.banread.reader.TextSelectionEvent
 import kotlinx.serialization.Serializable
@@ -167,3 +169,52 @@ internal data class JsAnnotationPayload(
         )
     }
 }
+
+@Serializable
+internal data class JsTapZonePayload(
+    val zone: String = "CENTER",
+) {
+    fun toDomain(): ReaderTapZone? = when (zone.trim().uppercase()) {
+        "PREV" -> ReaderTapZone.PREV
+        "NEXT" -> ReaderTapZone.NEXT
+        "CENTER" -> ReaderTapZone.CENTER
+        else -> null
+    }
+}
+
+@Serializable
+internal data class JsAnnotationClickPayload(
+    val noteId: String = "",
+    val colorToken: String = "",
+    val comment: String = "",
+)
+
+@Serializable
+internal data class JsSearchHitPayload(
+    val ordinal: Int = 1,
+    val chapterTitle: String = "",
+    val cfi: String = "",
+    val pre: String = "",
+    val match: String = "",
+    val post: String = "",
+) {
+    fun toDomain(): BookSearchHit {
+        val snippet = pre + match + post
+        return BookSearchHit(
+            ordinal = ChapterOrdinal(maxOf(1, ordinal)),
+            chapterTitle = chapterTitle,
+            cfi = cfi,
+            snippet = snippet,
+            matchStart = pre.length,
+            matchEnd = pre.length + match.length,
+        )
+    }
+}
+
+@Serializable
+internal data class JsSearchResultsPayload(
+    val requestId: String = "",
+    val query: String = "",
+    val supported: Boolean = false,
+    val results: List<JsSearchHitPayload> = emptyList(),
+)
