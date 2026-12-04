@@ -1339,10 +1339,12 @@ class SettingsViewModel(
                 )
             }
             if (validPreselected.isNotEmpty()) {
-                validPreselected.forEach { id ->
-                    val prev = mergedSelections[id]
-                    mergedSelections[id] = (prev ?: BookShareSelection(mode = BookShareMode.NOTE_ONLY))
-                        .copy(selected = true)
+                works.forEach { w ->
+                    val prev = prevSelections[w.workId]
+                    mergedSelections[w.workId] = BookShareSelection(
+                        selected = w.workId in validPreselected,
+                        mode = prev?.mode ?: BookShareMode.NOTE_ONLY,
+                    )
                 }
             }
             if (mergedSelections.values.none { it.selected } && chosenWork != null) {
@@ -1362,6 +1364,7 @@ class SettingsViewModel(
                     exportedPackagePath = null,
                     pendingSystemSharePaths = emptyList(),
                 ),
+                shareReceive = _uiState.value.shareReceive.copy(isOpen = false),
             )
             refreshShareManifestPreview()
             refreshAllBookManifests(works)

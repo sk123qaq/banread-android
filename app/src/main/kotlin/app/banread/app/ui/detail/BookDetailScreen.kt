@@ -94,7 +94,7 @@ fun BookDetailScreen(
     onBack: () -> Unit,
     onNavigateToReader: (ReadingSurfaceMode) -> Unit,
     onShareBook: (WorkId) -> Unit = {},
-    onOpenCompanionArchiveItem: (app.banread.model.ChapterOrdinal, app.banread.model.ToolId) -> Unit = { _, _ -> },
+    onOpenCompanionArchiveItem: (PendingArchiveJump) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     val palette = BanReadTheme.palette
@@ -102,6 +102,7 @@ fun BookDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var menuExpanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmClearCache by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     var didAutoScroll by rememberSaveable { mutableStateOf(false) }
 
@@ -114,11 +115,14 @@ fun BookDetailScreen(
     LaunchedEffect(state.pendingCompanionOpen) {
         val target = state.pendingCompanionOpen ?: return@LaunchedEffect
         viewModel.consumePendingCompanionOpen()
-        onOpenCompanionArchiveItem(target.first, target.second)
+        onOpenCompanionArchiveItem(target)
     }
 
     LaunchedEffect(state.bookDeleted) {
-        if (state.bookDeleted) onBack()
+        if (state.bookDeleted) {
+            viewModel.consumeBookDeleted()
+            onBack()
+        }
     }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -146,17 +150,30 @@ fun BookDetailScreen(
         "阅读视角"
     }
 
-    LaunchedEffect(state.currentOrdinal, outline) {
+    LaunchedEffect(state.currentOrdinal, outline, state.selectedTab, state.frontBackExpanded) {
+        if (state.selectedTab != BookDetailTab.TOC) return@LaunchedEffect
         val ordinal = state.currentOrdinal ?: return@LaunchedEffect
         val current = outline ?: return@LaunchedEffect
         val inFrontBack = current.frontBackChapters.any { it.ordinal == ordinal }
         if (inFrontBack && !state.frontBackExpanded) {
             viewModel.toggleFrontBackExpanded()
+            return@LaunchedEffect
         }
         if (!didAutoScroll) {
-            val index = current.bodyChapters.indexOfFirst { it.ordinal == ordinal }
-            if (index >= 0) {
-                runCatching { listState.animateScrollToItem(TOC_BODY_START_INDEX + index) }
+            val bodyIndex = current.bodyChapters.indexOfFirst { it.ordinal == ordinal }
+            val notesIndex = current.notesChapters.indexOfFirst { it.ordinal == ordinal }
+            val frontBackIndex = current.frontBackChapters.indexOfFirst { it.ordinal == ordinal }
+            val target = when {
+                bodyIndex >= 0 -> TOC_BODY_START_INDEX + bodyIndex
+                notesIndex >= 0 -> TOC_BODY_START_INDEX + current.bodyChapters.size +
+                    (if (current.notesChapters.isNotEmpty()) 1 else 0) + notesIndex
+                frontBackIndex >= 0 -> TOC_BODY_START_INDEX + current.bodyChapters.size +
+                    (if (current.notesChapters.isNotEmpty()) 1 + current.notesChapters.size else 0) +
+                    (if (current.frontBackChapters.isNotEmpty()) 1 else 0) + frontBackIndex
+                else -> -1
+            }
+            if (target >= 0) {
+                runCatching { listState.scrollToItem(target) }
                 didAutoScroll = true
             }
         }
@@ -173,6 +190,7 @@ fun BookDetailScreen(
                     IconButton(
                         onClick = { summary?.workId?.let(onShareBook) },
                         enabled = summary != null,
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Share,
@@ -181,7 +199,10 @@ fun BookDetailScreen(
                         )
                     }
                     Box {
-                        IconButton(onClick = { menuExpanded = true }) {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(44.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
                                 contentDescription = "更多操作",
@@ -191,6 +212,7 @@ fun BookDetailScreen(
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
+                            containerColor = palette.surface,
                         ) {
                             DropdownMenuItem(
                                 text = { Text("编辑书名 / 作者 / 封面") },
@@ -203,7 +225,7 @@ fun BookDetailScreen(
                                 text = { Text("清理本书伴读缓存") },
                                 onClick = {
                                     menuExpanded = false
-                                    viewModel.clearUnpinnedCompanionCache()
+                                    confirmClearCache = true
                                 },
                             )
                             DropdownMenuItem(
@@ -349,7 +371,10 @@ fun BookDetailScreen(
                                     )
                                 }
                             } else {
-                                items(state.archiveItems, key = { "archive_${it.scopeKey}_${it.toolId.raw}" }) { item ->
+                                items(
+                                    state.archiveItems,
+                                    key = { "archive_${it.scopeKey}_${it.toolId.raw}_${it.promptVersion}" },
+                                ) { item ->
                                     ArchiveCard(
                                         item = item,
                                         chapterLabel = item.ordinal?.let { label ->
@@ -396,6 +421,28 @@ fun BookDetailScreen(
             initialComment = editingNote.comment,
             onDismiss = viewModel::dismissNoteEditor,
             onSave = viewModel::saveNote,
+        )
+    }
+
+    if (confirmClearCache) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCache = false },
+            containerColor = palette.surface,
+            title = { Text("清理本书伴读缓存？") },
+            text = { Text("将释放本书未置顶的 L3 伴读缓存产物（置顶笔记与图谱保持豁免）。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearCache = false
+                    viewModel.clearUnpinnedCompanionCache()
+                }) {
+                    Text("清理", color = palette.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCache = false }) {
+                    Text("取消", color = palette.ink2)
+                }
+            },
         )
     }
 

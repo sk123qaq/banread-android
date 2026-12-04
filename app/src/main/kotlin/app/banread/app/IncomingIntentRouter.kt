@@ -46,58 +46,84 @@ object IncomingIntentRouter {
         "text/markdown",
         "text/x-markdown",
     )
+    private val NON_BOOK_EXTENSIONS = setOf(
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "json", "xml", "html", "htm", "csv", "apk",
+    )
     private val SHARE_TEXT_SCHEMES = listOf("banread://", "bc-share://", "http://", "https://")
 
     fun route(snapshot: IncomingIntentSnapshot): IncomingAppIntent? {
         val payload = snapshot.singlePayload()
+        val text = snapshot.extraText?.trim().orEmpty()
+        val dataUri = snapshot.dataUri?.trim().orEmpty()
+
         if (payload != null && payload.startsWith("bc-pair://", ignoreCase = true)) {
             return IncomingAppIntent.PairDesktop(payload)
         }
-
-        val text = snapshot.extraText?.trim().orEmpty()
-        val dataExtension = extensionOf(snapshot.dataUri)
-        if (dataExtension in SHARE_EXTENSIONS || isShareText(text)) {
-            return IncomingAppIntent.ReceiveShare(payload ?: text)
+        if (dataUri.startsWith("bc-share://", ignoreCase = true) ||
+            dataUri.startsWith("banread://", ignoreCase = true)
+        ) {
+            return IncomingAppIntent.ReceiveShare(dataUri)
         }
 
         val files = LinkedHashMap<String, String?>()
-        if (snapshot.streamItems.isNotEmpty()) {
-            for ((uri, name) in snapshot.streamItems) {
-                if (uri.isBlank()) continue
-                files[uri] = name
-            }
-        } else if (snapshot.action == ACTION_VIEW && !snapshot.dataUri.isNullOrBlank()) {
-            files[snapshot.dataUri] = snapshot.displayName
+        for ((uri, name) in snapshot.streamItems) {
+            if (uri.isNotBlank()) files[uri.trim()] = name
+        }
+        if (files.isEmpty() && snapshot.action == ACTION_VIEW && dataUri.isNotBlank()) {
+            files[dataUri] = snapshot.displayName
         }
 
+        val shareFile = files.entries.firstOrNull { (uri, name) ->
+            extensionOf(uri) in SHARE_EXTENSIONS || extensionOf(name) in SHARE_EXTENSIONS
+        }
+        if (shareFile != null) {
+            return IncomingAppIntent.ReceiveShare(shareFile.key)
+        }
+        if (files.isEmpty() && text.isNotEmpty() && isShareText(text)) {
+            return IncomingAppIntent.ReceiveShare(text)
+        }
+
+        val mimeType = snapshot.mimeType?.substringBefore(';')?.trim()?.lowercase()
         if (files.isNotEmpty()) {
-            val shareFile = files.keys.firstOrNull { extensionOf(it) in SHARE_EXTENSIONS }
-            if (shareFile != null && files.size == 1) {
-                return IncomingAppIntent.ReceiveShare(shareFile)
+            val bookItems = files.filter { (uri, name) ->
+                val extension = extensionOf(name) ?: extensionOf(uri)
+                extension in BOOK_EXTENSIONS ||
+                    (extension == null && isBookMime(mimeType) && !isNonBookExtension(extensionOf(name) ?: extensionOf(uri)))
             }
-            val bookUris = files.keys.filter { uri ->
-                val extension = extensionOf(uri) ?: extensionOf(files[uri])
-                extension in BOOK_EXTENSIONS || (extension == null && isBookMime(snapshot.mimeType))
+            if (bookItems.isNotEmpty()) {
+                return IncomingAppIntent.ImportBooks(bookItems.map { it.key to it.value })
             }
-            val importable = if (bookUris.isEmpty() && files.size == 1 && isBookMime(snapshot.mimeType)) {
-                files.keys.toList()
-            } else {
-                bookUris
+            val fileBackedFallback = snapshot.action == ACTION_SEND || snapshot.action == ACTION_SEND_MULTIPLE
+            if (fileBackedFallback && isGenericFileMime(mimeType)) {
+                val importable = files.filter { (uri, name) ->
+                    val extension = extensionOf(name) ?: extensionOf(uri)
+                    extension == null || (extension != null && extension !in NON_BOOK_EXTENSIONS)
+                }
+                if (importable.isNotEmpty()) {
+                    return IncomingAppIntent.ImportBooks(importable.map { it.key to it.value })
+                }
             }
-            if (importable.isNotEmpty()) {
-                return IncomingAppIntent.ImportBooks(importable.map { it to files[it] })
-            }
+            return null
         }
 
-        if (snapshot.action == ACTION_VIEW && payload != null && isBookMime(snapshot.mimeType)) {
-            return IncomingAppIntent.ImportBooks(listOf(payload to snapshot.displayName))
+        if (snapshot.action == ACTION_VIEW && dataUri.isNotBlank() && isBookMime(mimeType)) {
+            return IncomingAppIntent.ImportBooks(listOf(dataUri to snapshot.displayName))
         }
-
         if (text.isNotEmpty() && isShareText(text)) {
             return IncomingAppIntent.ReceiveShare(text)
         }
         return null
     }
+
+    private fun isGenericFileMime(mimeType: String?): Boolean {
+        val normalized = mimeType?.trim()?.lowercase() ?: return false
+        return normalized == "application/zip" ||
+            normalized == "application/octet-stream" ||
+            normalized.startsWith("application/")
+    }
+
+    private fun isNonBookExtension(extension: String?): Boolean =
+        extension != null && extension in NON_BOOK_EXTENSIONS
 
     fun extensionOf(uriOrName: String?): String? {
         val raw = uriOrName?.trim().orEmpty()
@@ -111,7 +137,7 @@ object IncomingIntentRouter {
     }
 
     fun isBookMime(mimeType: String?): Boolean {
-        val normalized = mimeType?.trim()?.lowercase() ?: return false
+        val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase() ?: return false
         return normalized in BOOK_MIME_TYPES
     }
 

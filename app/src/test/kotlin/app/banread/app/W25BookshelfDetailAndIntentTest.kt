@@ -105,6 +105,73 @@ class W25BookshelfDetailAndIntentTest {
     }
 
     @Test
+    fun `bcshare file with an opaque content uri routes by display name`() {
+        val routed = IncomingIntentRouter.route(
+            IncomingIntentSnapshot(
+                action = "android.intent.action.SEND",
+                mimeType = "application/octet-stream",
+                streamItems = listOf("content://com.android.providers.media/1" to "note.bcnote"),
+            ),
+        )
+        assertTrue("expected ReceiveShare, got $routed", routed is IncomingAppIntent.ReceiveShare)
+    }
+
+    @Test
+    fun `book mime with charset parameters still imports`() {
+        val routed = IncomingIntentRouter.route(
+            IncomingIntentSnapshot(
+                action = "android.intent.action.SEND_MULTIPLE",
+                mimeType = "application/zip; charset=binary",
+                streamItems = listOf(
+                    "content://provider/document/1" to "pkg.bcbook",
+                    "content://provider/document/2" to "book.epub",
+                ),
+            ),
+        )
+        assertTrue("expected ImportBooks, got $routed", routed is IncomingAppIntent.ImportBooks)
+        assertEquals(2, (routed as IncomingAppIntent.ImportBooks).items.size)
+    }
+
+    @Test
+    fun `zip mime falls back to extension based imports and skips images`() {
+        val routed = IncomingIntentRouter.route(
+            IncomingIntentSnapshot(
+                action = "android.intent.action.SEND_MULTIPLE",
+                mimeType = "application/zip",
+                streamItems = listOf(
+                    "content://provider/document/9" to "cover.png",
+                    "content://provider/document/10" to "novel.txt",
+                ),
+            ),
+        )
+        val items = (routed as IncomingAppIntent.ImportBooks).items
+        assertEquals(1, items.size)
+        assertEquals("novel.txt", items.single().second)
+    }
+
+    @Test
+    fun `chapter progress never shows one hundred percent before the final chapter`() {
+        val shard = DeviceProgressShard(
+            workId = WorkId("B100"),
+            deviceId = DeviceId("device"),
+            cursor = ReadingAnchor.ReflowCfi(
+                ordinal = ChapterOrdinal(1),
+                href = "OEBPS/ch_01.xhtml",
+                progression = 0f,
+                totalProgression = 0f,
+                cfi = "",
+                textQuote = TextQuote("", "", ""),
+            ),
+            updatedAtEpochMs = 1L,
+        )
+
+        val snapshot = computeWorkReadingProgress(shard, totalChapters = 4, totalPdfPages = 0)
+
+        assertEquals(ReadingStatus.READING, snapshot.status)
+        assertTrue("percent ${snapshot.percent}", snapshot.percent in 1..99)
+    }
+
+    @Test
     fun `progress snapshot maps reflow and pdf anchors to status and percent`() {
         val reflow = computeWorkReadingProgress(
             shard = shard(

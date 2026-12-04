@@ -8,9 +8,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -33,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.model.CoverDisplayMode
 import app.banread.model.WorkSummary
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +66,7 @@ import kotlinx.coroutines.withContext
 
 val BookClothPaletteColors = listOf("#2C4056", "#7A2E22", "#2F6A52", "#5B3D5C", "#87500E")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditBookMetadataDialog(
     work: WorkSummary,
@@ -76,12 +82,12 @@ fun EditBookMetadataDialog(
 ) {
     val palette = BanReadTheme.palette
     val context = LocalContext.current
-    var title by remember(work.workId) { mutableStateOf(work.title) }
-    var author by remember(work.workId) { mutableStateOf(work.author) }
-    var clothColor by remember(work.workId) { mutableStateOf(work.clothColor) }
-    var pickedCoverUri by remember(work.workId) { mutableStateOf<String?>(null) }
-    var useClothSpine by remember(work.workId) { mutableStateOf(work.coverRel == null) }
-    var validationError by remember(work.workId) { mutableStateOf<String?>(null) }
+    var title by rememberSaveable(work.workId) { mutableStateOf(work.title) }
+    var author by rememberSaveable(work.workId) { mutableStateOf(work.author) }
+    var clothColor by rememberSaveable(work.workId) { mutableStateOf(work.clothColor) }
+    var pickedCoverUri by rememberSaveable(work.workId) { mutableStateOf<String?>(null) }
+    var useClothSpine by rememberSaveable(work.workId) { mutableStateOf(work.coverRel == null) }
+    var validationError by rememberSaveable(work.workId) { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -99,8 +105,16 @@ fun EditBookMetadataDialog(
         } else {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(pickedCoverUri))
-                        ?.use { BitmapFactory.decodeStream(it) }
+                    val bytes = context.contentResolver.openInputStream(Uri.parse(pickedCoverUri))
+                        ?.use { it.readBytes() } ?: return@runCatching null
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                        sample *= 2
+                    }
+                    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                 }.getOrNull()?.asImageBitmap()
             }
         }
@@ -115,6 +129,7 @@ fun EditBookMetadataDialog(
             Column(
                 modifier = Modifier
                     .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
             ) {
                 Text(
@@ -131,7 +146,13 @@ fun EditBookMetadataDialog(
                             .width(92.dp)
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(clothColor?.let(::parseHexColorOrFallback) ?: palette.paperDeep)
+                            .background(
+                                if (useClothSpine || previewBitmap == null) {
+                                    clothColor?.let(::parseHexColorOrFallback) ?: palette.paperDeep
+                                } else {
+                                    palette.paperDeep
+                                },
+                            )
                             .border(1.dp, palette.line, RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -154,16 +175,21 @@ fun EditBookMetadataDialog(
                                 modifier = Modifier.padding(8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
+                                val previewInk = if (useClothSpine || previewBitmap == null) {
+                                    clothInkOn(clothColor)
+                                } else {
+                                    palette.ink
+                                }
                                 Text(
                                     text = title.ifBlank { "未命名" },
                                     fontSize = 11.sp,
-                                    color = palette.onAccent,
+                                    color = previewInk,
                                     maxLines = 3,
                                 )
                                 Text(
                                     text = author.ifBlank { " " },
                                     fontSize = 9.sp,
-                                    color = palette.onAccent.copy(alpha = 0.75f),
+                                    color = previewInk.copy(alpha = 0.75f),
                                     maxLines = 2,
                                 )
                             }
@@ -179,6 +205,7 @@ fun EditBookMetadataDialog(
                             },
                             label = { Text("书名") },
                             singleLine = true,
+                            enabled = !isSaving,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(8.dp))
@@ -187,6 +214,7 @@ fun EditBookMetadataDialog(
                             onValueChange = { author = it },
                             label = { Text("作者") },
                             singleLine = true,
+                            enabled = !isSaving,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -203,11 +231,13 @@ fun EditBookMetadataDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CompactActionButton(
                         label = if (pickedCoverUri != null) "重新选图" else "选择封面图片",
+                        enabled = !isSaving,
                         onClick = { picker.launch(arrayOf("image/*")) },
                     )
                     CompactActionButton(
                         label = "使用布面书脊",
                         primary = useClothSpine,
+                        enabled = !isSaving,
                         onClick = {
                             pickedCoverUri = null
                             useClothSpine = true
@@ -216,7 +246,7 @@ fun EditBookMetadataDialog(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BookClothPaletteColors.forEach { hex ->
                         val isChosen = normalizeHex(clothColor) == normalizeHex(hex)
                         Box(
@@ -229,7 +259,7 @@ fun EditBookMetadataDialog(
                                     color = if (isChosen) palette.cinnabar else palette.line,
                                     shape = CircleShape,
                                 )
-                                .clickable {
+                                .clickable(enabled = !isSaving) {
                                     clothColor = hex
                                     useClothSpine = true
                                     pickedCoverUri = null
@@ -258,11 +288,12 @@ fun EditBookMetadataDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    CompactActionButton(label = "取消", onClick = onDismiss)
+                    CompactActionButton(label = "取消", enabled = !isSaving, onClick = onDismiss)
                     Spacer(Modifier.width(10.dp))
                     CompactActionButton(
                         label = if (isSaving) "保存中…" else "保存修改",
                         primary = true,
+                        enabled = !isSaving,
                         onClick = {
                             val trimmedTitle = title.trim()
                             if (trimmedTitle.isEmpty()) {
@@ -317,11 +348,7 @@ private fun BookCoverPreviewFromFile(
     }
 }
 
-fun parseHexColorOrFallback(value: String?): Color {
-    val raw = value?.trim().orEmpty()
-    if (!raw.matches(Regex("^#[0-9A-Fa-f]{6}$"))) return Color(0xFF2C4056)
-    val rgb = raw.substring(1).toLong(16)
-    return Color(0xFF000000 or rgb)
-}
+private fun clothInkOn(clothColor: String?): Color =
+    if (clothColor.isNullOrBlank()) Color(0xFFFBF8F1) else Color(0xFFFBF8F1)
 
 private fun normalizeHex(value: String?): String = value?.trim()?.uppercase().orEmpty()

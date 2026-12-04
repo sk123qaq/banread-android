@@ -160,6 +160,8 @@ internal class RoomLibraryVault private constructor(
         try {
             copySourceToFile(sourceUri, tempFile)
             val sourceHash = BookSourceHash(TextSanitizer.sha256Hex(tempFile))
+            val effectiveDisplayName = displayName
+                ?: if (sourceUri.startsWith("content://")) queryContentResolverDisplayName(sourceUri) else null
 
             dao.findWorkBySourceHash(sourceHash.sha256Hex)?.let { existing ->
                 val upgraded = ensureWorkCompiledUpToDate(existing, fallbackSourceFile = tempFile)
@@ -167,7 +169,7 @@ internal class RoomLibraryVault private constructor(
                 return@withContext Result.success(upgraded.toImportedWork().copy(alreadyExisted = true))
             }
 
-            val format = LocalBookInspector.sniffFormat(tempFile, displayName, sourceUri)
+            val format = LocalBookInspector.sniffFormat(tempFile, effectiveDisplayName, sourceUri)
             if (format == DetectedFormat.KFX_DRM) {
                 return@withContext Result.failure(
                     AppFailureException(AppFailure.UnsupportedDrmOrFormat("Kindle KFX format/DRM is not supported")),
@@ -235,7 +237,7 @@ internal class RoomLibraryVault private constructor(
                     val parsed = LocalBookInspector.inspectAndParseTextOrMarkdown(
                         file = destFile,
                         format = format,
-                        displayName = displayName ?: sourceUri,
+                        displayName = effectiveDisplayName ?: sourceUri,
                     )
                     val workEntity = persistParsedTextWork(
                         workIdRaw = workId.raw,
@@ -633,59 +635,55 @@ internal class RoomLibraryVault private constructor(
             var coverRel = work.coverRel
             var coverWidth = work.coverWidth
             var coverHeight = work.coverHeight
+            val oldCoverRel = work.coverRel
+            var newCoverRel: String? = null
             if (clearCover) {
-                deleteWorkCoverFile(work.workId, work.coverRel, keepFileName = null)
                 coverRel = null
                 coverWidth = null
                 coverHeight = null
             }
             if (!clearCover && coverSourceUri != null) {
-                val tempCover = File(filesRoot, "tmp/cover_${UUID.randomUUID()}/cover.bin")
-                try {
-                    tempCover.parentFile?.mkdirs()
-                    copySourceToFile(coverSourceUri, tempCover)
-                    if (tempCover.length() > MAX_CUSTOM_COVER_BYTES) {
-                        return@withContext Result.failure(
-                            AppFailureException(
-                                AppFailure.UnsupportedDrmOrFormat("封面图片超过 16 MiB"),
-                                "封面图片超过 16 MiB",
-                            ),
-                        )
-                    }
-                    val bytes = tempCover.readBytes()
-                    val inspected = ImageHeaderInspector.inspect(bytes)
-                        ?: return@withContext Result.failure(
-                            AppFailureException(
-                                AppFailure.UnsupportedDrmOrFormat("无法识别的封面图片"),
-                                "无法识别的封面图片",
-                            ),
-                        )
-                    val fileName = "cover_${System.currentTimeMillis()}.${inspected.format.extension}"
-                    val persistedCover = persistCoverBytes(work.workId, fileName, bytes)
-                        ?: return@withContext Result.failure(
-                            AppFailureException(
-                                AppFailure.UnsupportedDrmOrFormat("封面写入失败"),
-                                "封面写入失败",
-                            ),
-                        )
-                    deleteWorkCoverFile(work.workId, work.coverRel, keepFileName = persistedCover.first)
-                    coverRel = persistedCover.first
-                    coverWidth = inspected.width
-                    coverHeight = inspected.height
-                } finally {
-                    tempCover.parentFile?.deleteRecursively()
-                }
+                // Stream with a hard cap so an oversized pick cannot fill the sandbox before failing.
+                val bytes = readSourceBytesCapped(coverSourceUri, MAX_CUSTOM_COVER_BYTES)
+                val inspected = ImageHeaderInspector.inspect(bytes)
+                    ?: return@withContext Result.failure(
+                        AppFailureException(
+                            AppFailure.UnsupportedDrmOrFormat("无法识别的封面图片"),
+                            "无法识别的封面图片",
+                        ),
+                    )
+                val fileName = "cover_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}." +
+                    inspected.format.extension
+                val persistedCover = persistCoverBytes(work.workId, fileName, bytes)
+                    ?: return@withContext Result.failure(
+                        AppFailureException(
+                            AppFailure.UnsupportedDrmOrFormat("封面写入失败"),
+                            "封面写入失败",
+                        ),
+                    )
+                newCoverRel = persistedCover.first
+                coverRel = persistedCover.first
+                coverWidth = inspected.width
+                coverHeight = inspected.height
             }
             val effectiveColor = requestedColor ?: work.clothColor
-            dao.updateWorkMetadata(
-                workId = work.workId,
-                title = trimmedTitle,
-                author = author.trim(),
-                clothColor = effectiveColor,
-                coverRel = coverRel,
-                coverWidth = coverWidth,
-                coverHeight = coverHeight,
-            )
+            try {
+                dao.updateWorkMetadata(
+                    workId = work.workId,
+                    title = trimmedTitle,
+                    author = author.trim(),
+                    clothColor = effectiveColor,
+                    coverRel = coverRel,
+                    coverWidth = coverWidth,
+                    coverHeight = coverHeight,
+                )
+            } catch (ex: Exception) {
+                newCoverRel?.let { deleteWorkCoverFile(work.workId, it, keepFileName = null) }
+                throw ex
+            }
+            if (clearCover || newCoverRel != null) {
+                deleteWorkCoverFile(work.workId, oldCoverRel, keepFileName = newCoverRel)
+            }
             val updated = work.copy(
                 title = trimmedTitle,
                 author = author.trim(),
@@ -857,6 +855,45 @@ internal class RoomLibraryVault private constructor(
             if (rootCanonical != null && origCanonical != null && origCanonical.startsWith(rootCanonical)) {
                 orig.delete()
             }
+        }
+    }
+
+    private fun readSourceBytesCapped(uriOrPath: String, maxBytes: Long): ByteArray {
+        val input = if (uriOrPath.startsWith("content://")) {
+            val uri = Uri.parse(uriOrPath)
+            context.contentResolver.openInputStream(uri)
+                ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Unable to open content URI: $uriOrPath"))
+        } else {
+            val localFile = if (uriOrPath.startsWith("file://")) {
+                File(Uri.parse(uriOrPath).path ?: "")
+            } else {
+                File(uriOrPath)
+            }
+            if (!localFile.isFile) {
+                throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Source file not found: $uriOrPath"))
+            }
+            localFile.inputStream()
+        }
+        input.use { source ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val read = source.read(buffer)
+                if (read < 0) break
+                total += read.toLong()
+                if (total > maxBytes) {
+                    throw AppFailureException(
+                        AppFailure.UnsupportedDrmOrFormat("封面图片超过 16 MiB"),
+                        "封面图片超过 16 MiB",
+                    )
+                }
+                out.write(buffer, 0, read)
+            }
+            if (out.size() == 0) {
+                throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("无法识别的封面图片"), "无法识别的封面图片")
+            }
+            return out.toByteArray()
         }
     }
 
@@ -1165,12 +1202,17 @@ internal class RoomLibraryVault private constructor(
                         ?: resolveSafeExistingFile(storedAlt.absolutePath)
                         ?: fallbackSourceFile?.takeIf { it.isFile && it.canRead() }
                         ?: return@withLock latest
+                    val ext = if (latest.format == WorkFormat.AZW3) "azw3" else "mobi"
+                    val destFile = File(filesRoot, "books/${latest.workId}.$ext").apply { parentFile?.mkdirs() }
                     try {
-                        val parsed = LocalBookInspector.inspectAndParseMobi(origFile)
+                        if (!destFile.isFile) {
+                            origFile.copyTo(destFile, overwrite = true)
+                        }
+                        val parsed = LocalBookInspector.inspectAndParseMobi(destFile)
                         persistParsedMobiWork(
                             workIdRaw = latest.workId,
                             sourceSha256Hex = latest.bookSourceSha256,
-                            destFile = origFile,
+                            destFile = destFile,
                             parsed = parsed,
                             existingWork = latest,
                         )
@@ -1233,10 +1275,17 @@ internal class RoomLibraryVault private constructor(
             resolvedProfile.subKind.ifBlank { null }
         }
         val clothColor = existingWork?.clothColor ?: profileRegistry.clothColor(workIdRaw)
-        val cover = parsed.cover?.let { extracted ->
-            val ext = extracted.formatExt.lowercase().ifBlank { "img" }
-            persistCoverBytes(workIdRaw, "cover.$ext", extracted.bytes)?.let { (rel, _) ->
-                Triple(rel, extracted.width, extracted.height)
+        val effectiveTitle = existingWork?.title ?: parsed.title
+        val effectiveAuthor = existingWork?.author ?: parsed.author
+        val existingCoverRel = existingWork?.coverRel
+        val cover: Triple<String?, Int?, Int?>? = if (!existingCoverRel.isNullOrBlank()) {
+            Triple(existingCoverRel, existingWork?.coverWidth, existingWork?.coverHeight)
+        } else {
+            parsed.cover?.let { extracted ->
+                val ext = extracted.formatExt.lowercase().ifBlank { "img" }
+                persistCoverBytes(workIdRaw, "cover.$ext", extracted.bytes)?.let { (rel, _) ->
+                    Triple(rel, extracted.width, extracted.height)
+                }
             }
         }
 
@@ -1272,8 +1321,8 @@ internal class RoomLibraryVault private constructor(
             compiledRoot = compiledRoot,
             input = XhtmlBookCompiler.CompileInput(
                 workId = workIdRaw,
-                title = parsed.title,
-                author = parsed.author,
+                title = effectiveTitle,
+                author = effectiveAuthor,
                 chapters = finalized,
                 inlineTargets = fnResolution.inlineTargetByRefKey,
                 images = parsed.images,
@@ -1284,8 +1333,8 @@ internal class RoomLibraryVault private constructor(
         val workEntity = WorkEntity(
             workId = workIdRaw,
             bookSourceSha256 = sourceSha256Hex,
-            title = parsed.title,
-            author = parsed.author,
+            title = effectiveTitle,
+            author = effectiveAuthor,
             subjectsJson = json.encodeToString(ListSerializer(String.serializer()), parsed.subjects),
             readProfileId = readProfileIdRaw,
             literatureSubKind = literatureSubKindRaw,
@@ -1304,7 +1353,11 @@ internal class RoomLibraryVault private constructor(
             addedAtMs = existingWork?.addedAtMs ?: System.currentTimeMillis(),
             parserVersion = CURRENT_REFLOW_PARSER_VERSION,
         )
-        val (chapterEntities, blockEntities) = toRoomEntities(workIdRaw, finalized)
+        val rawHtmlIds = parsed.chapters.mapIndexed { idx, ch -> idx + 1 to ch.blockIdToHtmlIds }.toMap()
+        val htmlIdsByChapter = finalized.mapNotNull { ch ->
+            rawHtmlIds[ch.originalOrdinal]?.let { ch.ordinal to it }
+        }.toMap()
+        val (chapterEntities, blockEntities) = toRoomEntities(workIdRaw, finalized, htmlIdsByChapter)
         dao.replaceWorkTree(workEntity, chapterEntities, blockEntities, fnResolution.entities)
         return workEntity
     }
@@ -1325,6 +1378,8 @@ internal class RoomLibraryVault private constructor(
             resolvedProfile.subKind.ifBlank { null }
         }
         val clothColor = existingWork?.clothColor ?: profileRegistry.clothColor(workIdRaw)
+        val effectiveTitle = existingWork?.title ?: parsed.title
+        val effectiveAuthor = existingWork?.author ?: parsed.author
         val logicalInputs = parsed.chapters.mapIndexed { idx, ch ->
             RoleAndSplit.LogicalChapterInput(
                 originalOrdinal = idx + 1,
@@ -1357,8 +1412,8 @@ internal class RoomLibraryVault private constructor(
             compiledRoot = compiledRoot,
             input = XhtmlBookCompiler.CompileInput(
                 workId = workIdRaw,
-                title = parsed.title,
-                author = parsed.author,
+                title = effectiveTitle,
+                author = effectiveAuthor,
                 chapters = finalized,
                 inlineTargets = fnResolution.inlineTargetByRefKey,
                 images = emptyMap(),
@@ -1368,14 +1423,16 @@ internal class RoomLibraryVault private constructor(
         val workEntity = WorkEntity(
             workId = workIdRaw,
             bookSourceSha256 = sourceSha256Hex,
-            title = parsed.title,
-            author = parsed.author,
+            title = effectiveTitle,
+            author = effectiveAuthor,
             subjectsJson = json.encodeToString(ListSerializer(String.serializer()), parsed.subjects),
             readProfileId = readProfileIdRaw,
             literatureSubKind = literatureSubKindRaw,
             profileSource = existingWork?.profileSource ?: WorkProfileSource.AUTO,
             clothColor = clothColor,
-            coverRel = null,
+            coverRel = existingWork?.coverRel,
+            coverWidth = existingWork?.coverWidth,
+            coverHeight = existingWork?.coverHeight,
             originalFilePath = destFile.absolutePath,
             compiledRootPath = compiledRoot.absolutePath,
             format = textFormat,

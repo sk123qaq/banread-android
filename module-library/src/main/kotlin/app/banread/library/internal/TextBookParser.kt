@@ -27,6 +27,7 @@ internal object TextBookParser {
 
     fun parse(file: File, format: DetectedFormat, displayName: String): ParsedTextBook {
         val isMarkdown = format == DetectedFormat.MD
+        if (file.length() > MAX_TEXT_BOOK_BYTES) fail("Text book exceeds 64 MiB")
         val rawBytes = file.readBytes()
         if (rawBytes.size.toLong() > MAX_TEXT_BOOK_BYTES) {
             fail("Text book exceeds 64 MiB")
@@ -46,11 +47,14 @@ internal object TextBookParser {
     fun decodeTextBookBytes(rawBytes: ByteArray): String {
         if (rawBytes.isEmpty()) fail("Text book is empty")
         if (rawBytes.size.toLong() > MAX_TEXT_BOOK_BYTES) fail("Text book exceeds 64 MiB")
-        val probeLength = minOf(rawBytes.size, 8192)
-        for (i in 0 until probeLength) {
-            if (rawBytes[i] == 0.toByte()) fail("Text book looks like binary data")
-        }
+        // BOM detection must run before the NUL probe: UTF-16 text legitimately contains zero bytes.
         val charsetAndOffset = detectBom(rawBytes)
+        if (charsetAndOffset == null) {
+            val probeLength = minOf(rawBytes.size, 8192)
+            for (i in 0 until probeLength) {
+                if (rawBytes[i] == 0.toByte()) fail("Text book looks like binary data")
+            }
+        }
         val (charset, offset) = if (charsetAndOffset != null) {
             charsetAndOffset
         } else {
@@ -102,7 +106,19 @@ internal object TextBookParser {
         val lines = body.lines()
         val h1 = mutableListOf<Int>()
         val h2 = mutableListOf<Int>()
+        var fence: String? = null
         for ((index, line) in lines.withIndex()) {
+            val trimmed = line.trimStart()
+            val fenceMarker = when {
+                trimmed.startsWith("```") -> "```"
+                trimmed.startsWith("~~~") -> "~~~"
+                else -> null
+            }
+            if (fenceMarker != null) {
+                if (fence == null) fence = fenceMarker else if (fence == fenceMarker) fence = null
+                continue
+            }
+            if (fence != null) continue
             if (line.startsWith("# ")) h1 += index
             else if (line.startsWith("## ")) h2 += index
         }
@@ -112,23 +128,29 @@ internal object TextBookParser {
 
         var headingIndexes: List<Int>
         var bookTitle = metaTitle.ifBlank { fallbackTitle }
+        var subtitleFromH1 = false
         when {
             h1.size >= 2 -> headingIndexes = h1
             h1.size == 1 && h2.size >= 2 -> {
                 bookTitle = metaTitle.ifBlank { headingText(lines[h1.first()]).ifBlank { fallbackTitle } }
                 headingIndexes = h2
+                subtitleFromH1 = true
             }
             h2.size >= 2 -> headingIndexes = h2
             h1.size == 1 -> headingIndexes = h1
             else -> headingIndexes = emptyList()
         }
-        if (headingIndexes.isEmpty()) headingIndexes = h1 + h2
+        if (headingIndexes.isEmpty()) headingIndexes = (h1 + h2).sorted()
 
         val chapters = mutableListOf<RoleAndSplit.RawChapterCandidate>()
         if (headingIndexes.size >= 1) {
             val firstHeading = headingIndexes.first()
-            val preface = lines.subList(0, firstHeading).joinToString("\n").trim()
-            if (preface.isNotBlank() && TextSanitizer.nonSpaceCount(preface) > 0) {
+            val preface = lines.subList(0, firstHeading)
+                .filterNot { it.trimStart().startsWith("#") }
+                .filterNot { META_LINE_RE.matches(it.trim()) }
+                .joinToString("\n")
+                .trim()
+            if (preface.isNotBlank() && TextSanitizer.nonSpaceCount(preface) > 0 && !subtitleFromH1) {
                 chapters += buildChapter(
                     title = "序言",
                     content = preface,
@@ -138,7 +160,10 @@ internal object TextBookParser {
             }
             for ((position, start) in headingIndexes.withIndex()) {
                 val end = headingIndexes.getOrNull(position + 1) ?: lines.size
-                val content = lines.subList(start, end).joinToString("\n").trim()
+                var content = lines.subList(start, end).joinToString("\n").trim()
+                if (position == 0 && subtitleFromH1 && preface.isNotBlank()) {
+                    content = preface + "\n\n" + content
+                }
                 if (content.isBlank()) continue
                 val title = headingText(lines[start]).ifBlank { "第 ${position + 1} 节" }
                 chapters += buildChapter(title, content, chapters.size + 1, bookTitle)
@@ -219,12 +244,12 @@ internal object TextBookParser {
 
         if (chapters.isEmpty()) {
             val head = lines.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-            if (head.isNotEmpty() && head.length <= 40 &&
+            if (metaTitle.isBlank() && head.isNotEmpty() && head.length <= 40 &&
                 !head.startsWith("作者") && !head.contains('。') && !head.contains('.')
             ) {
                 bookTitle = head
             }
-            chapters += buildChapter(bookTitle, normalizeTextBody(text.trim()), 1, bookTitle)
+            chapters += buildChapter(bookTitle, normalizeTextBody(text.trim()), 1, bookTitle, isOnlyChapter = true)
         }
 
         return ParsedTextBook("TXT", bookTitle, metaAuthor, emptyList(), chapters.take(MAX_CHAPTERS))
@@ -244,28 +269,28 @@ internal object TextBookParser {
      */
     private fun normalizeTextBody(body: String): String {
         val lines = body.lines()
-        val hasBlankSeparators = lines.any { it.isBlank() }
-        if (hasBlankSeparators) {
-            return collapseBlankLines(lines.joinToString("\n"))
-        }
         val paragraphs = mutableListOf<String>()
-        var buffer = StringBuilder()
-        for (line in lines) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-            val indented = line.startsWith("　") || line.startsWith(" ") || line.startsWith("\t")
-            if (indented && buffer.isNotEmpty()) {
-                paragraphs += buffer.toString().trim()
-                buffer = StringBuilder()
+        val buffer = StringBuilder()
+        var previousEnded = false
+        fun flush() {
+            val text = buffer.toString().trim()
+            if (text.isNotEmpty()) paragraphs += text
+            buffer.setLength(0)
+            previousEnded = false
+        }
+        for (raw in lines) {
+            if (raw.isBlank()) {
+                flush()
+                continue
             }
+            val trimmed = raw.trim()
+            val indented = raw.firstOrNull()?.let { it == '\u3000' || it == ' ' || it == '\t' } == true
+            if (buffer.isNotEmpty() && (indented || previousEnded)) flush()
             if (buffer.isNotEmpty()) buffer.append(' ')
             buffer.append(trimmed)
-            if (!indented && endsParagraph(trimmed)) {
-                paragraphs += buffer.toString().trim()
-                buffer = StringBuilder()
-            }
+            previousEnded = endsParagraph(trimmed)
         }
-        if (buffer.isNotEmpty()) paragraphs += buffer.toString().trim()
+        flush()
         if (paragraphs.size <= 1) return collapseBlankLines(lines.joinToString("\n"))
         return paragraphs.joinToString("\n\n")
     }
@@ -300,6 +325,7 @@ internal object TextBookParser {
         content: String,
         index: Int,
         bookTitle: String,
+        isOnlyChapter: Boolean = false,
     ): RoleAndSplit.RawChapterCandidate {
         val safeTitle = title.trim().take(MAX_CHAPTER_TITLE_CHARS).ifBlank { "第 $index 节" }
         val parsed = MarkdownBlockParser.parse(content, fallbackTitle = safeTitle)
@@ -310,7 +336,7 @@ internal object TextBookParser {
             body = blocks.joinToString("\n\n") { it.cleanText },
             fileName = "chapter_$index.txt",
             bookTitle = bookTitle,
-            isOnlyChapter = false,
+            isOnlyChapter = isOnlyChapter,
         )
         val n = index.toString().padStart(2, '0')
         return RoleAndSplit.RawChapterCandidate(

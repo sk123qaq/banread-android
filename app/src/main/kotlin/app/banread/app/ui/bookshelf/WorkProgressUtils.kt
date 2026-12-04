@@ -52,36 +52,30 @@ fun computeWorkReadingProgress(
             val fraction = anchor.totalProgression.toDouble()
             if (fraction.isFinite() && fraction > 0.0) {
                 (fraction * 100.0).roundToInt()
-            } else if (totalChapters > 0) {
-                ((anchor.ordinal.value.toDouble() / totalChapters.toDouble()) * 100.0).roundToInt()
             } else {
-                0
+                ordinalPercent(anchor.ordinal, totalChapters) ?: 0
             }
         }
-        is ReadingAnchor.BlockOffset -> {
-            if (totalChapters > 0) {
-                ((anchor.ordinal.value.toDouble() / totalChapters.toDouble()) * 100.0).roundToInt()
-            } else {
-                0
-            }
-        }
+        is ReadingAnchor.BlockOffset -> ordinalPercent(anchor.ordinal, totalChapters) ?: 0
         is ReadingAnchor.PdfPage -> {
             if (totalPdfPages > 0) {
                 (((anchor.pageIndex + 1).toDouble() / totalPdfPages.toDouble()) * 100.0).roundToInt()
+                    .coerceAtLeast(if (anchor.pageIndex + 1 < totalPdfPages) 1 else 100)
             } else {
                 1
             }
         }
     }.coerceIn(0, 100)
+    val finalPercent = percent.coerceIn(if (shard != null) 1 else 0, 100)
     val status = when {
-        percent >= 100 -> ReadingStatus.FINISHED
-        percent > 0 -> ReadingStatus.READING
+        finalPercent >= 100 -> ReadingStatus.FINISHED
+        finalPercent > 0 -> ReadingStatus.READING
         else -> ReadingStatus.UNREAD
     }
     return WorkProgressSnapshot(
         workId = shard.workId,
         status = status,
-        percent = percent,
+        percent = finalPercent,
         ordinal = anchor.ordinal,
         pageIndex = (anchor as? ReadingAnchor.PdfPage)?.pageIndex,
         updatedAtEpochMs = shard.updatedAtEpochMs,
@@ -129,16 +123,19 @@ private fun matchesStatusFilter(
 ): Boolean {
     if (filter == BookshelfStatusFilter.ALL) return true
     val progress = progressByWork[workId]
-    val percent = progress?.percent ?: 0
-    val status = when {
-        percent >= 100 -> ReadingStatus.FINISHED
-        percent > 0 -> ReadingStatus.READING
-        else -> ReadingStatus.UNREAD
-    }
+    val status = progress?.status ?: ReadingStatus.UNREAD
     return when (filter) {
         BookshelfStatusFilter.ALL -> true
         BookshelfStatusFilter.READING -> status == ReadingStatus.READING
         BookshelfStatusFilter.UNREAD -> status == ReadingStatus.UNREAD
         BookshelfStatusFilter.FINISHED -> status == ReadingStatus.FINISHED
     }
+}
+
+private fun ordinalPercent(ordinal: ChapterOrdinal, totalChapters: Int): Int? {
+    if (totalChapters <= 0) return null
+    val completedChapters = (ordinal.value - 1).coerceAtLeast(0)
+    return ((completedChapters.toDouble() / totalChapters.toDouble()) * 100.0)
+        .roundToInt()
+        .coerceIn(1, 99)
 }

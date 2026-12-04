@@ -15,9 +15,10 @@ import java.nio.charset.Charset
  */
 internal object MobiBookParser {
     const val MAX_MOBI_UNCOMPRESSED_BYTES = 64L * 1024L * 1024L
+    const val MAX_MOBI_FILE_BYTES = 128L * 1024L * 1024L
     const val MAX_HUFF_RECURSION_DEPTH = 32
     const val MAX_IMAGE_COUNT = 2000
-    const val MAX_SINGLE_IMAGE_BYTES = 16L * 1024L * 1024L
+    const val MAX_SINGLE_IMAGE_BYTES = ImageHeaderInspector.MAX_COVER_BYTES
     const val MAX_TOTAL_IMAGE_BYTES = 64L * 1024L * 1024L
 
     private const val NONE_OFFSET = 0xFFFFFFFFL
@@ -39,7 +40,12 @@ internal object MobiBookParser {
         val cover: ExtractedCover?,
     )
 
-    fun parse(file: File): ParsedBook = Parser(file.readBytes(), file.nameWithoutExtension).parse()
+    fun parse(file: File): ParsedBook {
+        val length = file.length()
+        if (length <= 0L) fail("MOBI/AZW3 file is empty")
+        if (length > MAX_MOBI_FILE_BYTES) fail("MOBI/AZW3 file exceeds size limit")
+        return Parser(file.readBytes(), file.nameWithoutExtension).parse()
+    }
 
     private class Parser(private val bytes: ByteArray, private val fallbackName: String) {
         private val numRecords: Int
@@ -61,26 +67,34 @@ internal object MobiBookParser {
 
         fun parse(): ParsedBook {
             val pdbName = String(bytes, 0, 32, Charsets.UTF_8).trimEnd('\u0000').trim()
+            val rootPalm = readPalmDoc(0)
+            if (rootPalm.encryption != 0) {
+                fail("MOBI/AZW3 is DRM-encrypted (encryption_type=${rootPalm.encryption})")
+            }
             var base = 0
-            var palm = readPalmDoc(0)
+            var palm = rootPalm
             var mobi = readMobiHeader(0)
             var exth = readExth(0, mobi)
+            // foliate-js keeps the record-0 resourceStart for every loadResource() call, even
+            // after switching a Combo file to its KF8 part. Capture it before the switch.
+            val rootResourceStart = mobi.resourceStart
 
-            if (mobi.version < 8 && exth.boundary != NONE_OFFSET) {
-                val candidate = exth.boundary.toInt()
-                if (candidate > 0 && candidate < numRecords) {
-                    val kf8Mobi = runCatching { readMobiHeader(candidate) }.getOrNull()
-                    if (kf8Mobi != null && kf8Mobi.version >= 8) {
-                        base = candidate
-                        palm = readPalmDoc(candidate)
-                        mobi = readMobiHeader(candidate)
-                        exth = readExth(candidate, mobi)
+            if (mobi.version < 8 && exth.boundary != NONE_OFFSET && exth.boundary < numRecords.toLong()) {
+                val candidateBase = exth.boundary.toInt()
+                val kf8 = runCatching {
+                    val candidatePalm = readPalmDoc(candidateBase)
+                    val candidateMobi = readMobiHeader(candidateBase)
+                    Triple(candidatePalm, candidateMobi, readExth(candidateBase, candidateMobi))
+                }.getOrNull()
+                if (kf8 != null && kf8.second.version >= 8) {
+                    if (kf8.first.encryption != 0) {
+                        fail("MOBI/AZW3 is DRM-encrypted (encryption_type=${kf8.first.encryption})")
                     }
+                    base = candidateBase
+                    palm = kf8.first
+                    mobi = kf8.second
+                    exth = kf8.third
                 }
-            }
-
-            if (palm.encryption != 0) {
-                fail("MOBI/AZW3 is DRM-encrypted (encryption_type=${palm.encryption})")
             }
 
             val charset = if (mobi.encoding == 1252) Charset.forName("windows-1252") else Charsets.UTF_8
@@ -94,13 +108,12 @@ internal object MobiBookParser {
             val subjects = exth.subjects
             val formatName = if (mobi.version >= 8) "AZW3" else "MOBI"
 
-            val images = loadImages(base, mobi, textBytes, charset)
-            val cover = loadCover(mobi, exth) { bytes, formatExt, width, height ->
-                ExtractedCover(bytes, formatExt, width, height)
-            }
+            val images = loadImages(rootResourceStart, textBytes, charset)
+            val imageRels = images.entries.associate { (resIdx, image) -> resIdx to image.rel }
+            val cover = loadCover(rootResourceStart, exth)
 
-            val rawSections = buildSections(base, palm, mobi, textBytes, charset)
-            val chapters = buildChapters(rawSections, title, charset)
+            val sections = buildSections(base, palm, mobi, textBytes, charset)
+            val chapters = buildChapters(sections, title, charset, imageRels)
             if (chapters.isEmpty()) {
                 fail("MOBI/AZW3 contains no readable text")
             }
@@ -111,11 +124,10 @@ internal object MobiBookParser {
                 author = author,
                 subjects = subjects,
                 chapters = chapters,
-                images = images,
+                images = images.entries.associate { it.value.rel to it.value.bytes },
                 cover = cover,
             )
         }
-
 
         private data class PalmDocHeader(
             val compression: Int,
@@ -178,7 +190,13 @@ internal object MobiBookParser {
                 fail("Missing MOBI header")
             }
             val headerLength = u32(r0, 20).coerceAtLeast(0L).coerceAtMost(r0.size.toLong())
-            fun field(off: Int): Long = if (r0.size >= off + 4) u32(r0, off) else NONE_OFFSET
+            val headerEnd = 16L + headerLength
+            fun field(off: Int): Long {
+                val at = off.toLong()
+                if (at < 0L || headerEnd < at + 4L) return NONE_OFFSET
+                if (at + 4L > r0.size.toLong()) return NONE_OFFSET
+                return u32(r0, off)
+            }
             return MobiHeader(
                 version = u32(r0, 36).toInt(),
                 encoding = u32(r0, 28).toInt(),
@@ -250,11 +268,11 @@ internal object MobiBookParser {
             return String(r0, off.toInt(), len.toInt(), charset).trim('\u0000').trim()
         }
 
-
         private fun decodeTextRecords(base: Int, palm: PalmDocHeader, mobi: MobiHeader): ByteArray {
             val huff = if (palm.compression == 17480) buildHuffDecoder(base, mobi) else null
             val out = ByteArrayOutputStream()
-            val maxRecords = minOf(palm.textRecordCount, numRecords - base - 1).coerceAtLeast(0)
+            val available = (numRecords - base - 1).coerceAtLeast(0)
+            val maxRecords = minOf(palm.textRecordCount.coerceAtLeast(0), available)
             for (i in 0 until maxRecords) {
                 val raw = record(base + 1 + i) ?: break
                 val stripped = stripTrailingBytes(raw, mobi.trailingFlags)
@@ -264,7 +282,7 @@ internal object MobiBookParser {
                     17480 -> huff?.decode(stripped) ?: ByteArray(0)
                     else -> fail("Unknown compression type ${palm.compression}")
                 }
-                if (out.size().toLong() + decoded.size > MAX_MOBI_UNCOMPRESSED_BYTES) {
+                if (out.size().toLong() + decoded.size.toLong() > MAX_MOBI_UNCOMPRESSED_BYTES) {
                     fail("MOBI text exceeds size limit")
                 }
                 out.write(decoded)
@@ -338,50 +356,59 @@ internal object MobiBookParser {
             return out.toByteArray()
         }
 
-
         private fun buildHuffDecoder(base: Int, mobi: MobiHeader): HuffDecoder {
-            val huffRecord = record(base + mobi.huffcdic.toInt())
-                ?: fail("Missing HUFF/CDIC records")
+            if (mobi.huffcdic == NONE_OFFSET || mobi.numHuffcdic <= 0) {
+                fail("Missing HUFF/CDIC records")
+            }
+            val huffIndex = base.toLong() + mobi.huffcdic
+            if (huffIndex > Int.MAX_VALUE) fail("Invalid HUFF record index")
+            val huffRecord = record(huffIndex.toInt()) ?: fail("Missing HUFF/CDIC records")
             val cdic = ArrayList<ByteArray>()
-            val recursive = ArrayList<Boolean>()
+            val terminal = ArrayList<Boolean>()
             for (i in 1 until mobi.numHuffcdic) {
-                val rec = record(base + mobi.huffcdic.toInt() + i) ?: break
+                val recIndex = huffIndex + i.toLong()
+                if (recIndex > Int.MAX_VALUE) break
+                val rec = record(recIndex.toInt()) ?: break
                 if (rec.size < 16 || String(rec, 0, 4, Charsets.US_ASCII) != "CDIC") {
                     fail("Invalid CDIC record")
                 }
                 val len = u32(rec, 4)
                 val numEntries = u32(rec, 8)
                 val codeLength = u32(rec, 12)
-                if (len < 16L || len > rec.size.toLong() || codeLength <= 0L || codeLength > 16L) {
+                if (len < 16L || len > rec.size.toLong() || codeLength <= 0L || codeLength > 32L) {
                     fail("Invalid CDIC record")
                 }
                 val payload = rec.copyOfRange(len.toInt(), rec.size)
-                val wanted = minOf(1L shl codeLength.toInt(), numEntries - cdic.size)
-                var i2 = 0
+                val blockSize = if (codeLength >= 31L) Int.MAX_VALUE.toLong() else 1L shl codeLength.toInt()
+                val wanted = minOf(blockSize, (numEntries - cdic.size.toLong()).coerceAtLeast(0L))
+                var i2 = 0L
                 while (i2 < wanted) {
-                    if (i2 * 2 + 2 > payload.size) break
-                    val off = u16(payload, i2 * 2)
-                    if (off + 2 > payload.size) break
+                    val offPos = i2 * 2L
+                    if (offPos + 2L > payload.size.toLong()) break
+                    val off = u16(payload, offPos.toInt())
+                    if (off + 2L > payload.size.toLong()) break
                     val entry = u16(payload, off)
                     val size = entry and 0x7FFF
-                    val isRecursive = (entry and 0x8000) != 0
-                    if (off + 2L + size > payload.size.toLong()) break
+                    // Bit 0x8000 marks an already-expanded terminal phrase in foliate-js.
+                    val isTerminal = (entry and 0x8000) != 0
+                    if (off + 2L + size.toLong() > payload.size.toLong()) break
                     cdic += payload.copyOfRange(off + 2, off + 2 + size)
-                    recursive += isRecursive
+                    terminal += isTerminal
                     i2++
                 }
             }
-            return HuffDecoder(huffRecord, cdic, recursive)
+            return HuffDecoder(huffRecord, cdic.toTypedArray(), terminal.toBooleanArray())
         }
 
         private class HuffDecoder(
             huffRecord: ByteArray,
-            private val phrases: List<ByteArray>,
-            private val recursive: List<Boolean>,
+            private val phrases: Array<ByteArray>,
+            private val terminal: BooleanArray,
         ) {
             private val dict1 = IntArray(256)
             private val mincode = LongArray(33)
             private val maxcode = LongArray(33)
+            private var expansionBudget = MAX_MOBI_UNCOMPRESSED_BYTES
 
             init {
                 if (huffRecord.size < 16 || String(huffRecord, 0, 4, Charsets.US_ASCII) != "HUFF") {
@@ -395,91 +422,97 @@ internal object MobiBookParser {
                 for (i in 0 until 256) {
                     dict1[i] = u32(huffRecord, (offset1 + i * 4L).toInt()).toInt()
                 }
+                // foliate-js builds 32 entries from offset2 and prepends null: codelen 1 -> +0.
                 for (i in 1..32) {
-                    mincode[i] = u32(huffRecord, (offset2 + i * 8L).toInt())
-                    maxcode[i] = u32(huffRecord, (offset2 + i * 8L + 4L).toInt())
+                    mincode[i] = u32(huffRecord, (offset2 + (i - 1) * 8L).toInt())
+                    maxcode[i] = u32(huffRecord, (offset2 + (i - 1) * 8L + 4L).toInt())
                 }
             }
 
-            fun decode(data: ByteArray): ByteArray {
-                val output = ByteArrayOutputStream()
-                expand(data, output, 0)
-                return output.toByteArray()
-            }
+            fun decode(data: ByteArray): ByteArray = expand(data, 0)
 
-            private fun expand(data: ByteArray, output: ByteArrayOutputStream, depth: Int) {
-                if (depth > MAX_HUFF_RECURSION_DEPTH) return
-                var bitPos = 0
+            private fun expand(data: ByteArray, depth: Int): ByteArray {
+                if (depth > MAX_HUFF_RECURSION_DEPTH) return ByteArray(0)
+                val out = ByteArrayOutputStream()
+                var bitPos = 0L
                 val totalBits = data.size.toLong() * 8L
                 while (bitPos < totalBits) {
                     val window = peek32(data, bitPos)
-                    val entry = dict1[((window ushr 24) and 0xFF).toInt()]
-                    var len = entry and 0x1F
-                    val phraseIndex: Long
-                    if ((entry and 0x80) == 0) {
-                        var code = codeAt(window, len)
-                        while (len < 32 && code < mincode[len]) {
-                            len++
-                            code = codeAt(window, len)
+                    val entry = dict1[((window ushr 24) and 0xFFL).toInt()]
+                    val isTerminalEntry = (entry and 0x80) != 0
+                    var codeLength = entry and 0x1F
+                    var maxCode = ((entry ushr 8) and 0xFFFFFF).toLong()
+                    if (codeLength <= 0 || codeLength > 32) break
+                    if (!isTerminalEntry) {
+                        while (codeLength < 32 && codeAt(window, codeLength) < mincode[codeLength]) {
+                            codeLength++
                         }
-                        if (len <= 0 || len > 32) break
-                        phraseIndex = maxcode[len] - code
-                    } else {
-                        if (len <= 0 || len > 32) break
-                        phraseIndex = ((entry ushr 8) and 0xFFFF).toLong()
+                        if (codeLength > 32) break
+                        maxCode = maxcode[codeLength]
                     }
-                    bitPos += len
+                    val shift = 32 - codeLength
+                    val phraseIndex = maxCode - ((window and 0xFFFFFFFFL) ushr shift)
+                    bitPos += codeLength.toLong()
                     if (bitPos > totalBits) break
+                    if (phraseIndex < 0L || phraseIndex >= phrases.size) break
                     val idx = phraseIndex.toInt()
-                    if (idx < 0 || idx >= phrases.size) break
                     val phrase = phrases[idx]
-                    if (recursive[idx]) {
-                        expand(phrase, output, depth + 1)
+                    val bytesOut = if (terminal[idx]) {
+                        phrase
                     } else {
-                        output.write(phrase)
+                        val expanded = expand(phrase, depth + 1)
+                        phrases[idx] = expanded
+                        terminal[idx] = true
+                        expanded
                     }
-                    if (output.size().toLong() > MAX_MOBI_UNCOMPRESSED_BYTES) {
+                    expansionBudget -= bytesOut.size.toLong()
+                    if (expansionBudget < 0L) fail("MOBI text exceeds size limit")
+                    out.write(bytesOut)
+                    if (out.size().toLong() > MAX_MOBI_UNCOMPRESSED_BYTES) {
                         fail("MOBI text exceeds size limit")
                     }
                 }
+                return out.toByteArray()
             }
 
-            private fun codeAt(window: Long, len: Int): Long = if (len >= 32) window else (window ushr (32 - len)) and 0xFFFFFFFFL
+            private fun codeAt(window: Long, len: Int): Long =
+                if (len >= 32) (window and 0xFFFFFFFFL) else (window and 0xFFFFFFFFL) ushr (32 - len)
 
-            private fun peek32(data: ByteArray, bitPos: Int): Long {
-                val start = bitPos ushr 3
-                val end = (bitPos + 32) ushr 3
+            private fun peek32(data: ByteArray, bitPos: Long): Long {
+                val start = (bitPos ushr 3).toInt()
+                val end = ((bitPos + 32L) ushr 3).toInt()
                 var value = 0L
                 for (i in start..end) {
-                    value = (value shl 8) or (if (i < data.size) (data[i].toLong() and 0xFF) else 0L)
+                    value = (value shl 8) or (if (i in data.indices) (data[i].toLong() and 0xFF) else 0L)
                 }
-                return (value ushr (8 - ((bitPos + 32) and 7))) and 0xFFFFFFFFL
+                val shift = 8 - ((bitPos + 32L) and 7L).toInt()
+                return (value ushr shift) and 0xFFFFFFFFL
             }
         }
 
+        private data class LoadedImage(val bytes: ByteArray, val rel: String, val formatExt: String)
 
         private fun loadImages(
-            base: Int,
-            mobi: MobiHeader,
+            rootResourceStart: Long,
             textBytes: ByteArray,
             charset: Charset,
-        ): Map<String, ByteArray> {
-            if (mobi.resourceStart == NONE_OFFSET) return emptyMap()
+        ): Map<Int, LoadedImage> {
+            if (rootResourceStart == NONE_OFFSET) return emptyMap()
             val html = String(textBytes, charset)
             val wanted = linkedSetOf<Int>()
-            for (match in RECINDEX_RE.findAll(html)) {
+            for (match in RECINDEX_ATTR_RE.findAll(html)) {
                 match.groupValues[1].toIntOrNull()?.let { wanted += it - 1 }
             }
             for (match in KINDLE_EMBED_RE.findAll(html)) {
                 parseBase32(match.groupValues[1])?.let { wanted += it - 1 }
             }
-            val images = LinkedHashMap<String, ByteArray>()
+            val images = LinkedHashMap<Int, LoadedImage>()
             var totalBytes = 0L
             for (resIdx in wanted) {
                 if (resIdx < 0 || images.size >= MAX_IMAGE_COUNT) continue
-                val recIdx = mobi.resourceStart.toLong() + resIdx.toLong()
-                if (recIdx > Int.MAX_VALUE) continue
-                val rec = record(base + recIdx.toInt()) ?: continue
+                val recIdx = rootResourceStart + resIdx.toLong()
+                if (recIdx < 0L || recIdx > Int.MAX_VALUE) continue
+                val rec = record(recIdx.toInt()) ?: continue
                 if (rec.size.toLong() > MAX_SINGLE_IMAGE_BYTES) continue
                 if (rec.size >= 4) {
                     val magic = String(rec, 0, 4, Charsets.US_ASCII)
@@ -488,35 +521,36 @@ internal object MobiBookParser {
                 val inspected = ImageHeaderInspector.inspect(rec) ?: continue
                 if (totalBytes + rec.size > MAX_TOTAL_IMAGE_BYTES) break
                 totalBytes += rec.size
-                images[imageRel(resIdx, inspected.format.extension)] = rec
+                images[resIdx] = LoadedImage(rec, imageRel(resIdx, inspected.format.extension), inspected.format.extension)
             }
             return images
         }
 
-        private fun loadCover(
-            mobi: MobiHeader,
-            exth: ExthData,
-            factory: (ByteArray, String, Int, Int) -> ExtractedCover,
-        ): ExtractedCover? {
-            if (mobi.resourceStart == NONE_OFFSET) return null
+        private fun loadCover(rootResourceStart: Long, exth: ExthData): ExtractedCover? {
+            if (rootResourceStart == NONE_OFFSET) return null
             val offset = when {
                 exth.coverOffset != NONE_OFFSET -> exth.coverOffset
                 exth.thumbnailOffset != NONE_OFFSET -> exth.thumbnailOffset
                 else -> return null
             }
-            val recIdx = mobi.resourceStart + offset
-            if (recIdx > Int.MAX_VALUE) return null
+            val recIdx = rootResourceStart + offset
+            if (recIdx < 0L || recIdx > Int.MAX_VALUE) return null
             val rec = record(recIdx.toInt()) ?: return null
             if (rec.size.toLong() > MAX_SINGLE_IMAGE_BYTES) return null
             val inspected = ImageHeaderInspector.inspect(rec) ?: return null
-            return factory(rec, inspected.format.extension, inspected.width, inspected.height)
+            return ExtractedCover(rec, inspected.format.extension, inspected.width, inspected.height)
         }
-
 
         private data class RawSection(
             val html: String,
             val start: Int,
             val end: Int,
+            val tocLabel: String = "",
+        )
+
+        private data class SectionLayout(
+            val sections: List<RawSection>,
+            val fragSectionIndex: Map<Int, Int>,
         )
 
         private fun buildSections(
@@ -526,48 +560,128 @@ internal object MobiBookParser {
             textBytes: ByteArray,
             charset: Charset,
         ): List<RawSection> {
-            val kf8 = if (mobi.version >= 8) runCatching { buildKf8Sections(base, palm, mobi, textBytes, charset) }.getOrNull() else null
-            if (kf8 != null && kf8.isNotEmpty()) return kf8
+            if (mobi.version >= 8) {
+                val kf8 = runCatching { buildKf8Sections(base, mobi, textBytes, charset) }.getOrNull()
+                if (kf8 != null && kf8.sections.isNotEmpty()) return kf8.sections
+            }
+            return buildMobi6Sections(mobi, textBytes, charset)
+        }
 
+        private fun buildMobi6Sections(
+            mobi: MobiHeader,
+            textBytes: ByteArray,
+            charset: Charset,
+        ): List<RawSection> {
             val html = String(textBytes, charset)
+            return runCatching { buildMobi6SectionsWithAnchors(html, charset) }.getOrElse {
+                listOf(RawSection(html, 0, html.length))
+            }.ifEmpty { listOf(RawSection(html, 0, html.length)) }
+        }
+
+        private fun buildMobi6SectionsWithAnchors(html: String, charset: Charset): List<RawSection> {
             val breaks = PAGEBREAK_RE.findAll(html).map { it.range.first }.toList()
-            if (breaks.isNotEmpty()) {
+            var sections: MutableList<RawSection> = if (breaks.isNotEmpty()) {
                 val starts = mutableListOf(0)
                 starts += breaks
-                val sections = mutableListOf<RawSection>()
+                val result = mutableListOf<RawSection>()
                 for ((index, start) in starts.withIndex()) {
                     val end = starts.getOrNull(index + 1) ?: html.length
-                    if (end > start) sections += RawSection(html.substring(start, end), start, end)
+                    if (end > start) result += RawSection(html.substring(start, end), start, end)
                 }
-                if (sections.size > 1) return sections
-            }
-
-            val headingRegex = if (H1_RE.containsMatchIn(html)) H1_RE else H2_RE
-            val headingMatches = headingRegex.findAll(html).toList()
-            if (headingMatches.size >= 2) {
-                val sections = mutableListOf<RawSection>()
-                val starts = mutableListOf(0)
-                starts += headingMatches.map { it.range.first }
-                for ((index, start) in starts.withIndex()) {
-                    val end = starts.getOrNull(index + 1) ?: html.length
-                    if (end > start) sections += RawSection(html.substring(start, end), start, end)
+                result
+            } else {
+                val headingRegex = if (H1_RE.findAll(html).count() >= 2) H1_RE else H2_RE
+                val headingMatches = headingRegex.findAll(html).toList()
+                if (headingMatches.size >= 2) {
+                    val starts = mutableListOf(0)
+                    starts += headingMatches.map { it.range.first }
+                    val result = mutableListOf<RawSection>()
+                    for ((index, start) in starts.withIndex()) {
+                        val end = starts.getOrNull(index + 1) ?: html.length
+                        if (end > start) result += RawSection(html.substring(start, end), start, end)
+                    }
+                    result
+                } else {
+                    val chapterMatches = CHAPTER_LINE_RE.findAll(html).toList()
+                    if (chapterMatches.size >= 2) {
+                        val starts = mutableListOf(0)
+                        starts += chapterMatches.map { it.range.first }
+                        val result = mutableListOf<RawSection>()
+                        for ((index, start) in starts.withIndex()) {
+                            val end = starts.getOrNull(index + 1) ?: html.length
+                            if (end > start) result += RawSection(html.substring(start, end), start, end)
+                        }
+                        result
+                    } else {
+                        mutableListOf(RawSection(html, 0, html.length))
+                    }
                 }
-                return sections.filter { PLAIN_TEXT_RE.containsMatchIn(it.html) }
             }
+            if (sections.size > 1) {
+                sections = injectFileposAnchors(sections).toMutableList()
+            }
+            val labels = mobi6TocLabels(html, sections)
+            if (labels.isNotEmpty()) {
+                sections = sections.mapIndexed { index, section ->
+                    section.copy(tocLabel = labels[index].orEmpty())
+                }.toMutableList()
+            }
+            return sections.filter { PLAIN_TEXT_RE.containsMatchIn(it.html) || IMG_TAG_RE.containsMatchIn(it.html) }
+        }
 
-            return listOf(RawSection(html, 0, html.length))
+        private fun injectFileposAnchors(sections: List<RawSection>): List<RawSection> {
+            val anchors = FILEPOS_NUMBER_RE.findAll(sections.joinToString("") { it.html }).toList()
+                .mapNotNull { it.groupValues[1].toIntOrNull() }
+                .distinct()
+                .sorted()
+            if (anchors.isEmpty()) return sections
+            return sections.map { section ->
+                val local = anchors.filter { it >= section.start && it < section.end }
+                if (local.isEmpty()) {
+                    section
+                } else {
+                    val builder = StringBuilder()
+                    var cursor = 0
+                    for (filepos in local) {
+                        val rel = filepos - section.start
+                        if (rel < cursor || rel > section.html.length) continue
+                        builder.append(section.html, cursor, rel)
+                        builder.append("<a id=\"filepos").append(filepos).append("\"></a>")
+                        cursor = rel
+                    }
+                    builder.append(section.html, cursor, section.html.length)
+                    section.copy(html = builder.toString())
+                }
+            }
+        }
+
+        private fun mobi6TocLabels(html: String, sections: List<RawSection>): Map<Int, String> {
+            val guidePos = GUIDE_TOC_RE.find(html)?.groupValues?.get(1)?.toIntOrNull() ?: return emptyMap()
+            val tocSectionIndex = sections.indexOfFirst { guidePos >= it.start && guidePos < it.end }
+            if (tocSectionIndex < 0) return emptyMap()
+            val labels = LinkedHashMap<Int, String>()
+            for (match in TOC_ANCHOR_RE.findAll(sections[tocSectionIndex].html)) {
+                val filepos = match.groupValues[1].toIntOrNull() ?: continue
+                val label = TextSanitizer.cleanInline(stripTags(match.groupValues[2])).trim()
+                if (label.isBlank()) continue
+                val index = sections.indexOfFirst { filepos >= it.start && filepos < it.end }
+                if (index >= 0 && !labels.containsKey(index)) labels[index] = label
+            }
+            return labels
         }
 
         private fun buildKf8Sections(
             base: Int,
-            palm: PalmDocHeader,
             mobi: MobiHeader,
             textBytes: ByteArray,
             charset: Charset,
-        ): List<RawSection>? {
-            if (mobi.fdst == NONE_OFFSET || mobi.skel == NONE_OFFSET || mobi.frag == NONE_OFFSET) return null
-            val skelTable = parseIndx(base + mobi.skel.toInt()) ?: return null
-            val fragTable = parseIndx(base + mobi.frag.toInt()) ?: return null
+        ): SectionLayout? {
+            if (mobi.skel == NONE_OFFSET || mobi.frag == NONE_OFFSET) return null
+            val skelIndex = base.toLong() + mobi.skel
+            val fragIndex = base.toLong() + mobi.frag
+            if (skelIndex > Int.MAX_VALUE || fragIndex > Int.MAX_VALUE) return null
+            val skelTable = parseIndx(skelIndex.toInt()) ?: return null
+            val fragTable = parseIndx(fragIndex.toInt()) ?: return null
             val skels = skelTable.entries.mapNotNull { entry ->
                 val numFrag = entry.tags[1]?.firstOrNull()?.toInt() ?: return@mapNotNull null
                 val offset = entry.tags[6]?.getOrNull(0)?.toInt() ?: return@mapNotNull null
@@ -585,74 +699,241 @@ internal object MobiBookParser {
 
             var fragCursor = 0
             val sections = mutableListOf<RawSection>()
+            val fragSection = LinkedHashMap<Int, Int>()
             for (skel in skels) {
-                val myFrags = frags.subList(
-                    fragCursor.coerceAtMost(frags.size),
-                    (fragCursor + skel.numFrag).coerceAtMost(frags.size),
-                )
+                val from = fragCursor.coerceAtMost(frags.size)
+                val to = (fragCursor + skel.numFrag).coerceAtMost(frags.size)
+                val myFrags = if (to > from) frags.subList(from, to) else emptyList()
                 fragCursor += skel.numFrag
                 if (myFrags.isEmpty()) continue
-                val headEnd = (skel.offset.toLong() + skel.length.toLong())
-                if (headEnd > textBytes.size) return null
+                val headEnd = skel.offset.toLong() + skel.length.toLong()
+                if (headEnd > textBytes.size.toLong()) return null
                 var assembled = textBytes.copyOfRange(skel.offset, headEnd.toInt())
+                var assembledStart = skel.offset
                 for (frag in myFrags) {
-                    val insert = frag.insertOffset - skel.offset
-                    val fragStart = skel.offset.toLong() + skel.length.toLong() + frag.offset
-                    val fragEnd = fragStart + frag.length
-                    if (insert < 0 || insert > assembled.size || fragStart < 0 || fragEnd > textBytes.size) return null
-                    val bytes = textBytes.copyOfRange(fragStart.toInt(), fragEnd.toInt())
-                    val merged = ByteArray(assembled.size + bytes.size)
+                    val insert = frag.insertOffset - assembledStart
+                    val fragStart = skel.offset.toLong() + skel.length.toLong() + frag.offset.toLong()
+                    val fragEnd = fragStart + frag.length.toLong()
+                    if (insert < 0 || insert > assembled.size || fragStart < 0L || fragEnd > textBytes.size.toLong()) return null
+                    val fragBytes = textBytes.copyOfRange(fragStart.toInt(), fragEnd.toInt())
+                    val merged = ByteArray(assembled.size + fragBytes.size)
                     System.arraycopy(assembled, 0, merged, 0, insert)
-                    System.arraycopy(bytes, 0, merged, insert, bytes.size)
-                    System.arraycopy(assembled, insert, merged, insert + bytes.size, assembled.size - insert)
+                    System.arraycopy(fragBytes, 0, merged, insert, fragBytes.size)
+                    System.arraycopy(assembled, insert, merged, insert + fragBytes.size, assembled.size - insert)
                     assembled = merged
+                    assembledStart = minOf(assembledStart, frag.insertOffset)
                 }
-                sections += RawSection(String(assembled, charset), 0, 0)
+                val sectionIndex = sections.size
+                for (frag in myFrags) fragSection.putIfAbsent(frag.index, sectionIndex)
+                sections += RawSection(String(assembled, charset), 0, assembled.size)
+                if (sections.size > MAX_IMAGE_COUNT) break
             }
-            return sections.ifEmpty { null }
+            if (sections.isEmpty()) return null
+
+            val labels = kf8TocLabels(base, mobi, fragSection)
+            return SectionLayout(
+                sections = sections.mapIndexed { index, section ->
+                    section.copy(tocLabel = labels[index].orEmpty())
+                },
+                fragSectionIndex = fragSection,
+            )
+        }
+
+        private fun kf8TocLabels(base: Int, mobi: MobiHeader, fragSection: Map<Int, Int>): Map<Int, String> {
+            if (mobi.indx == NONE_OFFSET) return emptyMap()
+            val indxIndex = base.toLong() + mobi.indx
+            if (indxIndex > Int.MAX_VALUE) return emptyMap()
+            val table = runCatching { parseIndx(indxIndex.toInt()) }.getOrNull() ?: return emptyMap()
+            val labels = LinkedHashMap<Int, String>()
+            for (entry in table.entries) {
+                val headingLevel = entry.tags[4]?.firstOrNull() ?: continue
+                if (headingLevel != 0L) continue
+                val labelKey = entry.tags[3]?.firstOrNull() ?: continue
+                val label = table.cncx[labelKey].orEmpty().trim()
+                if (label.isBlank()) continue
+                val fid = entry.tags[6]?.getOrNull(0)?.toInt() ?: continue
+                val sectionIndex = fragSection[fid] ?: continue
+                labels.putIfAbsent(sectionIndex, label)
+            }
+            return labels
         }
 
         private data class SkelEntry(val name: String, val numFrag: Int, val offset: Int, val length: Int)
         private data class FragEntry(val insertOffset: Int, val index: Int, val offset: Int, val length: Int)
 
-        private fun normalizeSectionHtml(html: String): String {
+        private fun normalizeSectionHtml(html: String, imageRels: Map<Int, String>): String {
             var text = html
-            text = text.replace(MBP_TAG_RE, "")
-            text = text.replace(FILEPOS_ANCHOR_RE, "")
+            text = MBP_TAG_RE.replace(text, "")
+            text = FILEPOS_ATTR_RE.replace(text) { match -> "<a" + match.groupValues[1] + ">" }
+            text = IMG_TAG_RE.replace(text) { match ->
+                val tag = match.value
+                val recIndex = RECINDEX_ATTR_RE.find(tag)?.groupValues?.get(1)?.toIntOrNull()
+                val embedIndex = KINDLE_EMBED_SRC_ATTR_RE.find(tag)?.groupValues?.get(1)?.let { parseBase32(it) }
+                val resIdx = when {
+                    recIndex != null -> recIndex - 1
+                    embedIndex != null -> embedIndex - 1
+                    else -> null
+                }
+                val rel = resIdx?.let { imageRels[it] }
+                if (rel == null) "" else "<img src=\"$rel\" alt=\"\"/>"
+            }
+            text = KINDLE_EMBED_SRC_ATTR_RE.replace(text) { match ->
+                val resIdx = parseBase32(match.groupValues[1])?.minus(1)
+                val rel = resIdx?.let { imageRels[it] }
+                if (rel == null) match.value else "src=\"$rel\""
+            }
+            text = HEAD_BLOCK_RE.replace(text, "")
+            text = DOCUMENT_TAG_RE.replace(text, "")
+            text = decodeHtmlEntities(text)
+            text = escapeLooseAmpersands(text)
+            text = BLOCK_CONTAINER_OPEN_RE.replace(text, "<p>")
+            text = BLOCK_CONTAINER_CLOSE_RE.replace(text, "</p>")
+            text = BR_TAG_RE.replace(text, "<br/>")
             text = VOID_TAG_RE.replace(text) { match ->
                 val tag = match.value.trimEnd('>').trimEnd()
                 if (tag.endsWith("/")) match.value else "$tag/>"
             }
-            text = text.replace("&nbsp;", "\u00A0")
-            text = DOCUMENT_TAG_RE.replace(text, "")
-            text = HEAD_BLOCK_RE.replace(text, "")
+            text = balanceParagraphs(text)
             if (!BLOCK_TAG_RE.containsMatchIn(text)) {
-                text = escapePlainText(text).replace(BLANK_LINE_RE, "</p><p>").replace("\n", "<br/>")
-                text = "<p>$text</p>"
+                val plain = text.replace("\r\n", "\n").trim()
+                val paragraphs = plain.split(BLANK_LINE_RE).joinToString("") { para ->
+                    "<p>" + para.trim().replace("\n", "<br/>") + "</p>"
+                }
+                text = paragraphs
             }
             return "<html><body>$text</body></html>"
         }
 
-        private fun escapePlainText(text: String): String {
-            val escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            return escaped
+        private fun decodeHtmlEntities(text: String): String {
+            var out = text
+            for ((entity, replacement) in NAMED_ENTITIES) {
+                out = out.replace(entity, replacement, ignoreCase = true)
+            }
+            out = NUMERIC_ENTITY_RE.replace(out) { match ->
+                val raw = match.groupValues[1]
+                val code = when {
+                    raw.startsWith("x") || raw.startsWith("X") -> raw.substring(1).toIntOrNull(16)
+                    else -> raw.toIntOrNull()
+                }
+                if (code == null || code <= 0 || code > 0x10FFFF || code in ENTITY_FORBIDDEN_CODES) {
+                    match.value
+                } else {
+                    String(Character.toChars(code))
+                }
+            }
+            return out
         }
 
-        private fun buildChapters(sections: List<RawSection>, bookTitle: String, charset: Charset): List<RoleAndSplit.RawChapterCandidate> {
+        private fun escapeLooseAmpersands(text: String): String =
+            LOOSE_AMP_RE.replace(text, "&amp;")
+
+        private fun balanceParagraphs(html: String): String {
+            val out = StringBuilder(html.length + 16)
+            var depth = 0
+            var listDepth = 0
+            var headingDepth = 0
+            var cursor = 0
+            for (match in ANY_TAG_RE.findAll(html)) {
+                val between = html.substring(cursor, match.range.first)
+                appendText(out, between, depth, listDepth, headingDepth)
+                cursor = match.range.last + 1
+                var tag = quoteTagAttributes(match.value)
+                val lower = tag.lowercase()
+                when {
+                    lower.startsWith("<p") && !lower.startsWith("<pre") && !lower.startsWith("<param") -> {
+                        if (depth == 0) {
+                            out.append("<p>")
+                            depth = 1
+                        }
+                    }
+                    lower == "</p>" -> {
+                        if (depth > 0) {
+                            out.append("</p>")
+                            depth = 0
+                        }
+                    }
+                    HEADING_OPEN_RE.matchesAt(tag, 0) -> {
+                        if (depth > 0) {
+                            out.append("</p>")
+                            depth = 0
+                        }
+                        headingDepth++
+                        out.append(tag)
+                    }
+                    HEADING_CLOSE_RE.matchesAt(tag, 0) -> {
+                        if (headingDepth > 0) headingDepth--
+                        out.append(tag)
+                    }
+                    lower.startsWith("<ul") || lower.startsWith("<ol") -> {
+                        if (depth > 0) {
+                            out.append("</p>")
+                            depth = 0
+                        }
+                        listDepth++
+                        out.append(tag)
+                    }
+                    lower.startsWith("</ul") || lower.startsWith("</ol") -> {
+                        if (listDepth > 0) listDepth--
+                        out.append(tag)
+                    }
+                    else -> out.append(tag)
+                }
+                if (tag.isEmpty()) tag = ""
+            }
+            appendText(out, html.substring(cursor.coerceAtMost(html.length)), depth, listDepth, headingDepth)
+            if (depth > 0) out.append("</p>")
+            return out.toString()
+        }
+
+        private fun appendText(out: StringBuilder, text: String, depth: Int, listDepth: Int, headingDepth: Int = 0) {
+            if (text.isEmpty()) return
+            if (depth > 0 || listDepth > 0 || headingDepth > 0 || text.isBlank()) {
+                out.append(text)
+            } else {
+                out.append("<p>").append(text).append("</p>")
+            }
+        }
+
+        private fun quoteTagAttributes(tag: String): String {
+            if (tag.length < 3 || tag[0] != '<') return tag
+            return if (UNQUOTED_ATTR_RE.containsMatchIn(tag)) UNQUOTED_ATTR_RE.replace(tag) { m ->
+                m.groupValues[1] + "=\"" + m.groupValues[2] + "\""
+            } else {
+                tag
+            }
+        }
+
+        private fun buildChapters(
+            sections: List<RawSection>,
+            bookTitle: String,
+            charset: Charset,
+            imageRels: Map<Int, String>,
+        ): List<RoleAndSplit.RawChapterCandidate> {
             val chapters = mutableListOf<RoleAndSplit.RawChapterCandidate>()
             var ordinal = 0
             for ((index, section) in sections.withIndex()) {
-                val withImages = normalizeSectionHtml(section.html)
+                val withImages = normalizeSectionHtml(section.html, imageRels)
                 val extraction = runCatching {
                     LocalBookInspector.extractBlocksFromXhtmlForMobi(withImages, "ch/${index + 1}.xhtml")
-                }.getOrNull()
-                val blocks = extraction?.blocks.orEmpty().filter { it.kind != MarkdownBlockKind.HR }
-                if (blocks.isEmpty()) continue
+                }.getOrNull() ?: continue
+                val rawBlocks = extraction.blocks.filter { it.kind != MarkdownBlockKind.HR }
+                if (rawBlocks.isEmpty()) continue
+                val idMap = LinkedHashMap<String, String>()
+                val blocks = RoleAndSplit.renumberBlocks(rawBlocks) { oldId, newId -> idMap[oldId] = newId }
+                val htmlIds = LinkedHashMap<String, Set<String>>()
+                for ((blockIdx, ids) in extraction.blockIndexToHtmlIds) {
+                    val oldId = "B" + (blockIdx + 1).toString().padStart(2, '0')
+                    val newId = idMap[oldId] ?: continue
+                    htmlIds[newId] = ids
+                }
                 val plainChars = blocks.sumOf { TextSanitizer.nonSpaceCount(it.cleanText) }
-                if (plainChars == 0 && blocks.none { it.kind == MarkdownBlockKind.IMAGE }) continue
-                val heading = extraction?.title?.trim().orEmpty()
+                val hasImage = blocks.any { it.kind == MarkdownBlockKind.IMAGE }
+                if (plainChars == 0 && !hasImage) continue
+                val heading = extraction.title?.trim().orEmpty()
                 val title = heading.ifBlank {
-                    if (sections.size == 1) bookTitle else "第 ${index + 1} 节"
+                    section.tocLabel.ifBlank {
+                        if (sections.size == 1) bookTitle else "第 ${index + 1} 节"
+                    }
                 }
                 ordinal++
                 val n = ordinal.toString().padStart(2, '0')
@@ -660,7 +941,7 @@ internal object MobiBookParser {
                 val role = RoleAndSplit.classifyChapterRole(
                     title = title,
                     body = plainText,
-                    fileName = "section_${n}.html",
+                    fileName = "section_$n.html",
                     bookTitle = bookTitle,
                     isOnlyChapter = sections.size == 1,
                 )
@@ -674,18 +955,16 @@ internal object MobiBookParser {
                     blocks = blocks,
                     rawMarkdown = plainText,
                     rawContentBytes = plainText.toByteArray(charset),
-                    blockIdToHtmlIds = extraction?.blockIndexToHtmlIds
-                        ?.mapValues { it.value.toSet() }
-                        ?.mapKeys { (idx, _) -> "B" + (idx + 1).toString().padStart(2, '0') }
-                        .orEmpty(),
+                    blockIdToHtmlIds = htmlIds,
                 )
             }
             return chapters
         }
 
-
         private data class IndxEntry(val name: String, val tags: Map<Int, LongArray>)
         private data class IndxTable(val entries: List<IndxEntry>, val cncx: Map<Long, String>)
+
+        private data class PendingControl(val tag: Int, val count: Int, val byteLength: Long?)
 
         private fun parseIndx(index: Int): IndxTable? {
             val first = record(index) ?: return null
@@ -700,15 +979,25 @@ internal object MobiBookParser {
 
             val tagxStart = headerLen
             if (tagxStart + 12 > first.size || String(first, tagxStart, 4, Charsets.US_ASCII) != "TAGX") return null
+            val tagxLength = u32(first, tagxStart + 4)
             val numControlBytes = u32(first, tagxStart + 8).toInt()
-            if (numControlBytes < 0 || tagxStart + 12 + numControlBytes * 4 > first.size) return null
-            val controls = ArrayList<IntArray>(numControlBytes)
-            for (i in 0 until numControlBytes) {
+            if (tagxLength < 12L || tagxStart + tagxLength > first.size.toLong()) return null
+            if (numControlBytes <= 0 || numControlBytes > 16) return null
+            val tagxCount = ((tagxLength - 12L) / 4L).toInt()
+            if (tagxCount <= 0 || tagxCount > 1024) return null
+            val controls = ArrayList<IntArray>(tagxCount)
+            for (i in 0 until tagxCount) {
                 val base = tagxStart + 12 + i * 4
-                controls += intArrayOf(first[base].toInt() and 0xFF, first[base + 1].toInt() and 0xFF, first[base + 2].toInt() and 0xFF, first[base + 3].toInt() and 0xFF)
+                if (base + 4 > first.size) return null
+                controls += intArrayOf(
+                    first[base].toInt() and 0xFF,
+                    first[base + 1].toInt() and 0xFF,
+                    first[base + 2].toInt() and 0xFF,
+                    first[base + 3].toInt() and 0xFF,
+                )
             }
 
-            val charset = if (encoding == 65001) Charsets.UTF_8 else Charsets.UTF_8
+            val charset = if (encoding == 1252) Charset.forName("windows-1252") else Charsets.UTF_8
             val cncx = HashMap<Long, String>()
             var cncxBase = 0L
             for (block in 0 until numCncx) {
@@ -744,36 +1033,65 @@ internal object MobiBookParser {
                     val controlStart = entryStart + 1 + nameLen
                     if (controlStart + numControlBytes > rec.size) continue
                     var valuePos = controlStart + numControlBytes
-                    var endFlagCount = 0
-                    val collected = ArrayList<Pair<Int, LongArray>>()
+                    var endFlagIndex = 0
+                    val pending = ArrayList<PendingControl>(controls.size)
+                    var invalid = false
                     for (control in controls) {
                         val tag = control[0]
                         val count = control[1]
                         val mask = control[2]
                         val endFlag = control[3]
                         if ((endFlag and 1) != 0) {
-                            endFlagCount++
+                            endFlagIndex++
                             continue
                         }
-                        val ctrlIndex = controlStart + endFlagCount
-                        if (ctrlIndex >= rec.size) break
+                        val ctrlIndex = controlStart + endFlagIndex
+                        if (ctrlIndex >= rec.size) {
+                            invalid = true
+                            break
+                        }
                         val ctrl = rec[ctrlIndex].toInt() and mask
                         if (ctrl == mask) {
                             if (Integer.bitCount(mask) > 1) {
-                                val (value, length) = readVarint(rec, valuePos) ?: break
-                                valuePos += length
-                                collected += tag to longArrayOf(value)
+                                val read = readVarint(rec, valuePos)
+                                if (read == null) {
+                                    invalid = true
+                                    break
+                                }
+                                valuePos += read.second
+                                pending += PendingControl(tag, count, read.first)
                             } else {
-                                collected += tag to longArrayOf(count.toLong())
+                                pending += PendingControl(tag, count, null)
                             }
                         } else {
                             val shift = Integer.numberOfTrailingZeros(mask).coerceAtLeast(0)
-                            collected += tag to longArrayOf((ctrl ushr shift).toLong())
+                            pending += PendingControl(tag, -((ctrl ushr shift).toInt()) - 1, null)
                         }
                     }
+                    if (invalid) continue
                     val tags = LinkedHashMap<Int, LongArray>()
-                    for ((tag, values) in collected) {
-                        tags[tag] = values
+                    for (item in pending) {
+                        if (item.count < 0) {
+                            tags[item.tag] = longArrayOf((-item.count - 1).toLong())
+                            continue
+                        }
+                        val values = ArrayList<Long>()
+                        if (item.byteLength != null) {
+                            var consumed = 0L
+                            while (consumed < item.byteLength) {
+                                val read = readVarint(rec, valuePos) ?: break
+                                valuePos += read.second
+                                values += read.first
+                                consumed += read.second.toLong()
+                            }
+                        } else {
+                            repeat(item.count) {
+                                val read = readVarint(rec, valuePos) ?: return@repeat
+                                valuePos += read.second
+                                values += read.first
+                            }
+                        }
+                        tags[item.tag] = values.toLongArray()
                     }
                     entries += IndxEntry(name, tags)
                 }
@@ -782,17 +1100,19 @@ internal object MobiBookParser {
         }
 
         private fun readVarint(src: ByteArray, start: Int): Pair<Long, Int>? {
+            if (start < 0 || start >= src.size) return null
             var value = 0L
             var length = 0
+            val end = minOf(src.size, start + VARINT_MAX_BYTES)
             var pos = start
-            while (pos < src.size) {
+            while (pos < end) {
                 val b = src[pos].toInt() and 0xFF
                 value = (value shl 7) or (b and 0x7F).toLong()
                 length++
                 pos++
                 if ((b and 0x80) != 0) return value to length
             }
-            return null
+            return if (length > 0) value to length else null
         }
     }
 
@@ -803,6 +1123,8 @@ internal object MobiBookParser {
         .trim('_')
         .ifBlank { "chapter" }
         .take(48)
+
+    private fun stripTags(raw: String): String = raw.replace(Regex("<[^>]+>"), " ")
 
     private fun parseBase32(raw: String): Int? {
         if (raw.isEmpty()) return null
@@ -866,17 +1188,58 @@ internal object MobiBookParser {
             (src[at + 3].toLong() and 0xFF)
     }
 
+    private const val VARINT_MAX_BYTES = 4
+
     private val PAGEBREAK_RE = Regex("<\\s*(?:mbp:)?pagebreak[^>]*>", RegexOption.IGNORE_CASE)
     private val MBP_TAG_RE = Regex("</?mbp:[^>]*>", RegexOption.IGNORE_CASE)
-    private val FILEPOS_ANCHOR_RE = Regex("<a\\s+[^>]*filepos=[^>]*>|</a>", RegexOption.IGNORE_CASE)
-    private val BLOCK_TAG_RE = Regex("<(?:p|h[1-6]|li|ul|ol|div|blockquote|table|br)\\b", RegexOption.IGNORE_CASE)
+    private val FILEPOS_ATTR_RE = Regex("<a\\b([^>]*?)\\sfilepos\\s*=\\s*[\"']?[^\"'\\s>]*[\"']?([^>]*)>", RegexOption.IGNORE_CASE)
+    private val FILEPOS_NUMBER_RE = Regex("<[^<>]+filepos\\s*=\\s*[\"']?(\\d+)[^<>]*>", RegexOption.IGNORE_CASE)
+    private val GUIDE_TOC_RE = Regex("<reference\\b[^>]*type\\s*=\\s*[\"'][^\"']*toc[^\"']*[\"'][^>]*filepos\\s*=\\s*[\"']?(\\d+)", RegexOption.IGNORE_CASE)
+    private val TOC_ANCHOR_RE = Regex("<a\\b[^>]*filepos\\s*=\\s*[\"']?(\\d+)[\"']?[^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val IMG_TAG_RE = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val RECINDEX_ATTR_RE = Regex("\\brecindex\\s*=\\s*[\"']?(\\d+)", RegexOption.IGNORE_CASE)
+    private val KINDLE_EMBED_SRC_ATTR_RE = Regex("src\\s*=\\s*[\"']kindle:embed:([0-9A-Va-v]+)[^\"']*[\"']", RegexOption.IGNORE_CASE)
+    private val KINDLE_EMBED_RE = Regex("kindle:embed:([0-9A-Va-v]+)", RegexOption.IGNORE_CASE)
+    private val BLOCK_TAG_RE = Regex("<(?:p|h[1-6]|li|ul|ol|blockquote|pre|table|br)\\b", RegexOption.IGNORE_CASE)
+    private val BLOCK_CONTAINER_OPEN_RE = Regex("<(?:div|td|th|tr|table|section|article|center|body)\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val BLOCK_CONTAINER_CLOSE_RE = Regex("</(?:div|td|th|tr|table|section|article|center|body)>", RegexOption.IGNORE_CASE)
+    private val BR_TAG_RE = Regex("<br\\b[^>]*>", RegexOption.IGNORE_CASE)
     private val BLANK_LINE_RE = Regex("\\n\\s*\\n")
     private val DOCUMENT_TAG_RE = Regex("</?(?:html|body)\\b[^>]*>", RegexOption.IGNORE_CASE)
     private val HEAD_BLOCK_RE = Regex("<head\\b[^>]*>.*?</head>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val VOID_TAG_RE = Regex("<(?:br|hr|img|wbr|area|base|col|embed|input|link|meta|param|source|track)\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val ANY_TAG_RE = Regex("<[^>]+>")
+    private val HEADING_OPEN_RE = Regex("<h[1-6]\\b")
+    private val HEADING_CLOSE_RE = Regex("</h[1-6]\\b")
+    private val UNQUOTED_ATTR_RE = Regex("\\b([A-Za-z_:][-A-Za-z0-9_:.]*)\\s*=\\s*([^\"'\\s>]+)")
+    private val NUMERIC_ENTITY_RE = Regex("&#(x?[0-9A-Fa-f]+);")
+    private val LOOSE_AMP_RE = Regex("&(?![A-Za-z#][A-Za-z0-9]*;)")
     private val H1_RE = Regex("<h1[^>]*>", RegexOption.IGNORE_CASE)
     private val H2_RE = Regex("<h2[^>]*>", RegexOption.IGNORE_CASE)
-    private val RECINDEX_RE = Regex("recindex\\s*=\\s*[\"']?(\\d+)", RegexOption.IGNORE_CASE)
-    private val KINDLE_EMBED_RE = Regex("kindle:embed:([0-9A-Va-v]+)", RegexOption.IGNORE_CASE)
+    private val CHAPTER_LINE_RE = Regex(
+        "(?m)(?:^|>)\\s*((?:第[零一二三四五六七八九十百千万两0-9]{1,8}[章节回卷部篇节集话]|Chapter\\s+\\d+|Part\\s+\\d+|Prologue|Epilogue|Preface|Appendix)[^<>]{0,40})(?=<|$)",
+        RegexOption.IGNORE_CASE,
+    )
     private val PLAIN_TEXT_RE = Regex("[\\p{L}\\p{N}]")
+    private val ENTITY_FORBIDDEN_CODES = setOf(0x26, 0x3C, 0x3E)
+    private val NAMED_ENTITIES = listOf(
+        "&nbsp;" to "\u00A0",
+        "&mdash;" to "\u2014",
+        "&ndash;" to "\u2013",
+        "&ldquo;" to "\u201C",
+        "&rdquo;" to "\u201D",
+        "&lsquo;" to "\u2018",
+        "&rsquo;" to "\u2019",
+        "&hellip;" to "\u2026",
+        "&copy;" to "\u00A9",
+        "&reg;" to "\u00AE",
+        "&trade;" to "\u2122",
+        "&middot;" to "\u00B7",
+        "&bull;" to "\u2022",
+        "&quot;" to "\"",
+        "&apos;" to "'",
+        "&amp;" to "&",
+        "&lt;" to "<",
+        "&gt;" to ">",
+    )
 }

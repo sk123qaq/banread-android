@@ -99,6 +99,8 @@ class W21ThemeAndA11yGuardTest {
             "CloudSync" to BanReadIcons.CloudSync,
             "ChevronRight" to BanReadIcons.ChevronRight,
             "ChevronDown" to BanReadIcons.ChevronDown,
+            "Sort" to BanReadIcons.Sort,
+            "Pin" to BanReadIcons.Pin,
             "ChevronUp" to BanReadIcons.ChevronUp,
             "QrScan" to BanReadIcons.QrScan,
             "QrCode" to BanReadIcons.QrCode,

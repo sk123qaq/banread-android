@@ -1,9 +1,11 @@
 package app.banread.app
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -66,9 +68,11 @@ import app.banread.app.ui.reader.ReflowReaderScreen
 import app.banread.app.ui.reader.ReflowReaderViewModel
 import app.banread.app.ui.settings.SettingsScreen
 import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.SharePresentationMode
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ChapterOrdinal
+import app.banread.sync.ShareChannel
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.ToolId
@@ -168,7 +172,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         appContainer = (application as BanReadApplication).container
         appContainer.warmupOnBackground()
-        extractIncomingIntent(intent)?.let { pendingIncomingIntent.value = it }
+        if (savedInstanceState == null) {
+            extractIncomingIntent(intent)?.let { pendingIncomingIntent.value = it }
+        }
 
         setContent {
             val prefs by appContainer.appPreferences.state.collectAsState()
@@ -198,7 +204,10 @@ class MainActivity : ComponentActivity() {
                     container = appContainer,
                     volumeTurnEnabled = prefs.volumeKeyPageTurn,
                     incomingIntent = incomingIntent,
-                    onConsumeIncomingIntent = { pendingIncomingIntent.value = null },
+                    onConsumeIncomingIntent = {
+                        pendingIncomingIntent.value = null
+                        clearIncomingIntent()
+                    },
                     onBindReaderVolumePager = { isActive, isEnabled, prev, next ->
                         volumeKeyPager.isReaderActive = isActive
                         volumeKeyPager.isEnabled = isEnabled
@@ -222,12 +231,11 @@ class MainActivity : ComponentActivity() {
         val streams = mutableListOf<Pair<String, String?>>()
         val clipItems = intent.clipData
         if (clipItems != null) {
-            val label = clipItems.description?.label?.toString()?.takeIf { it.isNotBlank() }
             for (index in 0 until clipItems.itemCount) {
-                val item = clipItems.getItemAt(index)
-                val uri = item.uri?.toString()?.trim().orEmpty()
-                if (uri.isEmpty()) continue
-                streams.add(uri to label)
+                val uri = clipItems.getItemAt(index).uri ?: continue
+                val text = uri.toString().trim()
+                if (text.isEmpty()) continue
+                streams.add(text to displayNameOf(uri))
             }
         }
         val singleStream: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -236,8 +244,9 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
-        singleStream?.toString()?.let { uri ->
-            if (streams.none { it.first == uri }) streams.add(uri to null)
+        singleStream?.let { uri ->
+            val text = uri.toString()
+            if (streams.none { it.first == text }) streams.add(text to displayNameOf(uri))
         }
         if (action == Intent.ACTION_SEND_MULTIPLE) {
             val multiple: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -248,18 +257,38 @@ class MainActivity : ComponentActivity() {
             }
             multiple.forEach { uri ->
                 val text = uri.toString()
-                if (streams.none { it.first == text }) streams.add(text to null)
+                if (streams.none { it.first == text }) streams.add(text to displayNameOf(uri))
             }
         }
+        val dataUri = intent.data
         val snapshot = IncomingIntentSnapshot(
             action = action,
-            dataUri = intent.data?.toString(),
+            dataUri = dataUri?.toString(),
             mimeType = intent.type,
-            displayName = intent.data?.lastPathSegment,
+            displayName = displayNameOf(dataUri),
             extraText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim(),
             streamItems = streams,
         )
         return IncomingIntentRouter.route(snapshot)
+    }
+
+    private fun displayNameOf(uri: Uri?): String? {
+        if (uri == null) return null
+        if (uri.scheme == ContentResolver.SCHEME_FILE) return uri.lastPathSegment
+        val queried = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+        return queried?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment
+    }
+
+    private fun clearIncomingIntent() {
+        intent?.apply {
+            setData(null)
+            clipData = null
+            removeExtra(Intent.EXTRA_STREAM)
+            removeExtra(Intent.EXTRA_TEXT)
+        }
     }
 
     override fun onPause() {
@@ -551,7 +580,12 @@ private fun BanReadAppRoot(
                 }
                 LaunchedEffect(pendingShareWorkIds) {
                     if (pendingShareWorkIds.isNotEmpty()) {
-                        settingsVm.openShareSendDialog(preselectedWorkIds = pendingShareWorkIds)
+                        val bulk = pendingShareWorkIds.size > 1
+                        settingsVm.openShareSendDialog(
+                            channel = if (bulk) ShareChannel.OFFLINE_PACKAGE else ShareChannel.LAN_DIRECT,
+                            mode = if (bulk) SharePresentationMode.LINK else SharePresentationMode.QR,
+                            preselectedWorkIds = pendingShareWorkIds,
+                        )
                         pendingShareWorkIds = emptyList()
                     }
                 }
@@ -599,15 +633,17 @@ private fun BanReadAppRoot(
                         pendingShareWorkIds = listOf(workId)
                         navigateTo(BanReadRoute.Settings)
                     },
-                    onOpenCompanionArchiveItem = { ordinal, toolId ->
+                    onOpenCompanionArchiveItem = { jump ->
                         companionActivated = true
                         pendingCompanionOpen = PendingCompanionOpenRequest(
                             workId = route.workId,
-                            ordinal = ordinal,
+                            ordinal = jump.ordinal,
                             selectionAnchor = null,
                             selectedText = "",
-                            toolId = toolId,
-                            onJumpedToReader = {},
+                            toolId = jump.toolId.takeIf { jump.scopeKey.startsWith("chapter:") },
+                            onJumpedToReader = {
+                                companionVm?.syncReaderChapter(route.workId, jump.ordinal)
+                            },
                         )
                         navigateTo(BanReadRoute.ReflowReader(route.workId))
                     },

@@ -9,6 +9,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.nio.charset.CodingErrorAction
 import java.io.RandomAccessFile
 import java.net.URLDecoder
 import java.nio.ByteBuffer
@@ -38,6 +39,10 @@ internal object LocalBookInspector {
         "http://ns.adobe.com/pdf/enc#RC",
     )
 
+    private val OPAQUE_SAF_IDENTIFIER = Regex(
+        "^(?:msf|raw|document|primary|home|content|file):.*$",
+        RegexOption.IGNORE_CASE,
+    )
     private val KFX_MAGIC = byteArrayOf(0xEA.toByte(), 'D'.code.toByte(), 'R'.code.toByte(), 'M'.code.toByte(), 'I'.code.toByte(), 'O'.code.toByte(), 'N'.code.toByte(), 0xEE.toByte())
     private val PDF_MAGIC = "%PDF-".toByteArray(Charsets.US_ASCII)
 
@@ -137,24 +142,39 @@ internal object LocalBookInspector {
             }
         }
 
-        val extensionSource = listOfNotNull(file.name, displayName, sourceUri?.substringBefore('?')).joinToString(" ")
-        val extension = extensionSource.split('.', '/', '\\', '?', '#', '&', ' ')
-            .lastOrNull { it.isNotBlank() }
-            ?.lowercase()
-        val textual = when {
-            extension == null -> false
-            extension == "txt" || extension == "text" -> true
-            extension == "md" || extension == "markdown" -> true
-            else -> false
-        }
+        // Opaque SAF URIs (content://.../msf%3A123) carry no usable extension in the path, so check
+        // each candidate source independently instead of concatenating them.
+        val extension = sequenceOf(displayName, file.name, sourceUri)
+            .mapNotNull { extensionOf(it) }
+            .firstOrNull()
+        val textual = extension == "txt" || extension == "text" || extension == "md" || extension == "markdown"
         if (textual) {
-            if (slice.any { it == 0.toByte() }) return DetectedFormat.UNKNOWN
             if (file.length() <= 0L) return DetectedFormat.UNKNOWN
             if (file.length() > TextBookParser.MAX_TEXT_BOOK_BYTES) return DetectedFormat.UNKNOWN
+            val bom = hasTextBom(slice)
+            if (!bom && slice.any { it == 0.toByte() }) return DetectedFormat.UNKNOWN
             return if (extension == "md" || extension == "markdown") DetectedFormat.MD else DetectedFormat.TXT
         }
 
+        if (file.length() in 1..TextBookParser.MAX_TEXT_BOOK_BYTES &&
+            (hasTextBom(slice) || looksLikeUtf8Text(slice))
+        ) {
+            return DetectedFormat.TXT
+        }
+
         return DetectedFormat.UNKNOWN
+    }
+
+    private fun looksLikeUtf8Text(slice: ByteArray): Boolean {
+        if (slice.any { it == 0.toByte() }) return false
+        val text = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(slice))
+                .toString()
+        }.getOrNull() ?: return false
+        return text.none { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' }
     }
 
     fun cleanImportedBookTitle(raw: String?, fallback: String): String {
@@ -162,17 +182,35 @@ internal object LocalBookInspector {
         if (value.isEmpty()) return fallback
         val withoutQuery = value.substringBefore('?').substringBefore('#')
         val decoded = decodePercentOnly(withoutQuery).trim()
-        val stripped = decoded
-            .substringAfterLast('/')
-            .substringAfterLast(':')
+        if (OPAQUE_SAF_IDENTIFIER.matches(decoded)) return fallback
+        var candidate = decoded
+        if (candidate.contains("://") || candidate.contains('/') || candidate.contains('\\')) {
+            candidate = candidate.substringAfterLast('/').substringAfterLast('\\')
+        }
+        if (OPAQUE_SAF_IDENTIFIER.matches(candidate)) return fallback
+        val stripped = candidate
             .replace(Regex("(?i)\\.(epub|mobi|azw3|azw|pdf|txt|md|markdown|bcbook|zip)$"), "")
             .trim()
         if (stripped.isEmpty()) return fallback
-        if (Regex("^(?:msf|raw|document|primary|home|content):.*$", RegexOption.IGNORE_CASE).matches(stripped)) {
-            return fallback
-        }
         return stripped.ifBlank { fallback }
     }
+
+    private fun extensionOf(raw: String?): String? {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty()) return null
+        val decoded = decodePercentOnly(value.substringBefore('?').substringBefore('#'))
+        val segment = decoded.substringAfterLast('/').substringAfterLast('\\')
+        val dot = segment.lastIndexOf('.')
+        if (dot < 0 || dot == segment.length - 1) return null
+        val extension = segment.substring(dot + 1).lowercase()
+        if (extension.length > 10 || extension.any { !it.isLetterOrDigit() }) return null
+        return extension
+    }
+
+    private fun hasTextBom(slice: ByteArray): Boolean =
+        slice.size >= 3 && slice[0] == 0xEF.toByte() && slice[1] == 0xBB.toByte() && slice[2] == 0xBF.toByte() ||
+            slice.size >= 2 && (slice[0] == 0xFF.toByte() && slice[1] == 0xFE.toByte() ||
+                slice[0] == 0xFE.toByte() && slice[1] == 0xFF.toByte())
 
 
     data class ExtractedEpubCover(
@@ -1149,7 +1187,7 @@ internal object LocalBookInspector {
         val parsed = MobiBookParser.parse(file)
         return ParsedMobiResult(
             formatName = parsed.formatName,
-            title = cleanImportedBookTitle(parsed.title, file.nameWithoutExtension),
+            title = parsed.title.ifBlank { cleanImportedBookTitle(file.nameWithoutExtension, "未命名图书") },
             author = parsed.author,
             subjects = parsed.subjects,
             chapters = parsed.chapters,

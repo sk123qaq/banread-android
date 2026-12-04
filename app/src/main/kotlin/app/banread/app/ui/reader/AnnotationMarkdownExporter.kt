@@ -30,7 +30,12 @@ fun formatAnnotationsAsMarkdown(
         compareBy({ it.anchor.ordinal.value }, { it.updatedAtEpochMs }),
     )
     ordered.groupBy { it.anchor.ordinal }.forEach { (ordinal, entries) ->
-        val chapterTitle = chapterTitles[ordinal].orEmpty().ifBlank { "第 ${ordinal.value} 章" }
+        val pdfPage = entries.firstOrNull()?.anchor as? ReadingAnchor.PdfPage
+        val chapterTitle = if (pdfPage != null) {
+            "第 ${pdfPage.pageIndex + 1} 页"
+        } else {
+            chapterTitles[ordinal].orEmpty().ifBlank { "第 ${ordinal.value} 章" }
+        }
         builder.append("\n## ").append(chapterTitle).append('\n')
         entries.forEach { entry ->
             builder.append('\n')
@@ -48,7 +53,8 @@ fun formatAnnotationsAsMarkdown(
             }
             builder.append('\n')
             if (entry.comment.isNotBlank()) {
-                builder.append("  - 笔记：").append(entry.comment).append('\n')
+                val comment = entry.comment.trim().replace("\n", "\n    ")
+                builder.append("  - 笔记：").append(comment).append('\n')
             }
         }
     }

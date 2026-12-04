@@ -14,6 +14,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -89,9 +96,10 @@ import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.EditBookMetadataDialog
 import app.banread.app.ui.components.MainTab
+import app.banread.app.ui.components.PerspectivePickerDialog
+import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.components.SmallIconPillButton
-import app.banread.app.ui.components.parseHexColorOrFallback
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.CoverDisplayMode
 import app.banread.model.WorkId
@@ -142,9 +150,10 @@ fun BookshelfScreen(
                 actions = {
                     if (!state.batchMode) {
                         SmallIconPillButton(
-                            label = "导入",
+                            label = if (state.isImporting) "导入中…" else "导入",
                             icon = Icons.Filled.Add,
                             onClick = {
+                                if (state.isImporting) return@SmallIconPillButton
                                 importLauncher.launch(
                                     arrayOf(
                                         "application/epub+zip",
@@ -182,14 +191,21 @@ fun BookshelfScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                ),
         ) {
             if (state.batchMode) {
                 BatchActionBar(
                     selectedCount = state.selectedWorkIds.size,
                     onSelectAll = { viewModel.toggleSelectAllFiltered() },
-                    onPerspective = { viewModel.applyBatchPerspective() },
-                    onShare = { onShareBooks(state.selectedWorkIds.toList()) },
+                    onPerspective = { viewModel.openBatchPerspectivePicker() },
+                    onShare = {
+                        val ids = state.selectedWorkIds.toList()
+                        viewModel.exitBatchMode()
+                        onShareBooks(ids)
+                    },
                     onDelete = { viewModel.requestBatchDelete() },
                     onCancel = { viewModel.exitBatchMode() },
                 )
@@ -302,7 +318,7 @@ fun BookshelfScreen(
                 EmptyBookshelfPlaceholder(
                     hasAnyBooks = state.allWorks.isNotEmpty(),
                     onImportClick = {
-                        importLauncher.launch(arrayOf("*/*"))
+                        if (!state.isImporting) importLauncher.launch(arrayOf("*/*"))
                     },
                     onClearFilters = {
                         viewModel.resetFilters()
@@ -354,7 +370,7 @@ fun BookshelfScreen(
             },
             onSwitchPerspective = {
                 menuWork = null
-                viewModel.overrideWorkProfile(work)
+                viewModel.openPerspectivePicker(work)
             },
             onEditMetadata = {
                 menuWork = null
@@ -379,6 +395,35 @@ fun BookshelfScreen(
             onSave = { title, author, cloth, coverUri, clearCover ->
                 viewModel.saveMetadata(title, author, cloth, coverUri, clearCover)
             },
+        )
+    }
+
+    val perspectiveWork = state.perspectiveTarget?.let { target ->
+        state.allWorks.firstOrNull { it.workId == target }
+    }
+    if (perspectiveWork != null) {
+        PerspectivePickerDialog(
+            profiles = state.profiles,
+            currentProfileId = perspectiveWork.readProfileId,
+            currentSubKind = perspectiveWork.literatureSubKind,
+            literatureSubKindHints = state.literatureSubKindHints,
+            onSelect = { profileId, subKind ->
+                viewModel.overrideWorkProfile(perspectiveWork.workId, profileId, subKind)
+            },
+            onDismiss = { viewModel.dismissPerspectivePicker() },
+        )
+    }
+    if (state.batchPerspectiveOpen) {
+        PerspectivePickerDialog(
+            profiles = state.profiles,
+            currentProfileId = state.profiles.firstOrNull()?.readType
+                ?: app.banread.model.ReadProfileId("general"),
+            currentSubKind = null,
+            literatureSubKindHints = state.literatureSubKindHints,
+            onSelect = { profileId, subKind ->
+                viewModel.applyBatchPerspective(profileId, subKind)
+            },
+            onDismiss = { viewModel.dismissPerspectivePicker() },
         )
     }
 
@@ -427,6 +472,7 @@ fun BookshelfScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BatchActionBar(
     selectedCount: Int,
@@ -441,23 +487,24 @@ private fun BatchActionBar(
         modifier = Modifier.fillMaxWidth(),
         color = palette.cinnabarSoft,
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = "已选 $selectedCount 本",
                 color = palette.cinnabar,
                 fontSize = 12.sp,
-                modifier = Modifier.weight(1f),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(end = 2.dp),
             )
             BatchActionButton("全选", onSelectAll)
-            BatchActionButton("改视角", onPerspective)
-            BatchActionButton("分享", onShare)
-            BatchActionButton("删除", onDelete, danger = true)
+            BatchActionButton("改视角", onPerspective, enabled = selectedCount > 0)
+            BatchActionButton("分享", onShare, enabled = selectedCount > 0)
+            BatchActionButton("删除", onDelete, danger = true, enabled = selectedCount > 0)
             BatchActionButton("取消", onCancel)
         }
     }
@@ -468,15 +515,22 @@ private fun BatchActionButton(
     label: String,
     onClick: () -> Unit,
     danger: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val palette = BanReadTheme.palette
     TextButton(
         onClick = onClick,
+        enabled = enabled,
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.sizeIn(minHeight = 44.dp),
     ) {
         Text(
             text = label,
-            color = if (danger) palette.danger else palette.ink2,
+            color = when {
+                !enabled -> palette.ink3.copy(alpha = 0.5f)
+                danger -> palette.danger
+                else -> palette.ink2
+            },
             fontSize = 12.sp,
         )
     }
@@ -611,7 +665,7 @@ private fun SearchBarField(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun BookshelfCoverCard(
     work: WorkSummary,
@@ -676,7 +730,24 @@ private fun BookshelfCoverCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SingleLinePill(
+                    text = profileLabel,
+                    containerColor = palette.paperDeep,
+                    contentColor = palette.ink3,
+                    borderColor = palette.line,
+                )
+                if (work.isScannedPdf) {
+                    SingleLinePill(
+                        text = "扫描PDF",
+                        containerColor = palette.cinnabarSoft,
+                        contentColor = palette.cinnabar,
+                        borderColor = palette.cinnabar,
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -688,16 +759,18 @@ private fun BookshelfCoverCard(
                     color = if ((progress?.percent ?: 0) >= 100) palette.pine else palette.ink3,
                     fontSize = 11.sp,
                 )
-                IconButton(
-                    onClick = onOverflow,
-                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "${work.title} 更多操作",
-                        tint = palette.ink3,
-                        modifier = Modifier.size(16.dp),
-                    )
+                if (!batchMode) {
+                    IconButton(
+                        onClick = onOverflow,
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "${work.title} 更多操作",
+                            tint = palette.ink3,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
         }
@@ -712,14 +785,14 @@ private fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
             .size(22.dp)
             .clip(CircleShape)
             .background(if (selected) palette.cinnabar else Color.Black.copy(alpha = 0.45f))
-            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+            .border(1.dp, palette.onAccent.copy(alpha = 0.85f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (selected) {
             Icon(
                 imageVector = Icons.Filled.Check,
                 contentDescription = "已选择",
-                tint = Color.White,
+                tint = palette.onAccent,
                 modifier = Modifier.size(13.dp),
             )
         }

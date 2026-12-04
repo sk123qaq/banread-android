@@ -467,7 +467,7 @@ internal class RoomCompanionEngine(
 
     override suspend fun listArchiveItems(workId: WorkId): List<CompanionArchiveItem> =
         withContext(Dispatchers.IO) {
-            dao.getResultsForWork(workId.raw).mapNotNull { row ->
+            val decoded = dao.getResultsForWork(workId.raw).mapNotNull { row ->
                 val artifact = runCatching {
                     json.decodeFromString(AuditedArtifact.serializer(), row.artifactJson)
                 }.getOrNull() ?: return@mapNotNull null
@@ -478,7 +478,7 @@ internal class RoomCompanionEngine(
                     promptVersion = row.promptVersion,
                     ordinal = ordinalFromScopeKey(row.scopeKey),
                     caption = artifact.caption,
-                    summary = artifact.summary,
+                    summary = summarizeArtifact(artifact),
                     isDesktopNote = row.scopeKey.startsWith("note:"),
                     isDiagram = artifact is AuditedArtifact.StructuredDiagram,
                     isPinned = row.isPinned,
@@ -488,11 +488,36 @@ internal class RoomCompanionEngine(
                     updatedAtMs = row.lastAccessedAtMs,
                     artifact = artifact,
                 )
-            }.sortedWith(
-                compareByDescending<CompanionArchiveItem> { it.isPinned }
-                    .thenByDescending { it.updatedAtMs },
-            )
+            }
+            decoded
+                .groupBy { it.scopeKey to it.toolId }
+                .mapNotNull { (_, group) ->
+                    group.maxWithOrNull(
+                        compareBy<CompanionArchiveItem> { it.promptVersion }
+                            .thenBy { it.updatedAtMs },
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<CompanionArchiveItem> { it.isPinned }
+                        .thenByDescending { it.updatedAtMs },
+                )
         }
+
+    private fun summarizeArtifact(artifact: AuditedArtifact): String {
+        val fallback = when (artifact) {
+            is AuditedArtifact.MarkdownReadCard -> artifact.markdown.lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                ?.trimStart('#', ' ')
+                .orEmpty()
+            is AuditedArtifact.FallbackList -> artifact.fallbackNotice
+            else -> ""
+        }
+        return listOf(artifact.summary, artifact.readingNote, fallback, artifact.caption)
+            .asSequence()
+            .flatMap { it.lineSequence() }
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
+    }
 
     override suspend fun setArtifactPinnedByKey(
         workId: WorkId,

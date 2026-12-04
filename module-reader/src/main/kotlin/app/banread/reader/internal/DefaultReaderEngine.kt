@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -377,7 +378,9 @@ internal class DefaultReaderEngine(
     }
 
     override fun observeAllProgress(): Flow<List<DeviceProgressShard>> =
-        dao.observeAllProgress().map { rows -> mergeProgressRows(rows) }
+        dao.observeAllProgress()
+            .map { rows -> mergeProgressRows(rows) }
+            .flowOn(ioDispatcher)
 
     override suspend fun listAllProgress(): List<DeviceProgressShard> = withContext(ioDispatcher) {
         mergeProgressRows(dao.listAllProgress())
@@ -408,7 +411,7 @@ internal class DefaultReaderEngine(
                 )
             }
         }
-        return merged.values.toList()
+        return merged.values.sortedByDescending { it.updatedAtEpochMs }
     }
 
     override suspend fun listNoteLogEntries(workId: WorkId, includeDeleted: Boolean): List<NoteLogEntry> =

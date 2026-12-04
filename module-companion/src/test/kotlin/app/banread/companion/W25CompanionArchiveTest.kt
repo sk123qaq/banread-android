@@ -133,6 +133,96 @@ class W25CompanionArchiveTest {
         assertEquals(1, dao.getResultsForWork(other.raw).size)
     }
 
+    @Test
+    fun `archive dedupes prompt versions and keeps the newest artifact per scope and tool`() = runTest {
+        val dao = db.companionDao()
+        dao.upsertResult(
+            result(scopeKey = "chapter:02", toolId = "argument_map", pinned = false, accessedAt = 1_000L, diagram = false)
+                .copy(promptVersion = 1),
+        )
+        dao.upsertResult(
+            result(scopeKey = "chapter:02", toolId = "argument_map", pinned = false, accessedAt = 5_000L, diagram = false)
+                .copy(promptVersion = 3),
+        )
+        dao.upsertResult(
+            result(scopeKey = "selection:02:abc", toolId = "explain", pinned = true, accessedAt = 2_000L, diagram = false)
+                .copy(promptVersion = 2),
+        )
+
+        val items = engine.listArchiveItems(work)
+
+        assertEquals(2, items.size)
+        val chapter = items.first { it.scopeKey == "chapter:02" }
+        assertEquals(3, chapter.promptVersion)
+        assertEquals(5_000L, chapter.updatedAtMs)
+        val selection = items.first { it.scopeKey.startsWith("selection:") }
+        assertFalse(selection.isDesktopNote)
+        assertTrue(selection.isPinned)
+    }
+
+    @Test
+    fun `markdown read cards fall back to their first markdown line`() = runTest {
+        val dao = db.companionDao()
+        val card = AuditedArtifact.MarkdownReadCard(
+            caption = "桌面旁批",
+            summary = "",
+            readingNote = "",
+            markdown = "# 桌面笔记\n正文内容",
+        )
+        dao.upsertResult(
+            result(scopeKey = "selection:02:abc", toolId = "explain", pinned = false, accessedAt = 1_000L, diagram = false)
+                .copy(artifactJson = json.encodeToString(AuditedArtifact.serializer(), card)),
+        )
+
+        val item = engine.listArchiveItems(work).single()
+
+        assertEquals("桌面笔记", item.summary)
+        assertFalse(item.isDesktopNote)
+    }
+
+    @Test
+    fun `fallback list artifacts use the notice as the summary`() = runTest {
+        val dao = db.companionDao()
+        val list = AuditedArtifact.FallbackList(
+            caption = "伴读档案",
+            summary = "",
+            fallbackNotice = "本次未能生成结构化结果",
+            items = emptyList(),
+        )
+        dao.upsertResult(
+            result(scopeKey = "chapter:03", toolId = "argument_map", pinned = false, accessedAt = 1_000L, diagram = false)
+                .copy(artifactJson = json.encodeToString(AuditedArtifact.serializer(), list)),
+        )
+
+        val item = engine.listArchiveItems(work).single()
+
+        assertEquals("本次未能生成结构化结果", item.summary)
+    }
+
+    @Test
+    fun `clearing unpinned cache keeps qa threads intact`() = runTest {
+        val dao = db.companionDao()
+        dao.upsertResult(result(scopeKey = "chapter:01", toolId = "argument_map", pinned = false, accessedAt = 1_000L, diagram = false))
+        dao.insertQaTurn(
+            app.banread.companion.internal.QaThreadEntity(
+                threadId = "thread-1",
+                workId = work.raw,
+                scopeKey = "chapter:01",
+                turnIndex = 0,
+                role = "user",
+                content = "这一章讲了什么？",
+                createdAtMs = 1_000L,
+            ),
+        )
+
+        engine.clearUnpinnedWorkCache(work)
+
+        assertEquals(
+            1,
+            dao.listQaTurnsForChapter(work.raw, "chapter:01", "chapter:01", "chapter:01\uFFFF").size,
+        )
+    }
+
     private fun result(
         scopeKey: String,
         toolId: String,

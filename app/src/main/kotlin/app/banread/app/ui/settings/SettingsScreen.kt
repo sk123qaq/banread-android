@@ -167,7 +167,10 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(state.shareSend.isOpen) {
-        if (state.shareSend.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
+        if (state.shareSend.isOpen &&
+            subPage != SettingsSubPage.TRANSFER_HUB &&
+            subPage != SettingsSubPage.BOOK_PICKER
+        ) {
             transferTab = when {
                 state.shareSend.channel == ShareChannel.OFFLINE_PACKAGE -> TransferHubTab.OFFLINE
                 state.shareSend.presentationMode == SharePresentationMode.QR -> TransferHubTab.QR

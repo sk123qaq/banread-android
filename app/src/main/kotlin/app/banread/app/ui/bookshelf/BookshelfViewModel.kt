@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
+import app.banread.app.ui.common.userFacingErrorText
 import app.banread.model.LibraryVault
+import app.banread.model.ReadProfileId
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReaderEngine
 import app.banread.model.WorkId
@@ -47,6 +49,9 @@ data class BookshelfUiState(
     val pendingBatchDelete: Boolean = false,
     val editingWork: WorkSummary? = null,
     val isSavingMetadata: Boolean = false,
+    val perspectiveTarget: WorkId? = null,
+    val batchPerspectiveOpen: Boolean = false,
+    val literatureSubKindHints: Map<String, String> = emptyMap(),
 )
 
 class BookshelfViewModel(
@@ -70,6 +75,8 @@ class BookshelfViewModel(
         val pendingBatchDelete: Boolean = false,
         val editingWork: WorkSummary? = null,
         val isSavingMetadata: Boolean = false,
+        val perspectiveTarget: WorkId? = null,
+        val batchPerspectiveOpen: Boolean = false,
     )
 
     private val overlay = MutableStateFlow(LocalBookshelfOverlay())
@@ -133,6 +140,9 @@ class BookshelfViewModel(
             pendingBatchDelete = local.pendingBatchDelete,
             editingWork = local.editingWork,
             isSavingMetadata = local.isSavingMetadata,
+            perspectiveTarget = local.perspectiveTarget,
+            batchPerspectiveOpen = local.batchPerspectiveOpen,
+            literatureSubKindHints = profileRegistry.literatureSubKindHints,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, BookshelfUiState())
 
@@ -189,53 +199,12 @@ class BookshelfViewModel(
         profileRegistry.profiles.firstOrNull { it.readType == profileId }?.name ?: "通用"
 
     fun importLocalUri(sourceUri: String, displayName: String? = null) {
-        viewModelScope.launch {
-            importLock.withLock {
-                overlay.value = overlay.value.copy(isImporting = true)
-                try {
-                    val imported: Result<ImportedWork> = when {
-                        displayName.orEmpty().endsWith(".bcbook", ignoreCase = true) ->
-                            libraryVault.ingestStudyPack(sourceUri)
-                        displayName.orEmpty().endsWith(".zip", ignoreCase = true) -> {
-                            val pack = libraryVault.ingestStudyPack(sourceUri)
-                            pack.recoverCatching { failure ->
-                                if (failure.message.orEmpty().contains("manifest.json")) {
-                                    libraryVault.importLocalBook(sourceUri, displayName).getOrThrow()
-                                } else {
-                                    throw failure
-                                }
-                            }
-                        }
-                        else -> libraryVault.importLocalBook(sourceUri, displayName)
-                    }
-                    imported.fold(
-                        onSuccess = { work ->
-                            val message = if (work.alreadyExisted) {
-                                "《${work.title}》已在书架中（跳过重复导入）"
-                            } else {
-                                "已导入《${work.title}》"
-                            }
-                            overlay.value = overlay.value.copy(
-                                isImporting = false,
-                                statusMessage = message,
-                                importErrorTitle = null,
-                                importErrorDetail = null,
-                            )
-                        },
-                        onFailure = { failure ->
-                            showImportFailure(failure)
-                        },
-                    )
-                } catch (failure: Throwable) {
-                    if (failure is kotlinx.coroutines.CancellationException) throw failure
-                    showImportFailure(failure)
-                }
-            }
-        }
+        importLocalUris(listOf(sourceUri to displayName))
     }
 
     fun importLocalUris(items: List<Pair<String, String?>>) {
         if (items.isEmpty()) return
+        if (overlay.value.isImporting) return
         viewModelScope.launch {
             importLock.withLock {
                 overlay.value = overlay.value.copy(isImporting = true)
@@ -244,29 +213,35 @@ class BookshelfViewModel(
                 var importedTitle = ""
                 var duplicateTitle = ""
                 val failures = mutableListOf<String>()
-                items.forEach { (sourceUri, displayName) ->
-                    val result = runCatching {
-                        when {
-                            displayName.orEmpty().endsWith(".bcbook", ignoreCase = true) ->
-                                libraryVault.ingestStudyPack(sourceUri).getOrThrow()
-                            else -> libraryVault.importLocalBook(sourceUri, displayName).getOrThrow()
+                var singleFailure: Throwable? = null
+                try {
+                    items.forEachIndexed { index, (sourceUri, displayName) ->
+                        if (items.size > 1) {
+                            overlay.value = overlay.value.copy(
+                                statusMessage = "正在导入 ${index + 1}/${items.size}…",
+                            )
                         }
+                        val result = runCatching { importItem(sourceUri, displayName) }
+                        result.fold(
+                            onSuccess = { work ->
+                                if (work.alreadyExisted) {
+                                    duplicateCount++
+                                    duplicateTitle = work.title
+                                } else {
+                                    successCount++
+                                    importedTitle = work.title
+                                }
+                            },
+                            onFailure = { failure ->
+                                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                                failures += "${displayName ?: sourceUri.substringAfterLast('/')}：" +
+                                    userFacingErrorText(failure, "导入失败")
+                                if (items.size == 1) singleFailure = failure
+                            },
+                        )
                     }
-                    result.fold(
-                        onSuccess = { work ->
-                            if (work.alreadyExisted) {
-                                duplicateCount++
-                                duplicateTitle = work.title
-                            } else {
-                                successCount++
-                                importedTitle = work.title
-                            }
-                        },
-                        onFailure = { failure ->
-                            if (failure is kotlinx.coroutines.CancellationException) throw failure
-                            failures += "${displayName ?: sourceUri.substringAfterLast('/')}：${failure.message ?: "导入失败"}"
-                        },
-                    )
+                } finally {
+                    overlay.value = overlay.value.copy(isImporting = false)
                 }
                 val summaryParts = buildList {
                     if (successCount > 0) add("新增 $successCount 本")
@@ -279,14 +254,35 @@ class BookshelfViewModel(
                     successCount == 1 -> "已导入《$importedTitle》"
                     else -> null
                 }
-                overlay.value = overlay.value.copy(
-                    isImporting = false,
-                    statusMessage = singleMessage
-                        ?: if (summaryParts.isEmpty()) null else "导入完成：${summaryParts.joinToString("，")}",
-                    importErrorTitle = if (failures.isEmpty()) null else "部分图书导入失败",
-                    importErrorDetail = failures.takeIf { it.isNotEmpty() }?.joinToString("\n"),
-                )
+                when {
+                    items.size == 1 && singleFailure != null -> showImportFailure(singleFailure!!)
+                    else -> overlay.value = overlay.value.copy(
+                        statusMessage = singleMessage
+                            ?: if (summaryParts.isEmpty()) null else "导入完成：${summaryParts.joinToString("，")}",
+                        importErrorTitle = if (failures.isEmpty()) null else "部分图书导入失败",
+                        importErrorDetail = failures.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                    )
+                }
             }
+        }
+    }
+
+    private suspend fun importItem(sourceUri: String, displayName: String?): ImportedWork {
+        val name = displayName ?: sourceUri
+        return when {
+            name.endsWith(".bcbook", ignoreCase = true) ->
+                libraryVault.ingestStudyPack(sourceUri).getOrThrow()
+            name.endsWith(".zip", ignoreCase = true) -> {
+                val pack = libraryVault.ingestStudyPack(sourceUri)
+                pack.recoverCatching { failure ->
+                    if (failure.message.orEmpty().contains("manifest.json")) {
+                        libraryVault.importLocalBook(sourceUri, displayName).getOrThrow()
+                    } else {
+                        throw failure
+                    }
+                }.getOrThrow()
+            }
+            else -> libraryVault.importLocalBook(sourceUri, displayName).getOrThrow()
         }
     }
 
@@ -387,14 +383,34 @@ class BookshelfViewModel(
         }
     }
 
+    fun openPerspectivePicker(work: WorkSummary) {
+        overlay.value = overlay.value.copy(perspectiveTarget = work.workId)
+    }
+
+    fun openBatchPerspectivePicker() {
+        if (overlay.value.selectedWorkIds.isEmpty()) return
+        overlay.value = overlay.value.copy(batchPerspectiveOpen = true)
+    }
+
+    fun dismissPerspectivePicker() {
+        overlay.value = overlay.value.copy(perspectiveTarget = null, batchPerspectiveOpen = false)
+    }
+
     fun overrideWorkProfile(work: WorkSummary) {
+        val next = profileRegistry.profiles.firstOrNull { it.readType != work.readProfileId } ?: return
+        overrideWorkProfile(work.workId, next.readType, work.literatureSubKind)
+    }
+
+    fun overrideWorkProfile(workId: WorkId, profileId: ReadProfileId, subKind: String? = null) {
         viewModelScope.launch {
-            val next = profileRegistry.profiles
-                .firstOrNull { it.readType != work.readProfileId }
-                ?: return@launch
-            runCatching { libraryVault.overrideProfile(work.workId, next.readType, work.literatureSubKind) }
+            val next = profileRegistry.profileById(profileId) ?: return@launch
+            val effectiveSubKind = subKind.takeIf { profileId.raw == "literature" }
+            runCatching { libraryVault.overrideProfile(workId, next.readType, effectiveSubKind) }
                 .onSuccess {
-                    overlay.value = overlay.value.copy(statusMessage = "已将《${work.title}》切换为${next.name}视角")
+                    overlay.value = overlay.value.copy(
+                        statusMessage = "已切换为${next.name}视角",
+                        perspectiveTarget = null,
+                    )
                 }
                 .onFailure { failure ->
                     overlay.value = overlay.value.copy(
@@ -433,16 +449,27 @@ class BookshelfViewModel(
         val state = uiState.value
         val targets = state.allWorks.filter { it.workId in state.selectedWorkIds }
         if (targets.isEmpty()) return
+        val next = profileRegistry.profiles.firstOrNull() ?: return
+        applyBatchPerspective(next.readType, null)
+    }
+
+    fun applyBatchPerspective(profileId: ReadProfileId, subKind: String? = null) {
+        val state = uiState.value
+        val targets = state.allWorks.filter { it.workId in state.selectedWorkIds }
+        if (targets.isEmpty()) return
         viewModelScope.launch {
-            val next = profileRegistry.profiles.firstOrNull() ?: return@launch
+            val next = profileRegistry.profileById(profileId) ?: return@launch
+            val effectiveSubKind = subKind.takeIf { profileId.raw == "literature" }
             var success = 0
             targets.forEach { work ->
-                runCatching { libraryVault.overrideProfile(work.workId, next.readType, work.literatureSubKind) }
+                runCatching { libraryVault.overrideProfile(work.workId, next.readType, effectiveSubKind) }
                     .onSuccess { success++ }
             }
             overlay.value = overlay.value.copy(
                 statusMessage = "已为 $success 本书切换为${next.name}视角",
                 selectedWorkIds = emptySet(),
+                batchPerspectiveOpen = false,
+                batchMode = false,
             )
         }
     }

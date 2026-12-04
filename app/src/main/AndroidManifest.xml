@@ -94,6 +94,7 @@
                 <data android:mimeType="application/*" />
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
             </intent-filter>
 
             <intent-filter>
@@ -104,6 +105,7 @@
                 <data android:mimeType="application/*" />
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
             </intent-filter>
         </activity>
     </application>

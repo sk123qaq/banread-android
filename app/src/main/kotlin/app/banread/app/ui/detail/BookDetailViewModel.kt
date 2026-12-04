@@ -51,6 +51,13 @@ enum class AnnotationFilter(val label: String) {
     PURPLE("丁香"),
 }
 
+data class PendingArchiveJump(
+    val ordinal: ChapterOrdinal,
+    val toolId: ToolId?,
+    val isDesktopNote: Boolean,
+    val scopeKey: String,
+)
+
 data class BookDetailUiState(
     val isLoading: Boolean = true,
     val summary: WorkSummary? = null,
@@ -60,7 +67,7 @@ data class BookDetailUiState(
     val literatureSubKindHints: Map<String, String> = emptyMap(),
     val currentOrdinal: ChapterOrdinal? = null,
     val currentPageIndex: Int? = null,
-    val pendingCompanionOpen: Pair<ChapterOrdinal, ToolId>? = null,
+    val pendingCompanionOpen: PendingArchiveJump? = null,
     val frontBackExpanded: Boolean = false,
     val showPerspectivePicker: Boolean = false,
     val errorMessage: String? = null,
@@ -85,9 +92,7 @@ data class BookDetailUiState(
         get() = when (annotationFilter) {
             AnnotationFilter.ALL -> notes
             AnnotationFilter.BOOKMARK -> notes.filter { AnnotationTokens.isBookmark(it.colorToken) }
-            AnnotationFilter.WITH_NOTE -> notes.filter {
-                !AnnotationTokens.isBookmark(it.colorToken) && it.comment.isNotBlank()
-            }
+            AnnotationFilter.WITH_NOTE -> notes.filter { it.comment.isNotBlank() }
             else -> notes.filter {
                 !AnnotationTokens.isBookmark(it.colorToken) &&
                     AnnotationTokens.parseColorKey(it.colorToken) == annotationFilter.name
@@ -123,9 +128,13 @@ class BookDetailViewModel(
     }
 
     fun refresh() {
-        if (refreshJob?.isActive == true) return
+        refreshJob?.cancel()
+        val silent = _uiState.value.outline != null
         refreshJob = viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+            _uiState.value = _uiState.value.copy(
+                isLoading = !silent,
+                errorMessage = if (silent) _uiState.value.errorMessage else null,
+            )
             try {
                 val summary = libraryVault.getWorkSummary(workId)
                 val outline = libraryVault.getWorkOutline(workId)
@@ -164,7 +173,8 @@ class BookDetailViewModel(
                     isLoading = false,
                     summary = summary ?: _uiState.value.summary,
                     outline = outline,
-                    activeProfile = profileId?.let { profileRegistry.profileById(it) },
+                    activeProfile = profileId?.let { profileRegistry.profileById(it) }
+                        ?: profileRegistry.profileById(profileRegistry.defaultReadType),
                     currentOrdinal = currentOrdinal,
                     currentPageIndex = progress.pageIndex,
                     progressPercent = progress.percent,
@@ -174,6 +184,7 @@ class BookDetailViewModel(
                     notes = notes,
                     archiveItems = archive,
                     errorMessage = null,
+                    bookDeleted = false,
                 )
             } catch (failure: CancellationException) {
                 throw failure
@@ -202,8 +213,9 @@ class BookDetailViewModel(
 
     private fun refreshAnnotations() {
         viewModelScope.launch {
+            val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
             val notes = runCatching {
-                readerEngine.listNoteLogEntries(workId, includeDeleted = false)
+                engine.listNoteLogEntries(workId, includeDeleted = false)
             }.getOrDefault(emptyList())
             _uiState.value = _uiState.value.copy(notes = notes)
         }
@@ -301,11 +313,34 @@ class BookDetailViewModel(
 
     fun jumpToArchiveItem(item: CompanionArchiveItem) {
         val ordinal = item.ordinal ?: return
-        jumpToOrdinal(ordinal)
-        _uiState.value = _uiState.value.copy(
-            pendingCompanionOpen = ordinal to item.toolId,
-            selectedTab = BookDetailTab.ARCHIVE,
-        )
+        val mode = resolveReaderMode(_uiState.value.summary)
+        if (mode != ReadingSurfaceMode.REFLOWABLE) return
+        if (navigationJob?.isActive == true) return
+        navigationJob = viewModelScope.launch {
+            try {
+                val engine = readerEngine
+                engine.open(workId, mode)
+                engine.goTo(resolveAnchorFor(mode, ordinal), highlightPulseMs = 0L)
+                engine.flushPendingProgress()
+                _uiState.value = _uiState.value.copy(
+                    currentOrdinal = ordinal,
+                    pendingNavigationMode = mode,
+                    pendingCompanionOpen = PendingArchiveJump(
+                        ordinal = ordinal,
+                        toolId = item.toolId,
+                        isDesktopNote = item.isDesktopNote,
+                        scopeKey = item.scopeKey,
+                    ),
+                    selectedTab = BookDetailTab.ARCHIVE,
+                )
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "直达伴读归档失败"),
+                )
+            }
+        }
     }
 
     fun consumePendingCompanionOpen() {
@@ -315,22 +350,33 @@ class BookDetailViewModel(
     fun cycleHighlightColor(entry: NoteLogEntry) {
         if (AnnotationTokens.isBookmark(entry.colorToken)) return
         viewModelScope.launch {
-            val keys = listOf("YELLOW", "GREEN", "BLUE", "PINK", "PURPLE")
-            val style = AnnotationTokens.parseStyle(entry.colorToken)
-            val current = keys.indexOf(AnnotationTokens.parseColorKey(entry.colorToken))
-            val next = keys[(current + 1).coerceAtLeast(0) % keys.size]
-            val token = AnnotationTokens.encode(style, next)
-            val updated = readerEngine.updateAnnotation(workId, entry.noteId, token, entry.comment)
-            _uiState.value = _uiState.value.copy(
-                snackbarMessage = if (updated) "已换为${colorLabel(next)}高亮" else "换色失败",
-                notes = if (updated) {
-                    _uiState.value.notes.map {
-                        if (it.noteId == entry.noteId) it.copy(colorToken = token) else it
-                    }
-                } else {
-                    _uiState.value.notes
-                },
-            )
+            try {
+                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
+                val keys = listOf("YELLOW", "GREEN", "BLUE", "PINK", "PURPLE")
+                val style = AnnotationTokens.parseStyle(entry.colorToken)
+                val current = keys.indexOf(AnnotationTokens.parseColorKey(entry.colorToken))
+                val next = keys[(current + 1).coerceAtLeast(0) % keys.size]
+                val token = AnnotationTokens.encode(style, next)
+                val updated = runCatching {
+                    engine.updateAnnotation(workId, entry.noteId, token, entry.comment)
+                }.getOrDefault(false)
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = if (updated) "已换为${colorLabel(next)}高亮" else "换色失败",
+                    notes = if (updated) {
+                        _uiState.value.notes.map {
+                            if (it.noteId == entry.noteId) it.copy(colorToken = token) else it
+                        }
+                    } else {
+                        _uiState.value.notes
+                    },
+                )
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "换色失败"),
+                )
+            }
         }
     }
 
@@ -345,28 +391,49 @@ class BookDetailViewModel(
     fun saveNote(comment: String) {
         val entry = _uiState.value.editingNote ?: return
         viewModelScope.launch {
-            val updated = readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment)
-            _uiState.value = _uiState.value.copy(
-                editingNote = null,
-                snackbarMessage = if (updated) "笔记已保存" else "保存笔记失败",
-                notes = if (updated) {
-                    _uiState.value.notes.map {
-                        if (it.noteId == entry.noteId) it.copy(comment = comment) else it
-                    }
-                } else {
-                    _uiState.value.notes
-                },
-            )
+            try {
+                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
+                val updated = runCatching {
+                    engine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment)
+                }.getOrDefault(false)
+                _uiState.value = _uiState.value.copy(
+                    editingNote = null,
+                    snackbarMessage = if (updated) "笔记已保存" else "保存笔记失败",
+                    notes = if (updated) {
+                        _uiState.value.notes.map {
+                            if (it.noteId == entry.noteId) it.copy(comment = comment) else it
+                        }
+                    } else {
+                        _uiState.value.notes
+                    },
+                )
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    editingNote = null,
+                    snackbarMessage = userFacingErrorText(failure, "保存笔记失败"),
+                )
+            }
         }
     }
 
     fun deleteAnnotation(entry: NoteLogEntry) {
         viewModelScope.launch {
-            readerEngine.deleteAnnotation(workId, entry.noteId)
-            _uiState.value = _uiState.value.copy(
-                notes = _uiState.value.notes.filterNot { it.noteId == entry.noteId },
-                snackbarMessage = "已删除批注",
-            )
+            try {
+                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
+                runCatching { engine.deleteAnnotation(workId, entry.noteId) }
+                _uiState.value = _uiState.value.copy(
+                    notes = _uiState.value.notes.filterNot { it.noteId == entry.noteId },
+                    snackbarMessage = "已删除批注",
+                )
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "删除批注失败"),
+                )
+            }
         }
     }
 
@@ -510,6 +577,12 @@ class BookDetailViewModel(
                     )
                 },
             )
+        }
+    }
+
+    fun consumeBookDeleted() {
+        if (_uiState.value.bookDeleted) {
+            _uiState.value = _uiState.value.copy(bookDeleted = false)
         }
     }
 

@@ -352,18 +352,33 @@ class PdfReaderViewModel(
     }
 
     fun syncActivePageFromEngine() {
-        viewModelScope.launch {
-            openJob?.join()
-            val active = readerEngine.activeState.value
-            if (active.workId != workId || active.mode != ReadingSurfaceMode.PDF_FIXED) return@launch
-            val cursor = active.currentCursor as? ReadingAnchor.PdfPage ?: return@launch
-            val pageCount = _uiState.value.viewportState.pageCount
-            val target = if (pageCount > 0) cursor.pageIndex.coerceIn(0, pageCount - 1) else cursor.pageIndex
-            if (target < 0) return@launch
-            pdfSurfaceController.goToPage(target)
-            val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
-            page?.let { lastRenderedPixelWidth = it.bitmap.width }
-            _uiState.value = _uiState.value.copy(renderedPage = page, isLoading = false)
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch {
+            try {
+                openJob?.join()
+                val active = readerEngine.activeState.value
+                if (active.workId != workId || active.mode != ReadingSurfaceMode.PDF_FIXED) return@launch
+                val cursor = active.currentCursor as? ReadingAnchor.PdfPage ?: return@launch
+                val pageCount = _uiState.value.viewportState.pageCount
+                val target = if (pageCount > 0) {
+                    cursor.pageIndex.coerceIn(0, pageCount - 1)
+                } else {
+                    cursor.pageIndex
+                }
+                if (target < 0) return@launch
+                pdfSurfaceController.goToPage(target)
+                val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                page?.let { lastRenderedPixelWidth = it.bitmap.width }
+                _uiState.value = _uiState.value.copy(renderedPage = page, isLoading = false)
+                loadBookmarkNoteIds()
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    statusBanner = userFacingErrorText(failure, "跳转到批注页码失败"),
+                )
+            }
         }
     }
 
