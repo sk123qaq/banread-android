@@ -80,7 +80,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[x] DONE (051e31f, 2026-12-03)` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
 | `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[ ] TODO` |
-| `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[x] DONE (3fa4469 + Round-2 95a909b, 2026-12-03)` |
+| `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[x] DONE (3fa4469 + Round-2 95a909b + Round-3 d9eefdb, 2026-12-04)` |
 | `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
 | `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
 | `W2-5` | Wave 2 | 书架、详情页与多格式导入升级（排序进度与批量 / 详情三 Tab / `foliate-js` 解析 MOBI / TXT+MD / `ACTION_VIEW`） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-1` | `[ ] TODO` |
@@ -361,8 +361,9 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 ---
 
 #### [x] `W2-2` 流式阅读器体验完整闭环
-- **状态**：`[x] DONE (3fa4469 + Round-2 95a909b, 2026-12-03)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：4～5h ｜ **依赖**：`W2-0`, `W2-1`, `W1-2`
+- **状态**：`[x] DONE (3fa4469 + Round-2 95a909b + Round-3 d9eefdb, 2026-12-04)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：4～5h ｜ **依赖**：`W2-0`, `W2-1`, `W1-2`
 - **Round-2 门禁**：`node --check reader_bridge.js` 通过；`./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease -Pbanread.allowUnsignedRelease=true` BUILD SUCCESSFUL（379 tests / 0 failed / 0 skipped，lint 0 errors / 54 warnings）；`run-tlc.sh ReaderSessionCore.cfg` 与 `ReaderSession.cfg` 均 `No error has been found.`
+- **Round-3 门禁**：修复真机白屏（subframe `blob:` 章节 iframe 放行）、书签 `null == null` 误碰撞、搜索面板 IME 坍塌、底部面板裁切/滑块配色/Snackbar 遮挡、24dp 关闭钮与开关无障碍；`./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease -Pbanread.allowUnsignedRelease=true` BUILD SUCCESSFUL（382 tests / 0 failed / 0 skipped，含 `W14WebViewSecurityTest` 6 项与 `W22ReflowReaderLoopTest` 17 项，lint 0 errors / 54 warnings）；TLA+ 两 cfg 均 `No error has been found.`（5 / 75 states）。
 - **要改的文件与内容**：
   - [x] **书签与批注全生命周期**：
     - `ReaderDatabase.kt` 扩充书签支持（或扩展 `AnnotationEntity` 类型），`DefaultReaderEngine.kt:361-431` 向 UI 暴露 `listNoteLogEntries` / `deleteAnnotation` / 更新笔记接口。
