@@ -79,7 +79,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W1-4` | Wave 1 | 安全漏洞加固（BYOK 强制 HTTPS / LAN 传书防爆破与线程池 / 防 Zip 炸弹与 OOM / WebView 拦截） | 无 | 3～4h | 无 | `[x] DONE (ba68730, 2026-12-03)` |
 | `W1-5` | Wave 1 | CI 门禁与构建基建修复（补 `:core-model:test` / Release R8 / TLA+ / 签名防回退） | 无 | 1～2h | 无 | `[x] DONE (051e31f, 2026-12-03)` |
 | `W2-0` | Wave 2 | 🎨 **核心阅读器 & 伴读 & 书架静态 HTML 原型设计与评审**（覆盖第 3 节 单元 1～5） | 🎨 **原型本身** | 2～3h | Wave 1 建议完成 | `[x] DONE (静态原型已确认, 2026-12-03)` |
-| `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[x] DONE (8ebbce0, 2026-12-03)` |
+| `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[x] DONE (8f3e61f, 2026-12-04)` |
 | `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[ ] TODO` |
 | `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
 | `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
@@ -349,7 +349,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 ---
 
 #### [x] `W2-1` 全局视觉对比度、全面屏 Insets、触控热区与错误/加载基建
-- **状态**：`[x] DONE (8ebbce0, 2026-12-03)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：2～3h
+- **状态**：`[x] DONE (8f3e61f, 2026-12-04)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：2～3h
 - **要改的文件与内容**：
   - [x] `BanReadTheme.kt` 新增 `onAccent`/`onPine`/`onDanger`/`onIndigo` 与 `contrastOnColor()`，`colorScheme` 统一接入；全量替换按钮/FAB/药丸/徽章的 `Color.White`（二维码静区与相机蒙层按设计保留）；`VizThemeTokens.kt` 与 `mobile_viz_host.css` 五套主题新增同样 4 个令牌及 `--teal`/`--earth`/`--camp-zone-bg`/`--zoom-hint-bg`/`--zoom-hint-fg`，修复 `.spatial-zoom-hint` 暗底暗字（1.2:1）与 `.role-*`、`.zoom-btn`、`.regime-threshold-pin` 硬编码；`diagram_renderer.js` 仅替换硬编码色为 `var(--earth)`/`var(--teal)`；对齐 `ReaderModels.kt` 的 `AMOLED_BLACK.accentHex=#DF745D`、`SEPIA_WARM.foregroundHex=#181817`。
   - [x] `imePadding()` 补齐 `TransferHubScreen`/`CloudSyncPage`/`DesktopConnectionPages`/`ByokEditorDialog`/阅读器与 PDF 输入弹窗；`ByokEditorDialog` 改用 `OnGlobalLayoutListener` 读取 `getWindowVisibleDisplayFrame` 计算 IME 高度（Compose 对话框内 `WindowInsets.ime` 返回 0 的已知问题），键盘弹出时 `取消/保存` 完整可见；顶/底栏与全屏视图统一 `.windowInsetsPadding(WindowInsets.displayCutout.only(Horizontal))`；新增 `Modifier.banReadCenteredContent(maxWidth = 640.dp)`；移除 `BookDetailScreen` 重复 `navigationBarsPadding()`。
@@ -357,8 +357,13 @@ export ANDROID_HOME=/home/shike/Android/Sdk
   - [x] 新增 `values-night/themes.xml`、`Theme.BanRead.Starting` + `ic_splash_seal.xml` 与 AndroidX SplashScreen（`installSplashScreen()` 先于 `super.onCreate`）；三处纯色等待页替换为 `BanReadWarmupPlaceholder()`（印章 + 伴读 + 正在准备书库）；主路由套 `AnimatedContent`（墨水屏零动画，其余 `palette.tweenSpec()` 淡入淡出，`contentKey` 按 `workId` 稳定）。
   - [x] `ui/common/UserFacingErrors.kt` 覆盖全部 `AppFailure` 与 `No LLM provider configured`/`UnknownHostException`/`SocketTimeoutException`/`ConnectException`/`SSLException`/`FileNotFoundException`/`SecurityException`，`ui/settings/UserFacingErrors.kt` 保留为薄转发层；书库/详情/阅读器/PDF/伴读/设置全部消除裸露 `err.message` 与 `failure.toString()`；新增 `BanReadIcons` 16 个描边矢量图标替换冲突 Unicode 并补齐 `Role.Tab`/`Role.Button`/`selected` 语义与图标 `contentDescription = null`。
 - **验收与测试**：
-  - [x] 新增 `W21ThemeAndA11yGuardTest`（5 套主题 `onAccent/onPine/onDanger/onIndigo` WCAG AA ≥ 4.5:1、`values`/`values-night` 与 Manifest 断言、16 个矢量图标非空）、`W21VizCssContrastTest`（CSS/JS 令牌与 `.spatial-zoom-hint` 静态守卫）、`ReaderCssGenerator` fontScale 用例（1.0→18.0px、1.3→23.4px、0.85→15.3px、0.5→14.4px、3.0→36.0px、NaN→18.0px）与 `UserFacingErrorsTest` 新增未配置模型映射用例，全仓 350 tests / 0 failed / 0 skipped。
+  - [x] 新增 `W21ThemeAndA11yGuardTest`（5 套主题 `onAccent/onPine/onDanger/onIndigo` WCAG AA ≥ 4.5:1、`values`/`values-night` 与 Manifest 断言、16 个矢量图标非空）、`W21VizCssContrastTest`（CSS/JS 令牌与 `.spatial-zoom-hint` 静态守卫）、`ReaderCssGenerator` fontScale 用例（1.0→18.0px、1.3→23.4px、0.85→15.3px、0.5→14.4px、3.0→36.0px、NaN→18.0px）与 `UserFacingErrorsTest` 新增未配置模型映射用例，全仓 354 tests / 0 failed / 0 skipped。
+  - [x] Round-2 补齐：`DefaultReaderEngineFontScaleTest`（`applySystemFontScale(1.3f)` 重推 `font-size: 23.4px !important`，`1.302f` 不重复重推；`3f`→36.0px、`0.1f`→14.4px 钳制）、`W21ThemeAndA11yGuardTest` 新增 `resolveAppFile()` 与 Compose/WebView/Viz 三方色板一致性（`#DF745D`、`#181817`）、`UserFacingErrorsTest` 新增 6 类网络/文件异常中文化且不泄露类名用例。
   - [x] 实跑结果（2026-12-03）：`JAVA_HOME=…temurin-21 ANDROID_HOME=…/Android/Sdk ./gradlew :core-model:test testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease -Pbanread.allowUnsignedRelease=true` exit 0（app 115 / core-model 31 / ai 27 / companion 17 / library 48 / reader 54 / sync 35 / viz 23，`lint-results-debug.txt` 0 errors / 58 warnings）；无签名 `:app:assembleRelease` 在 `:app:verifyReleaseSigningConfig` fail-closed exit 1；TLA+ `ReaderSessionCore.cfg`/`ReaderSession.cfg` exit 0、`ReaderSessionUnlocked.cfg` exit 12 `is violated`；模拟器三主题实测（run `artifacts/verify-banread/20261203T144423Z`）书架/详情/阅读器/伴读/设置 + BYOK 键盘态截图核验：暗色药丸与「在读」徽章无白字隐形、BYOK `取消/保存` 位于键盘上方。说明：本机模拟器 WebView 正文（含 `origin/main` 基线对照）不渲染文字，属既有环境问题，非本 PR 回归。
+  - [x] Round-2 实跑结果（2026-12-04）：新增 `BanReadCenteredLazyColumn` 与纵向滚动页居中后，书籍详情、设置主页/模型子页、云同步、桌面连接四页与传书中心全部内容及底部操作栏限制 640dp 居中，`CloudSyncPage` 重复 `.imePadding()` 已移除；`ByokEditorDialog` 改用 `ViewCompat.getRootWindowInsets` 判断 IME 可见性并用 `getWindowVisibleDisplayFrame` 换算窗口遮挡高度，去掉 `+28.dp`，未弹键盘时不再误判；`ReflowReaderScreen` 伴读 FAB 与划词芯片补回 `Sparkles` 矢量图标、`PdfReaderScreen` 发送图问补图标、`BanReadIcons.GraphNodes` 改为三节点圆弧图、桌面连接 `✓ 全选` 改为 `SingleLinePill` + `Icons.Filled.Check`。复跑全量门禁 exit 0（app 117 / core-model 31 / ai 27 / companion 17 / library 48 / reader 56 / sync 35 / viz 23，合计 354 tests 0 failed / 0 skipped，`lint-results-debug.txt` 0 errors / 58 warnings）；`./gradlew :app:assembleRelease` 仍在 `:app:verifyReleaseSigningConfig` fail-closed exit 1；TLA+ 三配置结果不变（Core/Session exit 0、Unlocked exit 12 `is violated`，states 与 TTrace 已清理）；模拟器实测 run `artifacts/verify-banread/20261204T012405Z`：`r2-byok-idle-night.png`（夜墨未弹键盘弹窗自然包裹居中）、`r2-byok-ime-night.png`（键盘弹出后 `取消/保存` 完整位于键盘上方）、`r2-reader-night.png`（伴读 FAB 显示矢量火花图标）、`r2-companion-night.png`（因果反馈回路图三节点图标清晰）。
+
+---
+
 #### [ ] `W2-2` 流式阅读器体验完整闭环
 - **状态**：`[ ] TODO` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：4～5h ｜ **依赖**：`W2-0`, `W2-1`, `W1-2`
 - **要改的文件与内容**：
