@@ -82,7 +82,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W2-1` | Wave 2 | 全局主题对比度（`onAccent`）、全面屏 Insets、48dp 热区、字体缩放与轻大屏适配 | 依赖 `W2-0` | 2～3h | `W2-0` 确认 | `[x] DONE (8f3e61f, 2026-12-04)` |
 | `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[x] DONE (3fa4469 + Round-2 95a909b + Round-3 d9eefdb, 合入 main b7239a3, 2026-12-04)` |
 | `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[x] DONE (f0db736, 2026-12-03)` |
-| `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[ ] TODO` |
+| `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[x] DONE (6b26d95, 2026-12-04; round-2 ff8e624, 2026-12-04)` |
 | `W2-5` | Wave 2 | 书架、详情页与多格式导入升级（排序进度与批量 / 详情三 Tab / `foliate-js` 解析 MOBI / TXT+MD / `ACTION_VIEW`） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-1` | `[ ] TODO` |
 | `W3-0` | Wave 3 | 🎨 **设置中心 / 同步 / 传书中心静态 HTML 原型设计与评审**（覆盖第 3 节 单元 6～8） | 🎨 **原型本身** | 2h | `W2-0` | `[ ] TODO` |
 | `W3-1` | Wave 3 | 设置、字体/存储管理子页、桌面连接、云同步与传书中心 UI 落地 | 依赖 `W3-0` | 3～4h | `W3-0`, `W2-1` | `[ ] TODO` |
@@ -397,24 +397,26 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W2-4` AI 伴读体验完整闭环与死代码清理
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：4～5h ｜ **依赖**：`W2-0`, `W2-1`, `W1-3`
+#### [x] `W2-4` AI 伴读体验完整闭环与死代码清理
+- **状态**：`[x] DONE (6b26d95, 2026-12-04; round-2 ff8e624, 2026-12-04)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：4～5h ｜ **依赖**：`W2-0`, `W2-1`, `W1-3`
 - **要改的文件与内容**：
-  - [ ] **修复渲染与状态显示**：
+  - [x] **修复渲染与状态显示**：
     - `CompanionSheet.kt:1068-1150` 修复 `ExtensionDossier` 双倍重复渲染，接通 `extension_checklist` 勾选持久化与 `extraFields`（含 `work_ref` / `stance` / `method_type` / `bias_tag` / `bias_type` / `era_region`）及 `[原文]` / `[补充]` 来源徽标展示。
     - 打开阅读器即加载当前章 `pinnedBlocks`（解除对 `companionActivated` 懒加载的依赖），并在打开伴读时预读 Room `companion_results` 点亮已就绪绿点。
     - 展示 `CachedHit.isStale` 刷新提示条、消费并显示 `toastMessage`。
-  - [ ] **按拍板 #6 重构 `method_audit` 与 `compare_context` 为纯本机 LLM 知识对照框架**：
+  - [x] **按拍板 #6 重构 `method_audit` 与 `compare_context` 为纯本机 LLM 知识对照框架**：
     - `core-model/src/main/resources/profiles.generated.json` 与 `app/src/main/assets/profiles.generated.json`：将 `compare_context`、`method_audit` 的 `cross_search` 改为 `false` 并更新 `hint`。
     - `module-companion/.../PromptCatalog.kt` & `BlueprintAuditor.kt`：升级两个工具的三分区提示词与 `extraFields` 审计（`work_ref` / `stance` / `method_type` / `bias_tag` / `bias_type` / `era_region`），强制区分 `[原文]` 与 `[补充]`，允许 LLM 调动自身学术知识对照其他著作但严禁杜撰外部页码或伪造逐字原话。
     - `RoomCompanionEngine.kt`、`CompanionViewModel.kt`、`CompanionSheet.kt`：移除 `isCrossSearchTool` / `queryCrossBookHits` / `DesktopConnectionRequired` 拦截、锁定角标与离线错误卡（保留设置页桌面配对与拉书功能）。
-  - [ ] **追问、缓存管理、Token 与导出**：
+  - [x] **追问、缓存管理、Token 与导出**：
     - `CompanionViewModel.kt` 回读 `qa_threads` 持久历史、按章节隔离当前对话、支持新开/切换对话、追问自动附带当前浏览图谱/档案摘要上下文、支持取消流式回答、动态切换输入框 placeholder、支持回答复制与存为笔记。
     - 接通 `estimateTokenCost` 预估 + 等待耗时计时器，在 `ProviderAdapters.kt` 尽量解析 SSE 真实 `usage` 并持久化；开放产物「置顶防清理」按钮；查通桌面导入的 `note:*` 置顶笔记；增加图谱导出 PNG 与文本导出 Markdown。
-  - [ ] **抽屉手势与 WebView 修复**：去掉 `CompanionSheet.kt:135-139` 拖拽期 `animateDpAsState` 滞后、支持从 `PEEK` 下滑关闭、对齐档位比例与文案；修复 `mobile_viz_host.js:473` 容器高度只涨不缩 bug 并设内嵌最大高度上限。
-  - [ ] **按拍板 #1 清理全书伴读残留**：清理无 UI 入口的 `ToolScope.FullBook` 与 L2 `chapter_digests` 死逻辑（确认保留导出兼容或平滑忽略旧表），并同步更新 `GLOSSARY.md`、`README.md` 与 ADR 文档（包括已移除的防剧透文档漂移）。
+  - [x] **抽屉手势与 WebView 修复**：去掉 `CompanionSheet.kt:135-139` 拖拽期 `animateDpAsState` 滞后、支持从 `PEEK` 下滑关闭、对齐档位比例与文案；修复 `mobile_viz_host.js:473` 容器高度只涨不缩 bug 并设内嵌最大高度上限。
+  - [x] **按拍板 #1 清理全书伴读残留**：清理无 UI 入口的 `ToolScope.FullBook` 与 L2 `chapter_digests` 死逻辑（确认保留导出兼容或平滑忽略旧表），并同步更新 `GLOSSARY.md`、`README.md` 与 ADR 文档（包括已移除的防剧透文档漂移）。
 - **验收与测试**：
-  - [ ] 更新 `ProfileRegistryTest`、`CompanionEngineContractTest`、`CompanionAndPdfViewModelTest`、`CompanionConcurrencyTest`，以纯本机 LLM 知识对照三分区框架契约替代旧 `DesktopConnectionRequired` 拦截测试，并验证 Dossier 无重复渲染、checklist 持久化、重启回读 Q&A、切章隔离、缓存预读绿点、Pin/Stale/Token；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - [x] 更新 `ProfileRegistryTest`、`CompanionEngineContractTest`、`CompanionAndPdfViewModelTest`、`CompanionConcurrencyTest`，以纯本机 LLM 知识对照三分区框架契约替代旧 `DesktopConnectionRequired` 拦截测试，并验证 Dossier 无重复渲染、checklist 持久化、重启回读 Q&A、切章隔离、缓存预读绿点、Pin/Stale/Token；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - 实测（2026-12-04, 6b26d95）：`node --check module-viz/src/main/assets/viz/mobile_viz_host.js` 通过；`./gradlew :core-model:test testDebugUnitTest` 443 tests / 0 failed / 0 skipped（新增 `W24CompanionLoopTest` 7 条、`AiRuntimeContractTest` 4 条真实 usage 用例、迁移 v3→v5 与 sections+items 单次渲染守卫）；`:app:lintDebug` 0 errors / 58 warnings，`:app:assembleDebug`、`:app:assembleRelease -Pbanread.allowUnsignedRelease=true` 均通过，裸 `:app:assembleRelease` 在 `:app:verifyReleaseSigningConfig` 按预期失败；模拟器 `banread-verify` 实测退出 `chapter_digests`（schema v5）、进书未开抽屉即见段落钉住 chip、Room 预读两枚绿点、`method_audit` 三分区各渲染一次且 `研究方法/识别局限/对照著作` `extraFields` 与 `[原文]`/`[补充]` 齐全、无桌面网关错误卡、置顶 Toast 与 SQLite `isPinned=1`、`存为笔记` 写入 `annotations`(`YELLOW`)、清单勾选持久化 `"checked":true`、`chapter_map` 过期提示条与 WebView 高度 460dp 上限、`历史对话 (2)` 仅含第 1 章线程并可切换/新开、SLATE_NIGHT 对比度正常且从 `PEEK` 下滑直接关闭抽屉（7 张截图留证 `artifacts/verify-banread/20261204T035635Z/`）。
+  - 实测（2026-12-04, round-2 ff8e624）：按独立审计修复图谱 PNG 导出（真实滚动容器 `shellEl`、CSS→物理像素换算、正向平铺、2s 超时与 Bitmap 回收、分享 chooser 异常兜底）、绿点缓存秒开与作用域隔离、切章/换线程取消在途追问、`estimateTokenCost` 竞态保护、桌面旁批完整 Markdown 与 `[B03]` 跳段、`PEEK` 后台与 32dp 上下文胶囊、`GLOSSARY.md` 标题；`node --check` 通过，`./gradlew :core-model:test testDebugUnitTest` 450 tests / 0 failed / 0 skipped（新增 `WebViewVizHostTest` 3 条导出几何用例与 `W24CompanionLoopTest` 4 条），`:app:lintDebug` 0 errors / 58 warnings，`:app:assembleDebug` 与 `-Pbanread.allowUnsignedRelease=true` 的 `:app:assembleRelease` 通过、裸 release 仍在 `:app:verifyReleaseSigningConfig` 按预期失败；模拟器 `banread-verify` 实测打开抽屉即自动加载已缓存 `chapter_map`（含过期快照提示条与 260 tokens，零 LLM 请求）、桌面同步旁批展示完整正文与可点击 `↗ B03` 胶囊并跳转到正文 B03 段（截图 `artifacts/verify-banread/20261204T102004Z/r2-01-green-dot-instant.png`、`r2-02-desktop-note-full.png`）。
 
 ---
 

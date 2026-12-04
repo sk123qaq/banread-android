@@ -108,7 +108,12 @@ internal object BlueprintAuditor {
         "method_audit" to listOf(
             "evidence_method" to "研究方法与证据来源",
             "identification_bias" to "因果识别与样本局限",
-            "evolution_boundary" to "后续演进与反例边界",
+            "evolution_boundary" to "后续学界演进与经典对照",
+        ),
+        "compare_context" to listOf(
+            "historiography" to "史观与归因对撞",
+            "blindspots" to "作者视角与史料盲区",
+            "world_anchors" to "同代世界史横向锚点",
         ),
         "sparring_dossier" to listOf(
             "debate" to "核心论战交锋",
@@ -298,7 +303,7 @@ internal object BlueprintAuditor {
                 summary = summary,
                 auditLog = logs,
                 sections = sections,
-                items = items,
+                items = if (sections.isEmpty()) items else emptyList(),
                 variant = if (requestedAction == "actor_incentives") "actor_incentives" else null,
                 action = if (requestedAction == "actor_incentives") requestedAction else null,
             )
@@ -1568,6 +1573,16 @@ internal object BlueprintAuditor {
             if (roleBadge.isNotEmpty()) extras["role_badge"] = roleBadge
             val stance = it.str("stance").trim()
             if (stance.isNotEmpty()) extras["stance"] = stance
+            val workRef = it.str("work_ref").trim().take(60)
+            if (workRef.isNotEmpty()) extras["work_ref"] = workRef
+            val methodType = it.str("method_type").trim().take(20)
+            if (methodType.isNotEmpty()) extras["method_type"] = methodType
+            val biasTag = it.str("bias_tag").trim().take(20)
+            if (biasTag.isNotEmpty()) extras["bias_tag"] = biasTag
+            val biasType = it.str("bias_type").trim().take(20)
+            if (biasType.isNotEmpty()) extras["bias_type"] = biasType
+            val eraRegion = it.str("era_region").trim().take(24)
+            if (eraRegion.isNotEmpty()) extras["era_region"] = eraRegion
             val rawSection = it.str("section").ifBlank { it.str("group") }.trim().take(24)
             val section = if (bp == "extension_checklist") normChecklistSection(rawSection) else rawSection
             if (section.isNotEmpty()) extras["section"] = section

@@ -15,7 +15,7 @@ Android companion reader client for `book-corpus`, structured as a 7-module deep
 
 Cross-module edges (public interfaces + :core-model only):
   :module-reader    ──> :module-library
-  :module-companion ──> :module-library, :module-ai, :module-sync
+  :module-companion ──> :module-library, :module-ai
   :module-sync      ──> :module-library, :module-reader
 
 All modules ──> :core-model (Pure JVM Kotlin domain models, interfaces, seams, ProfileRegistry)
@@ -27,7 +27,7 @@ All modules ──> :core-model (Pure JVM Kotlin domain models, interfaces, seam
 2. **Single-Writer Ownership**:
    - `LibraryVault` owns source ingestion, L1 blocks, `chapter_role`, `FootnoteLink`, and compiled XHTML assets.
    - `ReaderEngine` is the sole writer of local `ReadingCursor`.
-   - `SyncCoordinator` merges remote `DeviceProgressShard`s and coordinates monotonic `SpoilerWatermark` advancement via `ReaderEngine.raiseWatermarkFromRemote`.
+   - `SyncCoordinator` merges remote `DeviceProgressShard`s by per-device timestamp and `noteId`/tombstone union, surfacing remote movement through `RemoteCursorBanner` instead of moving the local cursor.
    - `CompanionEngine` is strictly read-only with respect to reading progress.
 3. **Real Seams Only ("Two adapters means a real seam")**:
    - `BookRendererPort` (`FoliateWebAdapter`, `PdfiumPageAdapter`, `FakeRendererAdapter`)
@@ -35,7 +35,7 @@ All modules ──> :core-model (Pure JVM Kotlin domain models, interfaces, seam
    - `SecretVaultPort` (`TinkKeystoreVaultAdapter`, `InMemorySecretVaultAdapter`)
    - `DesktopBridgePort` (`HttpDesktopGatewayAdapter`, `InMemoryDesktopGatewayAdapter`)
    - `StateSyncPort` (`WebDavShardAdapter`, `S3R2ShardAdapter`, `InMemoryStateSyncAdapter`)
-4. **No Local Fallback for Cross-Book Tools**: `compare_context` and `method_audit` require `DesktopBridgePort` (`cross_search = true`) and return `AppFailure.DesktopConnectionRequired` offline without consuming LLM tokens.
+4. **Knowledge Comparison Runs Locally**: `compare_context` and `method_audit` are declared `cross_search = false` in both `profiles.generated.json` copies (kept byte-identical), and each produces its three-section dossier from the chapter text plus the user's own BYOK model knowledge, with no desktop gateway and no `DesktopConnectionRequired` path.
 
 ## Domain Docs
 

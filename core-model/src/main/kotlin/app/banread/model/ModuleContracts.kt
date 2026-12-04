@@ -244,6 +244,7 @@ interface CompanionEngine {
         workId: WorkId,
         scope: ToolScope,
         question: String,
+        artifactContext: String? = null,
     ): Flow<CompanionEvent>
     fun askScannedRegion(
         workId: WorkId,
@@ -267,7 +268,71 @@ interface CompanionEngine {
         ordinal: ChapterOrdinal,
     ): List<CompanionBlockPin> = emptyList()
     suspend fun deleteWorkData(workId: WorkId) {}
+
+    suspend fun listCachedTools(workId: WorkId, scope: ToolScope): List<CachedToolSummary> = emptyList()
+
+    suspend fun setArtifactPinned(
+        workId: WorkId,
+        scope: ToolScope,
+        tool: ToolId,
+        pinned: Boolean,
+    ): Boolean = false
+
+    suspend fun updateCachedArtifact(
+        workId: WorkId,
+        scope: ToolScope,
+        tool: ToolId,
+        artifact: AuditedArtifact,
+    ): Boolean = false
+
+    suspend fun listDesktopNotes(
+        workId: WorkId,
+        ordinal: ChapterOrdinal? = null,
+    ): List<DesktopCompanionNote> = emptyList()
+
+    suspend fun listQaThreads(workId: WorkId, ordinal: ChapterOrdinal): List<CompanionQaThreadSummary> = emptyList()
+
+    suspend fun getQaThreadTurns(workId: WorkId, threadId: String): List<CompanionQaTurn> = emptyList()
+
+    suspend fun deleteQaThread(workId: WorkId, threadId: String) {}
 }
+
+data class CachedToolSummary(
+    val toolId: ToolId,
+    val scopeKey: String,
+    val isPinned: Boolean,
+    val isStale: Boolean,
+    val tokenCost: Long,
+    val updatedAtMs: Long,
+)
+
+data class DesktopCompanionNote(
+    val noteId: String,
+    val ordinal: ChapterOrdinal,
+    val scopeKey: String,
+    val toolId: ToolId,
+    val artifact: AuditedArtifact,
+    val isPinned: Boolean,
+    val createdAtMs: Long,
+)
+
+data class CompanionQaTurn(
+    val id: Long,
+    val threadId: String,
+    val scopeKey: String,
+    val turnIndex: Int,
+    val role: String,
+    val content: String,
+    val createdAtMs: Long,
+)
+
+data class CompanionQaThreadSummary(
+    val threadId: String,
+    val scopeKey: String,
+    val previewTitle: String,
+    val turnCount: Int,
+    val lastUpdatedAtMs: Long,
+)
 
 /** A tool result pinned under a paragraph, with the passage the result answered. */
 data class CompanionPinTool(
@@ -291,7 +356,6 @@ data class ProfileToolbox(
 sealed interface ToolScope {
     data class Selection(val anchor: ReadingAnchor, val selectedText: String) : ToolScope
     data class Chapter(val ordinal: ChapterOrdinal) : ToolScope
-    data object FullBook : ToolScope
 }
 
 data class CompanionRequest(
@@ -302,9 +366,18 @@ data class CompanionRequest(
 )
 
 sealed interface CompanionEvent {
-    data class CachedHit(val artifact: AuditedArtifact, val isStale: Boolean = false) : CompanionEvent
+    data class CachedHit(
+        val artifact: AuditedArtifact,
+        val isStale: Boolean = false,
+        val isPinned: Boolean = false,
+        val tokenCost: Long = 0L,
+    ) : CompanionEvent
     data class StreamingDelta(val delta: String, val isThinking: Boolean = false) : CompanionEvent
-    data class Done(val artifact: AuditedArtifact) : CompanionEvent
+    data class Done(
+        val artifact: AuditedArtifact,
+        val isPinned: Boolean = false,
+        val tokenCost: Long = 0L,
+    ) : CompanionEvent
     data class Failure(val error: AppFailure) : CompanionEvent
 }
 
@@ -465,10 +538,24 @@ data class LlmPromptRequest(
     }
 }
 
+data class TokenUsage(
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
+    val totalTokens: Long? = null,
+) {
+    val effectiveTotal: Long?
+        get() = totalTokens?.takeIf { it > 0L }
+            ?: if (inputTokens != null || outputTokens != null) {
+                ((inputTokens ?: 0L) + (outputTokens ?: 0L)).takeIf { it > 0L }
+            } else {
+                null
+            }
+}
+
 sealed interface LlmStreamEvent {
     data class ThinkingDelta(val delta: String) : LlmStreamEvent
     data class ContentDelta(val delta: String) : LlmStreamEvent
-    data class Completed(val fullText: String) : LlmStreamEvent
+    data class Completed(val fullText: String, val usage: TokenUsage? = null) : LlmStreamEvent
     data class Failed(val failure: AppFailure) : LlmStreamEvent
 }
 

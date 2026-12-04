@@ -3,14 +3,16 @@ package app.banread.companion.internal
 import android.content.Context
 import app.banread.model.AiRuntime
 import app.banread.model.AppFailure
-import app.banread.model.AppFailureException
 import app.banread.model.AuditedArtifact
 import app.banread.model.BlockId
+import app.banread.model.CachedToolSummary
 import app.banread.model.ChapterOrdinal
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
+import app.banread.model.CompanionQaThreadSummary
+import app.banread.model.CompanionQaTurn
 import app.banread.model.CompanionRequest
-import app.banread.model.CrossBookHit
+import app.banread.model.DesktopCompanionNote
 import app.banread.model.LibraryVault
 import app.banread.model.LlmPromptRequest
 import app.banread.model.LlmStreamEvent
@@ -44,14 +46,14 @@ internal class RoomCompanionEngine(
     private val libraryVault: LibraryVault,
     private val aiRuntime: AiRuntime,
     private val profileRegistry: ProfileRegistry,
-    private val syncCoordinator: SyncCoordinator?,
+    @Suppress("UNUSED_PARAMETER") syncCoordinator: SyncCoordinator? = null,
     private val db: CompanionDatabase,
     private val ownsDatabase: Boolean,
 ) : CompanionEngine, Closeable {
 
     private val dao = db.companionDao()
     private val qaAppendMutex = Mutex()
-    private val contextBuilder = ContextBuilder(libraryVault, dao)
+    private val contextBuilder = ContextBuilder(libraryVault)
     private val cacheImporter = DesktopCacheImporter(libraryVault, dao)
     private val json = Json {
         ignoreUnknownKeys = true
@@ -83,7 +85,7 @@ internal class RoomCompanionEngine(
 
     override fun runTool(request: CompanionRequest): Flow<CompanionEvent> = flow {
         val (profileId, subKind) = resolveWorkProfile(request.workId)
-        val effectiveToolId = resolveEffectiveToolId(request.tool, profileId)
+        val effectiveToolId = resolveEffectiveToolId(profileId, request.tool)
 
         val ctx = when (val outcome = contextBuilder.build(request.workId, request.scope)) {
             is ContextBuildOutcome.Unavailable -> {
@@ -117,7 +119,14 @@ internal class RoomCompanionEngine(
                 }.getOrNull()
                 if (artifact != null) {
                     val isStale = !isContentHashCompatible(exact.chapterContentSha256, ctx.chapterContentSha256)
-                    emit(CompanionEvent.CachedHit(artifact = artifact, isStale = isStale))
+                    emit(
+                        CompanionEvent.CachedHit(
+                            artifact = artifact,
+                            isStale = isStale,
+                            isPinned = exact.isPinned,
+                            tokenCost = exact.tokenCost,
+                        ),
+                    )
                     return@flow
                 }
                 evictedPinned = exact.isPinned
@@ -132,41 +141,12 @@ internal class RoomCompanionEngine(
             }
         }
 
-        val crossBookHits: List<CrossBookHit> = if (profileRegistry.isCrossSearchTool(request.tool)) {
-            val coord = syncCoordinator
-            if (coord == null) {
-                emit(CompanionEvent.Failure(AppFailure.DesktopConnectionRequired(request.tool.raw)))
-                return@flow
-            }
-            val queryText = listOf(ctx.workTitle, ctx.chapterTitle, ctx.selectedText.take(120))
-                .filter { it.isNotBlank() }
-                .joinToString(" ")
-            val passage = ctx.selectedText.ifBlank { ctx.contextText.take(240) }
-            val hitResult = coord.queryCrossBookHits(request.workId, queryText, passage)
-            if (hitResult.isFailure) {
-                val ex = hitResult.exceptionOrNull()
-                val failure = when (ex) {
-                    is AppFailureException -> when (ex.failure) {
-                        is AppFailure.DesktopConnectionRequired -> ex.failure
-                        else -> AppFailure.DesktopConnectionRequired(request.tool.raw)
-                    }
-                    else -> AppFailure.DesktopConnectionRequired(request.tool.raw)
-                }
-                emit(CompanionEvent.Failure(failure))
-                return@flow
-            }
-            hitResult.getOrDefault(emptyList())
-        } else {
-            emptyList()
-        }
-
         val builtPrompt = PromptCatalog.buildPrompt(
             toolId = ToolId(effectiveToolId),
             readProfileId = profileId,
             literatureSubKind = subKind,
             profileRegistry = profileRegistry,
             ctx = ctx,
-            crossBookHits = crossBookHits,
         )
 
         val llmRequest = LlmPromptRequest(
@@ -177,6 +157,7 @@ internal class RoomCompanionEngine(
         )
 
         var completedText: String? = null
+        var completedTokens: Long? = null
         var failed: AppFailure? = null
 
         aiRuntime.streamCompletion(llmRequest).collect { event ->
@@ -191,6 +172,7 @@ internal class RoomCompanionEngine(
                 }
                 is LlmStreamEvent.Completed -> {
                     completedText = event.fullText
+                    completedTokens = event.usage?.effectiveTotal
                 }
                 is LlmStreamEvent.Failed -> {
                     failed = event.failure
@@ -225,6 +207,7 @@ internal class RoomCompanionEngine(
         val serialized = json.encodeToString(AuditedArtifact.serializer(), artifact)
         val now = System.currentTimeMillis()
         val approxTokens = ceil((builtPrompt.systemPrompt.length + builtPrompt.userPrompt.length + rawResponse.length) * 1.1).toLong()
+        val tokenCost = completedTokens?.takeIf { it > 0L } ?: approxTokens
         val previousPin = evictedPinned || (dao.getExactResult(
             workId = request.workId.raw,
             scopeKey = scopeKey,
@@ -240,7 +223,7 @@ internal class RoomCompanionEngine(
                 promptVersion = PromptCatalog.PROMPT_VERSION,
                 chapterContentSha256 = ctx.chapterContentSha256,
                 artifactJson = serialized,
-                tokenCost = approxTokens,
+                tokenCost = tokenCost,
                 byteSize = serialized.toByteArray(Charsets.UTF_8).size.toLong(),
                 isPinned = previousPin,
                 createdAtMs = now,
@@ -248,7 +231,7 @@ internal class RoomCompanionEngine(
             ),
         )
 
-        emit(CompanionEvent.Done(artifact))
+        emit(CompanionEvent.Done(artifact = artifact, isPinned = previousPin, tokenCost = tokenCost))
     }
 
     override fun askFollowUp(
@@ -256,6 +239,7 @@ internal class RoomCompanionEngine(
         workId: WorkId,
         scope: ToolScope,
         question: String,
+        artifactContext: String?,
     ): Flow<CompanionEvent> = flow {
         val effectiveThreadId = threadId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val (profileId, subKind) = resolveWorkProfile(workId)
@@ -282,6 +266,13 @@ internal class RoomCompanionEngine(
             ""
         }
 
+        val attached = artifactContext?.trim()?.takeIf { it.isNotEmpty() }?.take(1500)
+        val attachedBlock = if (attached == null) {
+            ""
+        } else {
+            "\n\n【当前伴读产物上下文】\n$attached\n"
+        }
+
         val basePrompt = PromptCatalog.buildPrompt(
             toolId = ToolId("ask"),
             readProfileId = profileId,
@@ -290,7 +281,7 @@ internal class RoomCompanionEngine(
             ctx = ctx,
             question = question,
         )
-        val fullUserPrompt = basePrompt.userPrompt + historyText
+        val fullUserPrompt = basePrompt.userPrompt + attachedBlock + historyText
 
         var completedText: String? = null
         var failed: AppFailure? = null
@@ -429,12 +420,13 @@ internal class RoomCompanionEngine(
 
     override suspend fun estimateTokenCost(request: CompanionRequest): TokenEstimate {
         val (profileId, subKind) = resolveWorkProfile(request.workId)
+        val effectiveToolId = ToolId(resolveEffectiveToolId(profileId, request.tool))
         val builtPrompt = when (val outcome = contextBuilder.build(request.workId, request.scope)) {
             is ContextBuildOutcome.Unavailable -> {
                 return TokenEstimate(estimatedInputTokens = 0L, estimatedOutputTokens = 0L, withinContextWindow = false)
             }
             is ContextBuildOutcome.Ready -> PromptCatalog.buildPrompt(
-                toolId = request.tool,
+                toolId = effectiveToolId,
                 readProfileId = profileId,
                 literatureSubKind = subKind,
                 profileRegistry = profileRegistry,
@@ -444,12 +436,144 @@ internal class RoomCompanionEngine(
         val totalChars = builtPrompt.systemPrompt.length + builtPrompt.userPrompt.length
         val inputTokens = ceil(totalChars * 1.15).toLong()
         val outputTokens = if (builtPrompt.expectJson) 1_200L else 800L
-        val contextWindow = aiRuntime.listProviderProfiles().firstOrNull()?.capabilities?.contextWindow ?: 32_000
+        val providerProfiles = aiRuntime.listProviderProfiles()
+        val contextWindow = (
+            providerProfiles.firstOrNull { it.isDefaultCompanion }
+                ?: providerProfiles.firstOrNull()
+            )?.capabilities?.contextWindow ?: 32_000
         return TokenEstimate(
             estimatedInputTokens = inputTokens,
             estimatedOutputTokens = outputTokens,
             withinContextWindow = (inputTokens + outputTokens) <= contextWindow.toLong(),
         )
+    }
+
+    override suspend fun listCachedTools(workId: WorkId, scope: ToolScope): List<CachedToolSummary> =
+        withContext(Dispatchers.IO) {
+            val scopeKey = scopeKeyFor(scope)
+            val currentHash = currentChapterHash(workId, ordinalOf(scope))
+            dao.listResultsForScope(workId.raw, scopeKey, PromptCatalog.PROMPT_VERSION).map { row ->
+                CachedToolSummary(
+                    toolId = ToolId(row.toolId),
+                    scopeKey = row.scopeKey,
+                    isPinned = row.isPinned,
+                    isStale = currentHash != null && !isContentHashCompatible(row.chapterContentSha256, currentHash),
+                    tokenCost = row.tokenCost,
+                    updatedAtMs = row.lastAccessedAtMs,
+                )
+            }
+        }
+
+    override suspend fun setArtifactPinned(
+        workId: WorkId,
+        scope: ToolScope,
+        tool: ToolId,
+        pinned: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val effectiveToolId = resolveEffectiveToolId(workId, tool)
+        dao.updateResultPinned(
+            workId = workId.raw,
+            scopeKey = scopeKeyFor(scope),
+            toolId = effectiveToolId,
+            promptVersion = PromptCatalog.PROMPT_VERSION,
+            isPinned = pinned,
+        ) > 0
+    }
+
+    override suspend fun updateCachedArtifact(
+        workId: WorkId,
+        scope: ToolScope,
+        tool: ToolId,
+        artifact: AuditedArtifact,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val effectiveToolId = resolveEffectiveToolId(workId, tool)
+        val serialized = json.encodeToString(AuditedArtifact.serializer(), artifact)
+        dao.updateResultArtifactJson(
+            workId = workId.raw,
+            scopeKey = scopeKeyFor(scope),
+            toolId = effectiveToolId,
+            promptVersion = PromptCatalog.PROMPT_VERSION,
+            artifactJson = serialized,
+            byteSize = serialized.toByteArray(Charsets.UTF_8).size.toLong(),
+            lastAccessedAtMs = System.currentTimeMillis(),
+        ) > 0
+    }
+
+    override suspend fun listDesktopNotes(
+        workId: WorkId,
+        ordinal: ChapterOrdinal?,
+    ): List<DesktopCompanionNote> = withContext(Dispatchers.IO) {
+        val prefix = ordinal?.let { "note:${it.twoDigit()}:" } ?: NOTE_SCOPE_PREFIX
+        val prefixEnd = prefixRangeEnd(prefix)
+        dao.listResultsByScopePrefix(workId.raw, prefix, prefixEnd).mapNotNull { row ->
+            val ordinalRaw = row.scopeKey.removePrefix(NOTE_SCOPE_PREFIX).substringBefore(':')
+            val noteOrdinal = ordinalRaw.toIntOrNull() ?: return@mapNotNull null
+            val noteId = row.scopeKey.substringAfterLast(':').takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val artifact = runCatching {
+                json.decodeFromString(AuditedArtifact.serializer(), row.artifactJson)
+            }.getOrNull() ?: return@mapNotNull null
+            DesktopCompanionNote(
+                noteId = noteId,
+                ordinal = ChapterOrdinal(noteOrdinal),
+                scopeKey = row.scopeKey,
+                toolId = ToolId(row.toolId),
+                artifact = artifact,
+                isPinned = row.isPinned,
+                createdAtMs = row.createdAtMs,
+            )
+        }
+    }
+
+    override suspend fun listQaThreads(
+        workId: WorkId,
+        ordinal: ChapterOrdinal,
+    ): List<CompanionQaThreadSummary> = withContext(Dispatchers.IO) {
+        val prefix = "selection:${ordinal.twoDigit()}:"
+        val turns = dao.listQaTurnsForChapter(
+            workId = workId.raw,
+            chapterScopeKey = "chapter:${ordinal.twoDigit()}",
+            selectionPrefix = prefix,
+            selectionPrefixEnd = prefixRangeEnd(prefix),
+        )
+        turns.groupBy { it.threadId }
+            .map { (threadId, threadTurns) ->
+                val ordered = threadTurns.sortedBy { it.turnIndex }
+                val firstQuestion = ordered.firstOrNull { it.role == "user" }?.content
+                    ?: ordered.firstOrNull()?.content.orEmpty()
+                CompanionQaThreadSummary(
+                    threadId = threadId,
+                    scopeKey = ordered.firstOrNull()?.scopeKey.orEmpty(),
+                    previewTitle = firstQuestion.replace('\n', ' ').trim().take(40),
+                    turnCount = ordered.size,
+                    lastUpdatedAtMs = ordered.maxOfOrNull { it.createdAtMs } ?: 0L,
+                )
+            }
+            .sortedByDescending { it.lastUpdatedAtMs }
+    }
+
+    override suspend fun getQaThreadTurns(
+        workId: WorkId,
+        threadId: String,
+    ): List<CompanionQaTurn> = withContext(Dispatchers.IO) {
+        dao.getQaTurns(workId.raw, threadId)
+            .sortedBy { it.turnIndex }
+            .map { turn ->
+                CompanionQaTurn(
+                    id = turn.id,
+                    threadId = turn.threadId,
+                    scopeKey = turn.scopeKey,
+                    turnIndex = turn.turnIndex,
+                    role = turn.role,
+                    content = turn.content,
+                    createdAtMs = turn.createdAtMs,
+                )
+            }
+    }
+
+    override suspend fun deleteQaThread(workId: WorkId, threadId: String) {
+        withContext(Dispatchers.IO) {
+            dao.deleteQaThread(workId.raw, threadId)
+        }
     }
 
     override suspend fun importDesktopPrecomputedCache(workId: WorkId, bundleCacheDir: String) {
@@ -586,7 +710,7 @@ internal class RoomCompanionEngine(
         }
     }
 
-    private fun resolveEffectiveToolId(tool: ToolId, profileId: ReadProfileId): String {
+    private fun resolveEffectiveToolId(profileId: ReadProfileId, tool: ToolId): String {
         val raw = tool.raw.trim().lowercase()
         return if (raw == "diagram") {
             profileRegistry.profileById(profileId).blueprints.firstOrNull()?.blueprint ?: "argument_map"
@@ -595,12 +719,31 @@ internal class RoomCompanionEngine(
         }
     }
 
+    private suspend fun resolveEffectiveToolId(workId: WorkId, tool: ToolId): String {
+        val (profileId, _) = resolveWorkProfile(workId)
+        return resolveEffectiveToolId(profileId, tool)
+    }
+
+    private fun ordinalOf(scope: ToolScope): ChapterOrdinal = when (scope) {
+        is ToolScope.Selection -> scope.anchor.ordinal
+        is ToolScope.Chapter -> scope.ordinal
+    }
+
+    private suspend fun currentChapterHash(workId: WorkId, ordinal: ChapterOrdinal): String? =
+        when (val outcome = contextBuilder.build(workId, ToolScope.Chapter(ordinal))) {
+            is ContextBuildOutcome.Ready -> outcome.context.chapterContentSha256
+            is ContextBuildOutcome.Unavailable -> null
+        }
+
+    private fun prefixRangeEnd(prefix: String): String =
+        prefix.dropLast(1) + (prefix.last() + 1)
+
     override suspend fun listPinnedBlocks(
         workId: WorkId,
         ordinal: ChapterOrdinal,
     ): List<app.banread.model.CompanionBlockPin> = withContext(Dispatchers.IO) {
         val prefix = "selection:${ordinal.twoDigit()}:"
-        val prefixEnd = prefix.dropLast(1) + (prefix.last() + 1)
+        val prefixEnd = prefixRangeEnd(prefix)
         val toolsByBlock = linkedMapOf<String, LinkedHashMap<ToolId, String>>()
         val qaCountByBlock = linkedMapOf<String, Int>()
         val blockPattern = Regex("^B\\d+$")
@@ -647,7 +790,6 @@ internal class RoomCompanionEngine(
             "selection:${scope.anchor.ordinal.twoDigit()}:$blk:$textHash12"
         }
         is ToolScope.Chapter -> "chapter:${scope.ordinal.twoDigit()}"
-        ToolScope.FullBook -> "full_book"
     }
 
     private fun isContentHashCompatible(cachedHash: String, currentHash: String): Boolean {
@@ -656,11 +798,13 @@ internal class RoomCompanionEngine(
     }
 
     companion object {
+        private const val NOTE_SCOPE_PREFIX = "note:"
+
         fun create(
             libraryVault: LibraryVault,
             aiRuntime: AiRuntime,
             profileRegistry: ProfileRegistry,
-            syncCoordinator: SyncCoordinator?,
+            @Suppress("UNUSED_PARAMETER") syncCoordinator: SyncCoordinator? = null,
             context: Context,
             filesRoot: File,
             allowInMemoryDb: Boolean,
@@ -671,7 +815,6 @@ internal class RoomCompanionEngine(
                 libraryVault = libraryVault,
                 aiRuntime = aiRuntime,
                 profileRegistry = profileRegistry,
-                syncCoordinator = syncCoordinator,
                 db = db,
                 ownsDatabase = allowInMemoryDb,
             )

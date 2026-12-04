@@ -1,6 +1,5 @@
 package app.banread.companion.internal
 
-import app.banread.model.CrossBookHit
 import app.banread.model.ReadProfileId
 import app.banread.model.ToolId
 import app.banread.model.registry.ProfileRegistry
@@ -245,8 +244,10 @@ internal object PromptCatalog {
         "compare_context" to ExtensionPromptSpec(
             blueprint = "extension_dossier",
             title = "多史家视角对照",
-            guidance = "结合跨书检索参考片段，输出三分区共 6–9 条，严禁编造虚构引文。",
-            instruction = "输出严格 JSON：{\"blueprint\":\"extension_dossier\",\"caption\":\"≤18字史学对照题\",\"reading_note\":\"≤40字史料视角提醒\",\"summary\":\"2句多视角摘要\",\"sections\":[{\"id\":\"historiography\",\"title\":\"史观与归因对撞\",\"items\":[{\"stance\":\"学派\",\"title\":\"≤18字核心论断\",\"body\":\"≤70字说法与局限\",\"blocks\":[\"B01\"],\"source\":\"原文\"}]},{\"id\":\"blindspots\",\"title\":\"作者视角与史料盲区\",\"items\":[{\"title\":\"≤18字盲区\",\"body\":\"≤70字说明\",\"blocks\":[\"B01\"],\"source\":\"原文|补充\"}]},{\"id\":\"world_anchors\",\"title\":\"同代世界史横向锚点\",\"items\":[{\"title\":\"≤20字年份与坐标\",\"body\":\"≤70字对照意义\",\"blocks\":[\"B01\"],\"source\":\"补充\"}]}]}",
+            guidance = "纯本机知识对照，按 historiography / blindspots / world_anchors 三区输出 6–9 条。" +
+                "「原文」只引用本章正文实际论述并标注真实块号；「补充」使用你自己的学术知识（外部经典著作、史学派别、世界史坐标）。" +
+                "严禁杜撰外部书籍的具体页码，严禁伪造逐字原话。",
+            instruction = "输出严格 JSON：{\"blueprint\":\"extension_dossier\",\"caption\":\"≤18字史学对照题\",\"reading_note\":\"≤40字史料视角提醒\",\"summary\":\"2句多视角摘要\",\"sections\":[{\"id\":\"historiography\",\"title\":\"史观与归因对撞\",\"items\":[{\"stance\":\"≤10字学派或立场\",\"work_ref\":\"对照著作或史家（仅书名/人名，不带页码）\",\"title\":\"≤18字核心论断\",\"body\":\"≤70字说法与局限\",\"blocks\":[\"B01\"],\"source\":\"原文|补充\"}]},{\"id\":\"blindspots\",\"title\":\"作者视角与史料盲区\",\"items\":[{\"bias_type\":\"≤8字盲区类型\",\"title\":\"≤18字盲区\",\"body\":\"≤70字说明\",\"blocks\":[\"B01\"],\"source\":\"原文|补充\"}]},{\"id\":\"world_anchors\",\"title\":\"同代世界史横向锚点\",\"items\":[{\"era_region\":\"≤12字时空坐标\",\"title\":\"≤20字对照事件\",\"body\":\"≤70字对照意义\",\"blocks\":[\"B01\"],\"source\":\"补充\"}]}]}",
         ),
         "concept_glossary" to ExtensionPromptSpec(
             blueprint = "extension_glossary",
@@ -275,8 +276,10 @@ internal object PromptCatalog {
         "method_audit" to ExtensionPromptSpec(
             blueprint = "extension_dossier",
             title = "方法与样本局限",
-            guidance = "结合跨书检索参考片段，按 evidence_method / identification_bias / evolution_boundary 三区输出 6–8 条。",
-            instruction = "输出严格 JSON：{\"blueprint\":\"extension_dossier\",\"caption\":\"≤18字方法与局限\",\"reading_note\":\"≤30字本章专属方法提醒\",\"summary\":\"2句方法论综述\",\"items\":[{\"section\":\"evidence_method|identification_bias|evolution_boundary\",\"title\":\"≤20字维度\",\"body\":\"≤70字分析\",\"blocks\":[\"B01\"],\"source\":\"原文|补充\"}]}",
+            guidance = "纯本机知识对照，按 evidence_method / identification_bias / evolution_boundary 三区输出 6–8 条。" +
+                "「原文」只引用本章正文实际论述并标注真实块号；「补充」使用你自己的学术知识（研究方法谱系、经典研究、后续学界演进）。" +
+                "严禁杜撰外部书籍的具体页码，严禁伪造逐字原话。",
+            instruction = "输出严格 JSON：{\"blueprint\":\"extension_dossier\",\"caption\":\"≤18字方法与局限\",\"reading_note\":\"≤30字本章专属方法提醒\",\"summary\":\"2句方法论综述\",\"items\":[{\"section\":\"evidence_method|identification_bias|evolution_boundary\",\"method_type\":\"≤10字研究方法\",\"bias_tag\":\"≤10字识别局限\",\"work_ref\":\"对照研究或著作（仅名称，不带页码）\",\"title\":\"≤20字维度\",\"body\":\"≤70字分析\",\"blocks\":[\"B01\"],\"source\":\"原文|补充\"}]}",
         ),
         "actor_incentives" to ExtensionPromptSpec(
             blueprint = "extension_dossier",
@@ -307,7 +310,6 @@ internal object PromptCatalog {
         profileRegistry: ProfileRegistry,
         ctx: BuiltCompanionContext,
         question: String = "",
-        crossBookHits: List<CrossBookHit> = emptyList(),
     ): BuiltPrompt {
         val rawTool = toolId.raw.trim().lowercase()
         val readType = readProfileId.raw
@@ -342,17 +344,6 @@ internal object PromptCatalog {
             }
         }
 
-        val crossHitsBlock = if (crossBookHits.isNotEmpty()) {
-            buildString {
-                append("\n\n【书库跨书检索参考片段（属 [补充] 参照，严禁冒充本书原文）】\n")
-                crossBookHits.take(8).forEachIndexed { idx, hit ->
-                    append("${idx + 1}. 《${hit.title}》（${hit.bestPath}:${hit.bestLine}，相关度=${hit.relevance}）：${hit.snippet}\n")
-                }
-            }
-        } else {
-            ""
-        }
-
         if (effectiveAction == "chapter_map") {
             val system = buildString {
                 append("你是阅读伴读专家，负责提炼全章知识地图（节拍分节、核心单元与术语表）。\n")
@@ -364,7 +355,7 @@ internal object PromptCatalog {
                         "\"terms\":[{\"term\":\"术语名\",\"definition\":\"≤60字界定\",\"blocks\":[\"B01\"],\"source\":\"原文\"}]}}",
                 )
             }
-            val user = buildUserBlock(ctx, question = question, crossHitsBlock = crossHitsBlock)
+            val user = buildUserBlock(ctx, question = question)
             return BuiltPrompt(system, user, expectJson = true, effectiveAction = effectiveAction, effectiveBlueprint = effectiveBlueprint)
         }
 
@@ -373,7 +364,6 @@ internal object PromptCatalog {
             val schemaHint = if (isLitSpatial) LITERATURE_SPATIAL_SCHEMA_HINT else BLUEPRINT_SCHEMA_HINTS[effectiveBlueprint] ?: BLUEPRINT_SCHEMA_HINTS.getValue("argument_map")
             val scopeHint = when (ctx.scopeKind) {
                 CompanionScopeKind.CHAPTER -> "当前作用范围：整章全局（涵盖 ${ctx.coveredBlocks} 个正文段落${if (ctx.sampled) "，长章已连续场景窗口抽样覆盖" else ""}）。每个节点 blocks 必须引用真实块号。"
-                CompanionScopeKind.FULL_BOOK -> "当前作用范围：全书全局（${ctx.chapterTitle}）。"
                 else -> "当前作用范围：读者选中的段落（${ctx.blockIds.joinToString(", ") { it.value }.ifBlank { "局部" }}）。"
             }
             val extraLines = buildList {
@@ -397,7 +387,7 @@ internal object PromptCatalog {
                 append("4. 每个节点或要点都必须填写来源于本段实际编号的 blocks 数组（例如 [\"B02\"]），并注明 source（\"原文\" 或 \"补充\"）；summary 勿复读 reading_note。\n")
                 append("请按以下 JSON 槽位输出：{$schemaHint}")
             }
-            val user = buildUserBlock(ctx, question = question, crossHitsBlock = crossHitsBlock)
+            val user = buildUserBlock(ctx, question = question)
             return BuiltPrompt(system, user, expectJson = true, effectiveAction = effectiveAction, effectiveBlueprint = effectiveBlueprint)
         }
 
@@ -406,7 +396,6 @@ internal object PromptCatalog {
             val subHint = literatureSubKind?.takeIf { it.isNotBlank() }?.let { "（文学子类侧重点：$it）" }.orEmpty()
             val scopeHint = when (ctx.scopeKind) {
                 CompanionScopeKind.CHAPTER -> "作用范围：整章全局（涵盖 ${ctx.coveredBlocks} 个正文段落${if (ctx.sampled) "，已连续场景窗口覆盖" else ""}）。"
-                CompanionScopeKind.FULL_BOOK -> "作用范围：全书全局（${ctx.chapterTitle}）。"
                 else -> "作用范围：读者选中的段落（${ctx.blockIds.joinToString(", ") { it.value }.ifBlank { "局部" }}）。"
             }
             val system = buildString {
@@ -416,7 +405,7 @@ internal object PromptCatalog {
                 append("严格区分 [原文] 与 [补充]（source 为 \"补充\" 时 body 开头禁止写\"补充对照：\"或\"补充：\"），严禁输出坐标或样式，只输出一个严格 JSON 对象（不要围栏）：\n")
                 append(spec.instruction)
             }
-            val user = buildUserBlock(ctx, question = question, crossHitsBlock = crossHitsBlock)
+            val user = buildUserBlock(ctx, question = question)
             return BuiltPrompt(system, user, expectJson = true, effectiveAction = effectiveAction, effectiveBlueprint = spec.blueprint)
         }
 
@@ -437,22 +426,20 @@ internal object PromptCatalog {
                 "你是随身伴读助手。紧扣读者选中的原文与上下文回答问题。引用书中事实标 `[原文]`，书外推理补充标 `[补充]`。"
         }
         val system = actionSystem
-        val user = buildUserBlock(ctx, question = question, crossHitsBlock = crossHitsBlock)
+        val user = buildUserBlock(ctx, question = question)
         return BuiltPrompt(system, user, expectJson = false, effectiveAction = effectiveAction, effectiveBlueprint = "markdown_read_card")
     }
 
     private fun buildUserBlock(
         ctx: BuiltCompanionContext,
         question: String,
-        crossHitsBlock: String,
     ): String = buildString {
         val scopeDesc = when (ctx.scopeKind) {
             CompanionScopeKind.CHAPTER -> "全章全局"
-            CompanionScopeKind.FULL_BOOK -> "全书全局"
             else -> ctx.blockIds.joinToString(", ") { it.value }.ifBlank { "局部选段" }
         }
         append("《${ctx.workTitle}》· ${ctx.chapterTitle}（范围：$scopeDesc）\n")
-        if (ctx.scopeKind == CompanionScopeKind.CHAPTER || ctx.scopeKind == CompanionScopeKind.FULL_BOOK) {
+        if (ctx.scopeKind == CompanionScopeKind.CHAPTER) {
             append("\n全书/全章正文骨架（带真实块号）：\n")
             append(ctx.contextText.ifBlank { ctx.selectedText })
         } else {
@@ -464,9 +451,6 @@ internal object PromptCatalog {
             } else {
                 append("\n请针对当前所选内容进行分析。")
             }
-        }
-        if (crossHitsBlock.isNotBlank()) {
-            append(crossHitsBlock)
         }
         if (question.isNotBlank()) {
             append("\n\n读者追问：").append(question)

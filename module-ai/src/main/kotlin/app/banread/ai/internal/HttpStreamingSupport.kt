@@ -5,6 +5,7 @@ import app.banread.model.AppFailureException
 import app.banread.model.EndpointUrlPolicy
 import app.banread.model.LlmPromptRequest
 import app.banread.model.LlmStreamEvent
+import app.banread.model.TokenUsage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -75,6 +76,27 @@ internal object Redactor {
         out = skPattern.replace(out, "[REDACTED]")
         out = aizaPattern.replace(out, "[REDACTED]")
         return out
+    }
+}
+
+/** Accumulates provider-reported token usage across the events of one stream attempt. */
+internal class UsageAccumulator {
+    private var inputTokens: Long? = null
+    private var outputTokens: Long? = null
+    private var totalTokens: Long? = null
+
+    @Synchronized
+    fun record(usage: TokenUsage?) {
+        if (usage == null) return
+        if (usage.inputTokens != null) inputTokens = usage.inputTokens
+        if (usage.outputTokens != null) outputTokens = usage.outputTokens
+        if (usage.totalTokens != null) totalTokens = usage.totalTokens
+    }
+
+    @Synchronized
+    fun snapshot(): TokenUsage? {
+        if (inputTokens == null && outputTokens == null && totalTokens == null) return null
+        return TokenUsage(inputTokens = inputTokens, outputTokens = outputTokens, totalTokens = totalTokens)
     }
 }
 
@@ -163,6 +185,7 @@ internal object HttpStreamingSupport {
             fullContent: StringBuilder,
             emit: (LlmStreamEvent) -> Unit,
             markCompleted: () -> Unit,
+            recordUsage: (TokenUsage) -> Unit,
         ) -> Unit,
     ): Flow<LlmStreamEvent> = flow {
         val factory = EventSources.createFactory(client)
@@ -182,6 +205,7 @@ internal object HttpStreamingSupport {
                 val completed = AtomicBoolean(false)
                 val cancelled = AtomicBoolean(false)
                 val fullContent = StringBuilder()
+                val usageAccumulator = UsageAccumulator()
                 val sourceRef = AtomicReference<EventSource?>(null)
 
                 val listener = object : EventSourceListener() {
@@ -210,11 +234,12 @@ internal object HttpStreamingSupport {
                                 },
                                 {
                                     if (completed.compareAndSet(false, true)) {
-                                        trySend(LlmStreamEvent.Completed(fullContent.toString()))
+                                        trySend(LlmStreamEvent.Completed(fullContent.toString(), usageAccumulator.snapshot()))
                                     }
                                     eventSource.cancel()
                                     close()
                                 },
+                                { usage -> usageAccumulator.record(usage) },
                             )
                             if (completed.get()) {
                                 eventSource.cancel()
@@ -239,7 +264,7 @@ internal object HttpStreamingSupport {
 
                     override fun onClosed(eventSource: EventSource) {
                         if (!cancelled.get() && completed.compareAndSet(false, true)) {
-                            trySend(LlmStreamEvent.Completed(fullContent.toString()))
+                            trySend(LlmStreamEvent.Completed(fullContent.toString(), usageAccumulator.snapshot()))
                         }
                         close()
                     }
@@ -334,6 +359,7 @@ internal object HttpStreamingSupport {
             fullContent: StringBuilder,
             emit: (LlmStreamEvent) -> Unit,
             markCompleted: () -> Unit,
+            recordUsage: (TokenUsage) -> Unit,
         ) -> Unit,
     ): Flow<LlmStreamEvent> = flow {
         var attempt = 0
@@ -349,6 +375,7 @@ internal object HttpStreamingSupport {
             var failedEvent: LlmStreamEvent.Failed? = null
             var completed = false
             val fullContent = StringBuilder()
+            val usageAccumulator = UsageAccumulator()
 
             try {
                 coroutineScope {
@@ -382,7 +409,7 @@ internal object HttpStreamingSupport {
 
                         val source = resp.body?.source()
                         if (source == null) {
-                            emit(LlmStreamEvent.Completed(""))
+                            emit(LlmStreamEvent.Completed(fullContent.toString(), usageAccumulator.snapshot()))
                             completed = true
                             return@coroutineScope
                         }
@@ -394,7 +421,13 @@ internal object HttpStreamingSupport {
                                 line,
                                 fullContent,
                                 { ev -> pending += if (ev is LlmStreamEvent.Failed) redactFailedEvent(ev, apiKey) else ev },
-                                { completed = true },
+                                {
+                                    if (!completed) {
+                                        completed = true
+                                        pending += LlmStreamEvent.Completed(fullContent.toString(), usageAccumulator.snapshot())
+                                    }
+                                },
+                                { usage -> usageAccumulator.record(usage) },
                             )
                             for (ev in pending) {
                                 if (ev is LlmStreamEvent.ThinkingDelta || ev is LlmStreamEvent.ContentDelta) {
@@ -407,7 +440,7 @@ internal object HttpStreamingSupport {
                             }
                         }
                         if (!completed && isActive) {
-                            emit(LlmStreamEvent.Completed(fullContent.toString()))
+                            emit(LlmStreamEvent.Completed(fullContent.toString(), usageAccumulator.snapshot()))
                             completed = true
                         }
                     }

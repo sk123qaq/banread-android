@@ -457,9 +457,9 @@ class CompanionConcurrencyTest {
             ToolScope.Selection(anchorB, "去"),
             ToolId("explain"),
         )
-        val fullBook = CompanionTaskKey.of(workId, ToolScope.FullBook, ToolId("explain"))
+        val chapterThree = CompanionTaskKey.of(workId, ToolScope.Chapter(ChapterOrdinal(3)), ToolId("explain"))
 
-        assertEquals(5, setOf(chapterOne, chapterTwo, selectionA, selectionB, fullBook).size)
+        assertEquals(5, setOf(chapterOne, chapterTwo, selectionA, selectionB, chapterThree).size)
         assertTrue(selectionA.scopeKey != selectionB.scopeKey)
     }
 
@@ -550,6 +550,7 @@ internal class GatedCompanionEngine(
 
     val runToolRequests = mutableListOf<CompanionRequest>()
     val askQuestions = mutableListOf<String>()
+    val askContexts = mutableListOf<String?>()
     val failTools = mutableSetOf<String>()
     val throwTools = mutableSetOf<String>()
     val silentTools = mutableSetOf<String>()
@@ -601,7 +602,9 @@ internal class GatedCompanionEngine(
         workId: WorkId,
         scope: ToolScope,
         question: String,
+        artifactContext: String?,
     ): Flow<CompanionEvent> = flow {
+        askContexts += artifactContext
         throwOnAsk?.let { throw it }
         askQuestions += question
         llmTokenCalls++

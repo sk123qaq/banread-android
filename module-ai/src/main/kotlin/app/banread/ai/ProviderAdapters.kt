@@ -13,6 +13,7 @@ import app.banread.model.LlmProviderPort
 import app.banread.model.LlmStreamEvent
 import app.banread.model.ProviderCapabilities
 import app.banread.model.ProviderKind
+import app.banread.model.TokenUsage
 import app.banread.model.ThinkingLevel
 import app.banread.model.resolveModelsEndpoint
 import kotlinx.coroutines.flow.Flow
@@ -91,10 +92,10 @@ class OpenAiCompatAdapter(
             retryDelayBaseMs = retryDelayBaseMs,
             buildRequest = {
                 val model = resolveEffectiveModel(defaultModelId)
-                val bodyJson = buildPayloadJson(model, payload)
+                val bodyJson = buildPayloadJson(model, payload, url)
                 buildHttpRequest(url, apiKey, payload, model, bodyJson)
             },
-            onSseEvent = { _, data, fullContent, emit, markCompleted ->
+            onSseEvent = { _, data, fullContent, emit, markCompleted, recordUsage ->
                 val trimmed = data.trim()
                 if (trimmed == "[DONE]") {
                     markCompleted()
@@ -124,6 +125,7 @@ class OpenAiCompatAdapter(
                     )
                     return@streamSseWithRetry
                 }
+                openAiUsage(root["usage"] as? JsonObject)?.let(recordUsage)
                 val choices = root["choices"] as? JsonArray ?: return@streamSseWithRetry
                 val first = choices.firstOrNull() as? JsonObject ?: return@streamSseWithRetry
                 val delta = first["delta"] as? JsonObject
@@ -137,10 +139,6 @@ class OpenAiCompatAdapter(
                         fullContent.append(content)
                         emit(LlmStreamEvent.ContentDelta(content))
                     }
-                }
-                val finishReason = first.stringOrNull("finish_reason")
-                if (!finishReason.isNullOrBlank()) {
-                    markCompleted()
                 }
             },
         )
@@ -189,9 +187,17 @@ class OpenAiCompatAdapter(
         }
     }
 
-    private fun buildPayloadJson(model: String, payload: LlmPromptRequest): JsonObject = buildJsonObject {
+    private fun buildPayloadJson(model: String, payload: LlmPromptRequest, url: String): JsonObject = buildJsonObject {
         put("model", model)
         put("stream", true)
+        if (supportsStreamUsageOption(url)) {
+            put(
+                "stream_options",
+                buildJsonObject {
+                    put("include_usage", true)
+                },
+            )
+        }
         put(
             "messages",
             buildJsonArray {
@@ -258,6 +264,29 @@ class OpenAiCompatAdapter(
             put("reasoning_effort", reasoningEffort)
         }
     }
+}
+
+private val STREAM_USAGE_HOSTS = setOf(
+    "api.openai.com",
+    "api.deepseek.com",
+    "openrouter.ai",
+    "api.siliconflow.cn",
+    "dashscope.aliyuncs.com",
+    "generativelanguage.googleapis.com",
+)
+
+private fun supportsStreamUsageOption(url: String): Boolean {
+    val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: return false
+    return host in STREAM_USAGE_HOSTS
+}
+
+internal fun openAiUsage(usage: JsonObject?): TokenUsage? {
+    if (usage == null) return null
+    val input = usage.longOrNull("prompt_tokens") ?: usage.longOrNull("input_tokens")
+    val output = usage.longOrNull("completion_tokens") ?: usage.longOrNull("output_tokens")
+    val total = usage.longOrNull("total_tokens")
+    if (input == null && output == null && total == null) return null
+    return TokenUsage(inputTokens = input, outputTokens = output, totalTokens = total)
 }
 
 class GeminiAdapter(
@@ -334,7 +363,7 @@ class GeminiAdapter(
                     .post(HttpStreamingSupport.jsonBody(bodyJson.toString()))
                     .build()
             },
-            onSseEvent = { _, data, fullContent, emit, markCompleted ->
+            onSseEvent = { _, data, fullContent, emit, markCompleted, recordUsage ->
                 val trimmed = data.trim()
                 if (trimmed == "[DONE]") {
                     markCompleted()
@@ -342,6 +371,7 @@ class GeminiAdapter(
                 }
                 if (trimmed.isEmpty()) return@streamSseWithRetry
                 val root = HttpStreamingSupport.jsonParser.parseToJsonElement(trimmed).jsonObject
+                geminiUsage(root["usageMetadata"] as? JsonObject)?.let(recordUsage)
                 val errorObj = root["error"] as? JsonObject
                 if (errorObj != null) {
                     val msg = errorObj["message"]?.jsonPrimitive?.contentOrNull ?: errorObj.toString()
@@ -461,6 +491,21 @@ class GeminiAdapter(
     }
 }
 
+internal fun geminiUsage(metadata: JsonObject?): TokenUsage? {
+    if (metadata == null) return null
+    val prompt = metadata.longOrNull("promptTokenCount")
+    val candidates = metadata.longOrNull("candidatesTokenCount")
+    val thoughts = metadata.longOrNull("thoughtsTokenCount")
+    val total = metadata.longOrNull("totalTokenCount")
+    val output = if (candidates != null || thoughts != null) {
+        (candidates ?: 0L) + (thoughts ?: 0L)
+    } else {
+        null
+    }
+    if (prompt == null && output == null && total == null) return null
+    return TokenUsage(inputTokens = prompt, outputTokens = output, totalTokens = total)
+}
+
 class AnthropicAdapter(
     private val defaultModelId: String = "claude-sonnet-4-20250514",
     override val capabilities: ProviderCapabilities = ProviderCapabilities(
@@ -524,12 +569,19 @@ class AnthropicAdapter(
                     .post(HttpStreamingSupport.jsonBody(bodyJson.toString()))
                     .build()
             },
-            onSseEvent = { eventType, data, fullContent, emit, markCompleted ->
+            onSseEvent = { eventType, data, fullContent, emit, markCompleted, recordUsage ->
                 val trimmed = data.trim()
                 if (trimmed.isEmpty()) return@streamSseWithRetry
                 val root = HttpStreamingSupport.jsonParser.parseToJsonElement(trimmed).jsonObject
                 val type = root.stringOrNull("type") ?: eventType.orEmpty()
                 when (type) {
+                    "message_start" -> {
+                        val message = root["message"] as? JsonObject
+                        anthropicUsage(message?.get("usage") as? JsonObject)?.let(recordUsage)
+                    }
+                    "message_delta" -> {
+                        anthropicUsage(root["usage"] as? JsonObject)?.let(recordUsage)
+                    }
                     "content_block_delta" -> {
                         val delta = root["delta"] as? JsonObject ?: return@streamSseWithRetry
                         when (delta.stringOrNull("type")) {
@@ -637,6 +689,21 @@ class AnthropicAdapter(
     }
 }
 
+internal fun anthropicUsage(usage: JsonObject?): TokenUsage? {
+    if (usage == null) return null
+    val input = usage.longOrNull("input_tokens")
+    val cacheCreation = usage.longOrNull("cache_creation_input_tokens")
+    val cacheRead = usage.longOrNull("cache_read_input_tokens")
+    val output = usage.longOrNull("output_tokens")
+    val effectiveInput = if (input != null || cacheCreation != null || cacheRead != null) {
+        (input ?: 0L) + (cacheCreation ?: 0L) + (cacheRead ?: 0L)
+    } else {
+        null
+    }
+    if (effectiveInput == null && output == null) return null
+    return TokenUsage(inputTokens = effectiveInput, outputTokens = output)
+}
+
 class OllamaAdapter(
     private val defaultModelId: String = "llama3.1",
     override val capabilities: ProviderCapabilities = ProviderCapabilities(
@@ -698,7 +765,7 @@ class OllamaAdapter(
                     .post(HttpStreamingSupport.jsonBody(bodyJson.toString()))
                     .build()
             },
-            onLine = { line, fullContent, emit, markCompleted ->
+            onLine = { line, fullContent, emit, markCompleted, recordUsage ->
                 val root = HttpStreamingSupport.jsonParser.parseToJsonElement(line).jsonObject
                 val errorText = root.stringOrNull("error")
                 if (!errorText.isNullOrBlank()) {
@@ -726,7 +793,17 @@ class OllamaAdapter(
                     }
                 }
                 if (root["done"]?.jsonPrimitive?.booleanOrNull == true) {
-                    emit(LlmStreamEvent.Completed(fullContent.toString()))
+                    val promptEval = root.longOrNull("prompt_eval_count")
+                    val eval = root.longOrNull("eval_count")
+                    if (promptEval != null || eval != null) {
+                        recordUsage(
+                            TokenUsage(
+                                inputTokens = promptEval,
+                                outputTokens = eval,
+                                totalTokens = (promptEval ?: 0L) + (eval ?: 0L),
+                            ),
+                        )
+                    }
                     markCompleted()
                 }
             },
@@ -798,4 +875,10 @@ private fun JsonObject.stringOrNull(key: String): String? {
     val el: JsonElement = this[key] ?: return null
     val prim = el as? JsonPrimitive ?: return null
     return prim.contentOrNull
+}
+
+private fun JsonObject.longOrNull(key: String): Long? {
+    val el: JsonElement = this[key] ?: return null
+    val prim = el as? JsonPrimitive ?: return null
+    return prim.contentOrNull?.toDoubleOrNull()?.toLong()
 }

@@ -23,16 +23,12 @@ Pure domain vocabulary for the Android AI companion reader. Every term below def
 - **Footnote Link（脚注关联）**: An explicit reference from a Semantic Block in a citing body chapter to a target Semantic Block in an in-chapter note or a centralized endnote chapter at the back of the work.
   _Avoid_: Anchor, endnote
 
-## Reading & Spoiler Control
+## Reading & Navigation
 
 - **Reading Anchor（阅读锚点）**: A coordinate specification pointing accurately to a position or selection within a Logical Chapter across layouts and presentation surfaces (corresponding to a reflowable structural path, a text quote span, or a fixed-page region).
   _Avoid_: Scroll position, offset, pointer
 - **Reading Cursor（当前阅读游标）**: The pointer indicating where the reader is currently looking, allowed to move freely backward or forward at any time.
   _Avoid_: Progress, bookmark
-- **Spoiler Watermark（防剧透水位线）**: The farthest position boundary actually unlocked by the reader through normal reading; monotonic by default and never regresses when flipping back to earlier chapters.
-  _Avoid_: High-water mark, read progress
-- **Spoiler Gate（防剧透门控）**: The visibility constraint applied to a companion request—either locked to the current `Spoiler Watermark` or explicitly unlocked by the reader to full-book scope.
-  _Avoid_: Filter, lock
 - **Annotation（读者批注）**: A bookmark, color highlight, or personal note left by the reader on a specific `Reading Anchor`; treated as high-value personal data that is never evicted by cache cleanup.
   _Avoid_: Pin, assist note
 
@@ -42,7 +38,7 @@ Pure domain vocabulary for the Android AI companion reader. Every term below def
   _Avoid_: Genre, category
 - **Reading Profile（伴读视角）**: One of the 6+1 reading strategy categories (optionally paired with a literature sub-kind) that determines how to read the Work and which tools are prioritized in the toolbox.
   _Avoid_: Mode, preset, type
-- **Companion Tool（伴读工具）**: An analytical command targeting a selected passage, a Logical Chapter, or the scope allowed by a Spoiler Gate, categorized into structured Blueprint diagrams, profile-specific Extension dossiers, general instant actions, and chapter knowledge maps.
+- **Companion Tool（伴读工具）**: An analytical command targeting a selected passage or the current Logical Chapter, categorized into structured Blueprint diagrams, profile-specific Extension dossiers, general instant actions, and chapter knowledge maps; no tool spans the whole Work, and the two knowledge-comparison tools run fully on-device through the user's own BYOK model.
   _Avoid_: Plugin, action, feature
 - **Evidence Reference（原文证据锚）**: A real `Semantic Block` identifier and provenance tag bound to each conclusion or diagram element produced by AI, strictly distinguishing original work text from model supplementation.
   _Avoid_: Citation, source tag
@@ -50,7 +46,7 @@ Pure domain vocabulary for the Android AI companion reader. Every term below def
   _Avoid_: LLM response, output
 - **Outbox Ticket（待拉取分发单）**: A delivery task staged on the desktop for a specific mobile device covering one or more Study Packs awaiting pull and acknowledgment.
   _Avoid_: Push job, notification
-- **Device State Shard（设备状态分片）**: A lightweight per-device record of Reading Cursor, Spoiler Watermark, and Annotation changes for a Work, written exclusively by one device and merged across devices on read without mutual overwrite.
+- **Device State Shard（设备状态分片）**: A lightweight per-device record of Reading Cursor and Annotation changes for a Work, written exclusively by one device and merged across devices on read through per-field timestamps plus `noteId`/tombstone union, without mutual overwrite.
   _Avoid_: Sync file, snapshot
-- **Cross-Book Hit（跨书检索命中）**: A strongly relevant passage and exact locator found by the desktop search engine outside the current Work, used exclusively by cross-book comparison companion tools.
+- **Cross-Book Hit（跨书检索命中）**: A strongly relevant passage and exact locator returned by the optional desktop search engine outside the current Work; the mobile companion tools no longer depend on it, and it now only serves explicit desktop-side search.
   _Avoid_: Search result

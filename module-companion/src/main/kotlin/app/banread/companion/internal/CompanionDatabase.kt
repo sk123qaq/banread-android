@@ -40,20 +40,6 @@ internal data class CompanionResultEntity(
 )
 
 @Entity(
-    tableName = "chapter_digests",
-    primaryKeys = ["workId", "ordinal"],
-)
-internal data class ChapterDigestEntity(
-    val workId: String,
-    val ordinal: Int,
-    val chapterTitle: String,
-    val chapterContentSha256: String,
-    val digestText: String,
-    val anchorBlockIdsJson: String,
-    val updatedAtMs: Long,
-)
-
-@Entity(
     tableName = "qa_threads",
     indices = [
         Index(value = ["workId", "threadId", "turnIndex"]),
@@ -142,15 +128,6 @@ internal interface CompanionDao {
         }
     }
 
-    @Query("SELECT * FROM chapter_digests WHERE workId = :workId AND ordinal = :ordinal LIMIT 1")
-    suspend fun getChapterDigest(workId: String, ordinal: Int): ChapterDigestEntity?
-
-    @Query("SELECT * FROM chapter_digests WHERE workId = :workId ORDER BY ordinal ASC")
-    suspend fun getChapterDigests(workId: String): List<ChapterDigestEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertChapterDigest(digest: ChapterDigestEntity)
-
     @Query("SELECT * FROM companion_results WHERE workId = :workId ORDER BY createdAtMs ASC")
     suspend fun getResultsForWork(workId: String): List<CompanionResultEntity>
 
@@ -191,11 +168,79 @@ internal interface CompanionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQaTurn(turn: QaThreadEntity)
 
+    @Query(
+        "SELECT * FROM companion_results " +
+            "WHERE workId = :workId AND scopeKey = :scopeKey AND promptVersion = :promptVersion " +
+            "ORDER BY createdAtMs ASC",
+    )
+    suspend fun listResultsForScope(
+        workId: String,
+        scopeKey: String,
+        promptVersion: Int,
+    ): List<CompanionResultEntity>
+
+    @Query(
+        "UPDATE companion_results SET isPinned = :isPinned " +
+            "WHERE workId = :workId AND scopeKey = :scopeKey " +
+            "AND toolId = :toolId AND promptVersion = :promptVersion",
+    )
+    suspend fun updateResultPinned(
+        workId: String,
+        scopeKey: String,
+        toolId: String,
+        promptVersion: Int,
+        isPinned: Boolean,
+    ): Int
+
+    @Query(
+        "UPDATE companion_results SET artifactJson = :artifactJson, byteSize = :byteSize, " +
+            "lastAccessedAtMs = :lastAccessedAtMs " +
+            "WHERE workId = :workId AND scopeKey = :scopeKey " +
+            "AND toolId = :toolId AND promptVersion = :promptVersion",
+    )
+    suspend fun updateResultArtifactJson(
+        workId: String,
+        scopeKey: String,
+        toolId: String,
+        promptVersion: Int,
+        artifactJson: String,
+        byteSize: Long,
+        lastAccessedAtMs: Long,
+    ): Int
+
+    @Query(
+        """
+        SELECT * FROM companion_results
+        WHERE workId = :workId AND scopeKey >= :scopePrefix AND scopeKey < :scopePrefixEnd
+        ORDER BY createdAtMs ASC
+        """,
+    )
+    suspend fun listResultsByScopePrefix(
+        workId: String,
+        scopePrefix: String,
+        scopePrefixEnd: String,
+    ): List<CompanionResultEntity>
+
+    @Query(
+        """
+        SELECT * FROM qa_threads
+        WHERE workId = :workId
+          AND (scopeKey = :chapterScopeKey OR (scopeKey >= :selectionPrefix AND scopeKey < :selectionPrefixEnd))
+        ORDER BY threadId ASC, turnIndex ASC
+        """,
+    )
+    suspend fun listQaTurnsForChapter(
+        workId: String,
+        chapterScopeKey: String,
+        selectionPrefix: String,
+        selectionPrefixEnd: String,
+    ): List<QaThreadEntity>
+
+    @Query("DELETE FROM qa_threads WHERE workId = :workId AND threadId = :threadId")
+    suspend fun deleteQaThread(workId: String, threadId: String)
+
     @Query("DELETE FROM companion_results WHERE workId = :workId")
     suspend fun deleteResultsForWork(workId: String)
-
-    @Query("DELETE FROM chapter_digests WHERE workId = :workId")
-    suspend fun deleteDigestsForWork(workId: String)
 
     @Query("DELETE FROM qa_threads WHERE workId = :workId")
     suspend fun deleteQaTurnsForWork(workId: String)
@@ -203,7 +248,6 @@ internal interface CompanionDao {
     @Transaction
     suspend fun deleteAllForWork(workId: String) {
         deleteResultsForWork(workId)
-        deleteDigestsForWork(workId)
         deleteQaTurnsForWork(workId)
     }
 
@@ -215,10 +259,9 @@ internal interface CompanionDao {
 @Database(
     entities = [
         CompanionResultEntity::class,
-        ChapterDigestEntity::class,
         QaThreadEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 internal abstract class CompanionDatabase : RoomDatabase() {
@@ -306,7 +349,16 @@ internal abstract class CompanionDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        // Chapter digests died with the full-book scope: the companion now reads chapter
+        // context straight from the library, so the L2 digest table is dropped without
+        // touching cached results or QA turns (share-package imports still carry them).
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `chapter_digests`")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
         internal fun createPersistentBuilder(
             context: Context,

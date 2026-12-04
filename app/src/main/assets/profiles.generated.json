@@ -201,7 +201,7 @@
           "action": "compare_context",
           "label": "多史家视角对照",
           "hint": "三段式对照史观归因、史料盲区与同代世界史锚点",
-          "cross_search": true
+          "cross_search": false
         }
       ]
     },
@@ -311,8 +311,8 @@
         {
           "action": "method_audit",
           "label": "方法与样本局限",
-          "hint": "识别本章研究方法、因果识别偏差与后续演进边界，并联动书库跨书综述",
-          "cross_search": true
+          "hint": "识别本章研究方法、因果识别偏差与后续学界演进及经典对照",
+          "cross_search": false
         },
         {
           "action": "actor_incentives",

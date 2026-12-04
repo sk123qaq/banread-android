@@ -75,6 +75,7 @@
     panY: 0,
     pendingRender: null,
     lastRenderedWidth: 0,
+    lastReportedHeight: 0,
     rafId: 0,
     hostReadyEmitted: false,
   };
@@ -470,7 +471,17 @@
       var measureTarget = isFullscreen ? (zoomBodyEl || zoomModalEl || shellEl) : mountEl;
       var renderedRect = measureTarget.getBoundingClientRect();
       var outWidth = Math.max(width, Math.ceil(renderedRect.width || 0));
-      var outHeight = Math.max(height, Math.ceil(renderedRect.height || 0));
+      // `height` 是当前 WebView 视口高度，紧凑模式必须只报真实内容高度，否则容器只会越撑越高。
+      var outHeight;
+      if (isFullscreen) {
+        outHeight = Math.max(120, Math.ceil(renderedRect.height || 0));
+      } else {
+        var contentHeight = Math.ceil(
+          Math.max((mountEl && mountEl.scrollHeight) || 0, (mountEl && mountEl.offsetHeight) || 0)
+        );
+        outHeight = Math.max(120, contentHeight);
+        state.lastReportedHeight = outHeight;
+      }
       emitToHost({
         type: 'render_ready',
         blueprint: bp,
@@ -502,6 +513,12 @@
       emitError(msg);
       return;
     }
+
+    // 新产物一律回到 1:1 与原点，避免上一张图的缩放/平移污染布局测量。
+    state.scale = 1;
+    state.panX = 0;
+    state.panY = 0;
+    applyTransform();
 
     state.currentArtifact = artifact;
     var dims = getContainerMeasure();
@@ -572,6 +589,25 @@
       }
       if (state.currentArtifact && Math.abs(dims.width - state.lastRenderedWidth) >= WIDTH_DELTA_THRESHOLD_PX) {
         renderNow(state.currentArtifact, dims.width, dims.height);
+        return;
+      }
+      // 折叠/展开「数据与审计」等纯高度变化：补发高度但不重绘，避免死循环。
+      if (
+        state.currentArtifact &&
+        state.viewportMode !== 'fullscreen' &&
+        mountEl &&
+        dims.width >= MIN_WIDTH_PX
+      ) {
+        var contentHeight = Math.ceil(mountEl.scrollHeight || 0);
+        if (Math.abs(contentHeight - state.lastReportedHeight) >= 8) {
+          state.lastReportedHeight = contentHeight;
+          emitToHost({
+            type: 'render_ready',
+            blueprint: String((state.currentArtifact && state.currentArtifact.blueprint) || 'diagram'),
+            width: Math.max(state.lastRenderedWidth, dims.width),
+            height: Math.max(120, contentHeight),
+          });
+        }
       }
     });
   }
@@ -778,8 +814,53 @@
     }
   }
 
+  var exportCaptureState = null;
+
+  function beginExportCapture() {
+    var root = document.documentElement;
+    exportCaptureState = {
+      scale: state.scale,
+      panX: state.panX,
+      panY: state.panY,
+      scrollTop: shellEl ? shellEl.scrollTop : 0,
+    };
+    if (root) root.classList.add('viz-exporting');
+    state.scale = 1;
+    state.panX = 0;
+    state.panY = 0;
+    applyTransform();
+    return {
+      clientWidth: shellEl ? shellEl.clientWidth : root ? root.clientWidth : 0,
+      clientHeight: shellEl ? shellEl.clientHeight : root ? root.clientHeight : 0,
+      scrollHeight: Math.max(shellEl ? shellEl.scrollHeight : 0, mountEl ? mountEl.scrollHeight : 0),
+      scrollTop: shellEl ? shellEl.scrollTop : 0,
+    };
+  }
+
+  function setExportScrollTop(y) {
+    if (!shellEl) return 0;
+    shellEl.scrollTop = Math.max(0, Number(y) || 0);
+    return Math.round(shellEl.scrollTop);
+  }
+
+  function endExportCapture() {
+    var root = document.documentElement;
+    if (root) root.classList.remove('viz-exporting');
+    if (exportCaptureState) {
+      state.scale = exportCaptureState.scale;
+      state.panX = exportCaptureState.panX;
+      state.panY = exportCaptureState.panY;
+      if (shellEl) shellEl.scrollTop = exportCaptureState.scrollTop;
+      applyTransform();
+      exportCaptureState = null;
+    }
+  }
+
   window.BanReadVizHost = {
     renderArtifact: renderArtifact,
+    beginExportCapture: beginExportCapture,
+    setExportScrollTop: setExportScrollTop,
+    endExportCapture: endExportCapture,
     applyTheme: applyTheme,
     setViewportMode: setViewportMode,
     setZoom: setZoom,
