@@ -133,4 +133,28 @@ class ReaderCssGeneratorTest {
         val css = ReaderCssGenerator.generate(typography.copy(fontFamily = "BanReadSong"), ReaderTheme.PAPER_LIGHT)
         assertTrue(css.contains("\"BanReadSong\", \"Noto Serif CJK SC\", serif"))
     }
+
+    @Test
+    fun `pin-note rules enforce left alignment, word wrapping, and pre-wrap even under justify`() {
+        val css = ReaderCssGenerator.generate(typography, ReaderTheme.PAPER_LIGHT, TextAlignment.JUSTIFY)
+
+        assertTrue(css.contains("box-sizing: border-box;"))
+        assertTrue(css.contains("max-width: 100%;"))
+        assertTrue(css.contains("details.pin-note p, details.pin-note li, details.pin-note blockquote"))
+        assertTrue(css.contains("text-align: left !important;"))
+        assertTrue(css.contains("text-justify: auto !important;"))
+        assertTrue(css.contains("line-height: 1.55 !important;"))
+        assertTrue(css.contains("white-space: pre-wrap;"))
+        assertTrue(css.contains("overflow-wrap: anywhere;"))
+        assertTrue(css.contains("word-break: break-word;"))
+        assertTrue(css.contains("details.pin-note .pin-note-body"))
+        assertTrue(css.contains("details.pin-note .pin-note-heading"))
+        assertTrue(css.contains("details.pin-note .pin-note-subheading"))
+        assertTrue(css.contains("details.pin-note blockquote.pin-note-quote"))
+        assertTrue(css.contains("details.pin-note ul.pin-note-list"))
+        assertTrue(css.contains("details.pin-note ol.pin-note-list"))
+        assertTrue(css.contains("details.pin-note hr.pin-note-rule"))
+        assertTrue(css.contains("details.pin-note pre.pin-note-code"))
+        assertTrue(css.contains("details.pin-note code"))
+    }
 }

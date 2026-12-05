@@ -382,24 +382,125 @@ internal object ReaderCssGenerator {
                 box-shadow: none;
             }
             details.pin-note {
+                box-sizing: border-box;
+                max-width: 100%;
                 margin: -0.35em 0 1em;
-                padding: 6px 10px 6px 12px;
-                border-left: 1.5px solid $accent;
+                padding: 8px 10px 8px 12px;
+                border-left: 2px solid $accent;
                 border-radius: 0 6px 6px 0;
                 background: $accentSoft;
                 color: $ink2;
                 font-family: $sansFamily;
                 font-size: 0.82em;
-                line-height: 1.5;
+                line-height: 1.55;
+                text-align: left;
+                text-justify: auto;
+                overflow-wrap: anywhere;
+                word-break: break-word;
             }
             details.pin-note summary {
                 cursor: pointer;
                 color: $accent;
                 font-weight: 600;
+                text-align: left;
+                overflow-wrap: anywhere;
+                word-break: break-word;
             }
-            details.pin-note p {
-                margin: 0.4em 0 0;
-                text-indent: 0;
+            details.pin-note .pin-note-body {
+                margin-top: 0.4em;
+                max-width: 100%;
+                box-sizing: border-box;
+            }
+            details.pin-note .pin-note-heading {
+                margin: 0.55em 0 0.25em;
+                color: ${palette.foregroundHex} !important;
+                font-size: 1.05em !important;
+                font-weight: 700 !important;
+                line-height: 1.38 !important;
+                text-align: left !important;
+                text-indent: 0 !important;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+            }
+            details.pin-note .pin-note-body > .pin-note-heading:first-child,
+            details.pin-note .pin-note-body > .pin-note-subheading:first-child,
+            details.pin-note .pin-note-body > p:first-child {
+                margin-top: 0;
+            }
+            details.pin-note .pin-note-subheading {
+                margin: 0.5em 0 0.2em;
+                color: ${palette.foregroundHex} !important;
+                font-size: 0.96em !important;
+                font-weight: 700 !important;
+                line-height: 1.4 !important;
+                text-align: left !important;
+                text-indent: 0 !important;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+            }
+            details.pin-note p, details.pin-note li, details.pin-note blockquote {
+                margin: 0.35em 0 0;
+                text-indent: 0 !important;
+                text-align: left !important;
+                text-justify: auto !important;
+                line-height: 1.55 !important;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+            }
+            details.pin-note blockquote.pin-note-quote {
+                margin: 0.45em 0 0.2em;
+                padding: 0.1em 0 0.1em 10px;
+                border-left: 2px solid $lineStrong;
+                color: $ink2;
+            }
+            details.pin-note ul.pin-note-list, details.pin-note ol.pin-note-list {
+                margin: 0.35em 0 0.2em;
+                padding-left: 18px;
+                max-width: 100%;
+                box-sizing: border-box;
+            }
+            details.pin-note li {
+                margin-top: 0.2em;
+            }
+            details.pin-note hr.pin-note-rule {
+                margin: 0.55em 0;
+                border: 0;
+                border-top: 1px solid $line;
+            }
+            details.pin-note pre.pin-note-code {
+                margin: 0.45em 0 0.2em;
+                padding: 7px 9px;
+                max-width: 100%;
+                box-sizing: border-box;
+                overflow-x: auto;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+                background: $codeBg;
+                border: 1px solid $line;
+                border-radius: 6px;
+                font-family: $monoFamily;
+                font-size: 0.88em;
+                line-height: 1.48;
+            }
+            details.pin-note pre.pin-note-code code {
+                padding: 0;
+                background: none;
+                font-size: inherit;
+            }
+            details.pin-note code {
+                padding: 0.06em 0.26em;
+                background: $codeBg;
+                border-radius: 3px;
+                font-family: $monoFamily;
+                font-size: 0.9em;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+            }
+            details.pin-note strong {
+                color: ${palette.foregroundHex};
+                font-weight: 700;
             }
             hr.section-break {
                 width: 44px;
