@@ -40,11 +40,6 @@ All modules ──> :core-model (Pure JVM Kotlin domain models, interfaces, seam
 ## Domain Docs
 
 - [GLOSSARY.md](file:///home/shike/文档/banread-android/GLOSSARY.md)
-- [ADR-0001: Unified Reflow via `foliate-js`](file:///home/shike/文档/banread-android/docs/adr/0001-unified-reflow-foliate-js.md)
-- [ADR-0002: Dual-Track Local Storage](file:///home/shike/文档/banread-android/docs/adr/0002-dual-track-local-storage.md)
-- [ADR-0003: Split Sync Plane](file:///home/shike/文档/banread-android/docs/adr/0003-split-sync-plane.md)
-- [ADR-0004: Derived Registry & Viz Reuse](file:///home/shike/文档/banread-android/docs/adr/0004-derived-registry-and-viz-reuse.md)
-- [ADR-0005: Two-Tier Scanned PDF](file:///home/shike/文档/banread-android/docs/adr/0005-two-tier-scanned-pdf.md)
 
 ## Running Tests
 
