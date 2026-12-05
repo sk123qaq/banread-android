@@ -1052,18 +1052,21 @@
         details.__banreadPinComment = note.comment;
     }
 
-    function renderPinNotes(doc) {
+    function renderPinNotes(doc, sectionIndex) {
         if (!doc || typeof doc.querySelectorAll !== 'function') return;
+        var docOrdinal = getOrdinalFromDoc(doc, sectionIndex);
         var wanted = {};
         var hasWanted = false;
         for (var i = 0; i < state.annotations.length; i++) {
             var item = state.annotations[i];
-            if (item && item.comment && item.blockId) {
-                wanted[item.noteId || item.blockId] = item;
-                hasWanted = true;
+            if (!item || !item.comment || !item.blockId) continue;
+            if (typeof item.ordinal === 'number' && item.ordinal >= 1 && item.ordinal !== docOrdinal) {
+                continue;
             }
+            wanted[item.noteId || item.blockId] = item;
+            hasWanted = true;
         }
-        if (!hasWanted && !state.hasRenderedPinNotes && !doc.__banreadHasPinNotes) {
+        if (!hasWanted && !doc.__banreadHasPinNotes) {
             return;
         }
         var rendered = doc.querySelectorAll('details.pin-note[data-pin-for]');
@@ -1084,13 +1087,15 @@
         }
         if (!hasWanted) {
             doc.__banreadHasPinNotes = false;
-            state.hasRenderedPinNotes = false;
             return;
         }
         var blocks = null;
         for (var n = 0; n < state.annotations.length; n++) {
             var note = state.annotations[n];
             if (!note || !note.comment || !note.blockId) continue;
+            if (typeof note.ordinal === 'number' && note.ordinal >= 1 && note.ordinal !== docOrdinal) {
+                continue;
+            }
             var key = note.noteId || note.blockId;
             if (present[key]) continue;
             if (!blocks) blocks = doc.querySelectorAll('[data-block-id]');
@@ -1120,7 +1125,9 @@
         }
         var anyRendered = remainingCount > 0;
         doc.__banreadHasPinNotes = anyRendered;
-        state.hasRenderedPinNotes = anyRendered;
+        if (anyRendered) {
+            state.hasRenderedPinNotes = true;
+        }
     }
 
     function applyAllAnnotationsToCurrentOverlay(index) {
@@ -1247,6 +1254,7 @@
                         state.stylesAppliedToView = view;
                     }
                     attachDocListeners(detail.doc, detail.index);
+                    renderPinNotes(detail.doc, detail.index);
                 });
 
                 view.addEventListener('relocate', function (e) {
@@ -1266,7 +1274,7 @@
                     forEachLoadedDoc(function (loadedDoc) {
                         applyActiveBlock(loadedDoc, null);
                     });
-                    renderPinNotes(doc);
+                    renderPinNotes(doc, sectionIdx);
                     renderCompanionPins(doc, sectionIdx);
                     var textQuote = extractTextQuoteFromRange(detail.range);
                     var totalProgression = finiteUnit(detail.fraction);
@@ -1576,6 +1584,7 @@
         }
         state.annotations = [];
         state.annotationsById.clear();
+        var hasAnyPinNote = false;
         for (var j = 0; j < list.length; j++) {
             var entry = list[j];
             if (!entry || entry.deletedAtEpochMs != null) continue;
@@ -1585,26 +1594,46 @@
                 ? ((anchor.href || ('OEBPS/ch_' + String(anchor.ordinal || 1).padStart(2, '0') + '.xhtml')) + '#' + anchor.blockId)
                 : '');
             if (!value) continue;
+            var anchorHref = anchor.href ? String(anchor.href) : '';
+            var anchorOrdinal = null;
+            if (typeof anchor.ordinal === 'number' && Number.isFinite(anchor.ordinal) && anchor.ordinal >= 1) {
+                anchorOrdinal = Math.floor(anchor.ordinal);
+            } else {
+                var chMatch = /ch_(\d+)/i.exec(anchorHref || value);
+                if (chMatch) {
+                    var parsedOrdinal = parseInt(chMatch[1], 10);
+                    if (!isNaN(parsedOrdinal) && parsedOrdinal >= 1) {
+                        anchorOrdinal = parsedOrdinal;
+                    }
+                }
+            }
             var item = {
                 value: value,
                 noteId: entry.noteId,
+                ordinal: anchorOrdinal,
+                href: anchorHref,
                 blockId: anchor.blockId || '',
                 colorToken: entry.colorToken || 'YELLOW',
                 comment: entry.comment || ''
             };
+            if (item.comment && item.blockId) {
+                hasAnyPinNote = true;
+            }
             state.annotations.push(item);
             state.annotationsById.set(entry.noteId || (value + '#' + j), item);
             if (state.view) {
                 try { await state.view.addAnnotation(item); } catch (_) {}
             }
         }
-        if (state.hasRenderedPinNotes) {
-            forEachLoadedDoc(function (doc) {
-                renderPinNotes(doc);
+        if (state.hasRenderedPinNotes || hasAnyPinNote) {
+            var anyLoadedHasPins = false;
+            forEachLoadedDoc(function (doc, entry) {
+                renderPinNotes(doc, entry ? entry.index : undefined);
+                if (doc.__banreadHasPinNotes === true) {
+                    anyLoadedHasPins = true;
+                }
             });
-        } else {
-            var current = resolveCurrentDoc();
-            renderPinNotes(current ? current.doc : null);
+            state.hasRenderedPinNotes = anyLoadedHasPins;
         }
     }
 
