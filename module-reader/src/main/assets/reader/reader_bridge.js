@@ -811,18 +811,262 @@
         }
     }
 
-    function renderPinNotes(doc) {
+    function resolvePinNoteSummary(comment) {
+        var lines = String(comment == null ? '' : comment).replace(/\r\n?/g, '\n').split('\n');
+        for (var i = 0; i < lines.length; i++) {
+            var trimmed = lines[i].trim();
+            if (!trimmed) continue;
+            var match = /^#\s+(.+)$/.exec(trimmed);
+            if (match) {
+                var title = match[1].trim();
+                if (title.length > 28) {
+                    title = title.slice(0, 28) + '…';
+                }
+                if (title) return '眉批 · ' + title;
+            }
+            break;
+        }
+        return '眉批';
+    }
+
+    function appendPinTextNode(doc, parent, text) {
+        if (!text) return;
+        if (typeof doc.createTextNode === 'function') {
+            parent.appendChild(doc.createTextNode(text));
+        } else {
+            var span = doc.createElement('span');
+            span.textContent = text;
+            parent.appendChild(span);
+        }
+    }
+
+    function appendPinInlineNodes(doc, parent, text) {
+        var str = String(text == null ? '' : text);
+        var pattern = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`)/g;
+        var firstMatch = pattern.exec(str);
+        if (!firstMatch) {
+            parent.textContent = str;
+            return;
+        }
+        var lastIndex = 0;
+        var match = firstMatch;
+        while (match) {
+            if (match.index > lastIndex) {
+                appendPinTextNode(doc, parent, str.slice(lastIndex, match.index));
+            }
+            var token = match[0];
+            if (token.indexOf('**') === 0) {
+                var strong = doc.createElement('strong');
+                strong.textContent = token.slice(2, -2);
+                parent.appendChild(strong);
+            } else {
+                var code = doc.createElement('code');
+                code.textContent = token.slice(1, -1);
+                parent.appendChild(code);
+            }
+            lastIndex = match.index + token.length;
+            match = pattern.exec(str);
+        }
+        if (lastIndex < str.length) {
+            appendPinTextNode(doc, parent, str.slice(lastIndex));
+        }
+    }
+
+    var PIN_HR_RE = /^(?:-{3,}|\*{3,})\s*$/;
+    var PIN_H1_RE = /^\s*#\s+(\S.*)$/;
+    var PIN_SUB_RE = /^\s*#{2,6}\s+(\S.*)$/;
+    var PIN_QUOTE_RE = /^\s*>\s?(.*)$/;
+    var PIN_UL_RE = /^\s*[-*]\s+(\S.*)$/;
+    var PIN_OL_RE = /^\s*\d+\.\s+(\S.*)$/;
+
+    function isPinBlockStart(line) {
+        var trimmed = line.trim();
+        if (!trimmed) return true;
+        if (trimmed.indexOf('```') === 0) return true;
+        if (PIN_HR_RE.test(trimmed)) return true;
+        if (PIN_H1_RE.test(line)) return true;
+        if (PIN_SUB_RE.test(line)) return true;
+        if (PIN_QUOTE_RE.test(line)) return true;
+        if (PIN_UL_RE.test(line)) return true;
+        if (PIN_OL_RE.test(line)) return true;
+        return false;
+    }
+
+    function buildPinNoteBody(doc, comment) {
+        var body = doc.createElement('div');
+        body.className = 'pin-note-body';
+        var lines = String(comment == null ? '' : comment).replace(/\r\n?/g, '\n').split('\n');
+        var i = 0;
+        while (i < lines.length) {
+            var loopStart = i;
+            var line = lines[i];
+            var trimmed = line.trim();
+            if (!trimmed) {
+                i++;
+                continue;
+            }
+            if (trimmed.indexOf('```') === 0) {
+                i++;
+                var codeLines = [];
+                while (i < lines.length && lines[i].trim().indexOf('```') !== 0) {
+                    codeLines.push(lines[i]);
+                    i++;
+                }
+                if (i < lines.length && lines[i].trim().indexOf('```') === 0) i++;
+                var pre = doc.createElement('pre');
+                pre.className = 'pin-note-code';
+                var codeEl = doc.createElement('code');
+                codeEl.textContent = codeLines.join('\n');
+                pre.appendChild(codeEl);
+                body.appendChild(pre);
+                continue;
+            }
+            if (PIN_HR_RE.test(trimmed)) {
+                var hr = doc.createElement('hr');
+                hr.className = 'pin-note-rule';
+                body.appendChild(hr);
+                i++;
+                continue;
+            }
+            var h1Match = PIN_H1_RE.exec(line);
+            if (h1Match) {
+                var h4 = doc.createElement('h4');
+                h4.className = 'pin-note-heading';
+                appendPinInlineNodes(doc, h4, h1Match[1].trim());
+                body.appendChild(h4);
+                i++;
+                continue;
+            }
+            var subMatch = PIN_SUB_RE.exec(line);
+            if (subMatch) {
+                var h5 = doc.createElement('h5');
+                h5.className = 'pin-note-subheading';
+                appendPinInlineNodes(doc, h5, subMatch[1].trim());
+                body.appendChild(h5);
+                i++;
+                continue;
+            }
+            if (PIN_QUOTE_RE.test(line)) {
+                var quoteLines = [];
+                while (i < lines.length) {
+                    var qMatch = PIN_QUOTE_RE.exec(lines[i]);
+                    if (!qMatch) break;
+                    quoteLines.push(qMatch[1]);
+                    i++;
+                }
+                var bq = doc.createElement('blockquote');
+                bq.className = 'pin-note-quote';
+                appendPinInlineNodes(doc, bq, quoteLines.join('\n'));
+                body.appendChild(bq);
+                continue;
+            }
+            if (PIN_UL_RE.test(line)) {
+                var ul = doc.createElement('ul');
+                ul.className = 'pin-note-list';
+                while (i < lines.length) {
+                    var ulMatch = PIN_UL_RE.exec(lines[i]);
+                    if (!ulMatch) break;
+                    var uLi = doc.createElement('li');
+                    appendPinInlineNodes(doc, uLi, ulMatch[1].trim());
+                    ul.appendChild(uLi);
+                    i++;
+                }
+                body.appendChild(ul);
+                continue;
+            }
+            if (PIN_OL_RE.test(line)) {
+                var ol = doc.createElement('ol');
+                ol.className = 'pin-note-list';
+                while (i < lines.length) {
+                    var olMatch = PIN_OL_RE.exec(lines[i]);
+                    if (!olMatch) break;
+                    var oLi = doc.createElement('li');
+                    appendPinInlineNodes(doc, oLi, olMatch[1].trim());
+                    ol.appendChild(oLi);
+                    i++;
+                }
+                body.appendChild(ol);
+                continue;
+            }
+            var paraLines = [];
+            while (i < lines.length && !isPinBlockStart(lines[i])) {
+                paraLines.push(lines[i]);
+                i++;
+            }
+            if (paraLines.length > 0) {
+                var p = doc.createElement('p');
+                p.className = 'pin-note-p';
+                appendPinInlineNodes(doc, p, paraLines.join('\n'));
+                body.appendChild(p);
+            }
+            if (i <= loopStart) {
+                i = loopStart + 1;
+            }
+        }
+        return body;
+    }
+
+    function updatePinNoteElement(doc, details, note) {
+        var summary = details.__banreadPinSummary || null;
+        if (!summary && Array.isArray(details.children)) {
+            for (var c = 0; c < details.children.length; c++) {
+                if (details.children[c] && details.children[c].tagName === 'SUMMARY') {
+                    summary = details.children[c];
+                    break;
+                }
+            }
+        }
+        if (!summary && typeof details.querySelector === 'function') {
+            summary = details.querySelector('summary');
+        }
+        if (summary) {
+            summary.textContent = resolvePinNoteSummary(note.comment);
+            details.__banreadPinSummary = summary;
+        }
+        var oldBody = details.__banreadPinBody || null;
+        if (!oldBody && Array.isArray(details.children)) {
+            for (var b = 0; b < details.children.length; b++) {
+                if (details.children[b] && details.children[b] !== summary) {
+                    oldBody = details.children[b];
+                    break;
+                }
+            }
+        }
+        var newBody = buildPinNoteBody(doc, note.comment);
+        if (oldBody && typeof details.replaceChild === 'function' && oldBody.parentNode === details) {
+            details.replaceChild(newBody, oldBody);
+        } else if (oldBody && typeof details.removeChild === 'function' && oldBody.parentNode === details) {
+            details.removeChild(oldBody);
+            details.appendChild(newBody);
+        } else if (oldBody && Array.isArray(details.children)) {
+            var idx = details.children.indexOf(oldBody);
+            if (idx >= 0) {
+                details.children[idx] = newBody;
+            } else {
+                details.appendChild(newBody);
+            }
+        } else {
+            details.appendChild(newBody);
+        }
+        details.__banreadPinBody = newBody;
+        details.__banreadPinComment = note.comment;
+    }
+
+    function renderPinNotes(doc, sectionIndex) {
         if (!doc || typeof doc.querySelectorAll !== 'function') return;
+        var docOrdinal = getOrdinalFromDoc(doc, sectionIndex);
         var wanted = {};
         var hasWanted = false;
         for (var i = 0; i < state.annotations.length; i++) {
             var item = state.annotations[i];
-            if (item && item.comment && item.blockId) {
-                wanted[item.noteId || item.blockId] = true;
-                hasWanted = true;
+            if (!item || !item.comment || !item.blockId) continue;
+            if (typeof item.ordinal === 'number' && item.ordinal >= 1 && item.ordinal !== docOrdinal) {
+                continue;
             }
+            wanted[item.noteId || item.blockId] = item;
+            hasWanted = true;
         }
-        if (!hasWanted && !state.hasRenderedPinNotes && !doc.__banreadHasPinNotes) {
+        if (!hasWanted && !doc.__banreadHasPinNotes) {
             return;
         }
         var rendered = doc.querySelectorAll('details.pin-note[data-pin-for]');
@@ -830,22 +1074,28 @@
         var remainingCount = 0;
         for (var r = 0; r < rendered.length; r++) {
             var renderedKey = rendered[r].getAttribute('data-pin-for');
-            if (!wanted[renderedKey] && rendered[r].parentNode) {
+            var wantedNote = Object.prototype.hasOwnProperty.call(wanted, renderedKey) ? wanted[renderedKey] : null;
+            if (!wantedNote && rendered[r].parentNode) {
                 rendered[r].parentNode.removeChild(rendered[r]);
-            } else if (wanted[renderedKey]) {
+            } else if (wantedNote) {
+                if (rendered[r].__banreadPinComment !== wantedNote.comment) {
+                    updatePinNoteElement(doc, rendered[r], wantedNote);
+                }
                 present[renderedKey] = true;
                 remainingCount++;
             }
         }
         if (!hasWanted) {
             doc.__banreadHasPinNotes = false;
-            state.hasRenderedPinNotes = false;
             return;
         }
         var blocks = null;
         for (var n = 0; n < state.annotations.length; n++) {
             var note = state.annotations[n];
             if (!note || !note.comment || !note.blockId) continue;
+            if (typeof note.ordinal === 'number' && note.ordinal >= 1 && note.ordinal !== docOrdinal) {
+                continue;
+            }
             var key = note.noteId || note.blockId;
             if (present[key]) continue;
             if (!blocks) blocks = doc.querySelectorAll('[data-block-id]');
@@ -862,9 +1112,11 @@
             details.setAttribute('data-banread-overlay-touch', 'pin-note');
             details.setAttribute('data-pin-for', key);
             var summary = doc.createElement('summary');
-            summary.textContent = '眉批';
-            var body = doc.createElement('p');
-            body.textContent = note.comment;
+            summary.textContent = resolvePinNoteSummary(note.comment);
+            var body = buildPinNoteBody(doc, note.comment);
+            details.__banreadPinSummary = summary;
+            details.__banreadPinBody = body;
+            details.__banreadPinComment = note.comment;
             details.appendChild(summary);
             details.appendChild(body);
             target.insertAdjacentElement('afterend', details);
@@ -873,7 +1125,9 @@
         }
         var anyRendered = remainingCount > 0;
         doc.__banreadHasPinNotes = anyRendered;
-        state.hasRenderedPinNotes = anyRendered;
+        if (anyRendered) {
+            state.hasRenderedPinNotes = true;
+        }
     }
 
     function applyAllAnnotationsToCurrentOverlay(index) {
@@ -1000,6 +1254,7 @@
                         state.stylesAppliedToView = view;
                     }
                     attachDocListeners(detail.doc, detail.index);
+                    renderPinNotes(detail.doc, detail.index);
                 });
 
                 view.addEventListener('relocate', function (e) {
@@ -1019,7 +1274,7 @@
                     forEachLoadedDoc(function (loadedDoc) {
                         applyActiveBlock(loadedDoc, null);
                     });
-                    renderPinNotes(doc);
+                    renderPinNotes(doc, sectionIdx);
                     renderCompanionPins(doc, sectionIdx);
                     var textQuote = extractTextQuoteFromRange(detail.range);
                     var totalProgression = finiteUnit(detail.fraction);
@@ -1329,6 +1584,7 @@
         }
         state.annotations = [];
         state.annotationsById.clear();
+        var hasAnyPinNote = false;
         for (var j = 0; j < list.length; j++) {
             var entry = list[j];
             if (!entry || entry.deletedAtEpochMs != null) continue;
@@ -1338,26 +1594,46 @@
                 ? ((anchor.href || ('OEBPS/ch_' + String(anchor.ordinal || 1).padStart(2, '0') + '.xhtml')) + '#' + anchor.blockId)
                 : '');
             if (!value) continue;
+            var anchorHref = anchor.href ? String(anchor.href) : '';
+            var anchorOrdinal = null;
+            if (typeof anchor.ordinal === 'number' && Number.isFinite(anchor.ordinal) && anchor.ordinal >= 1) {
+                anchorOrdinal = Math.floor(anchor.ordinal);
+            } else {
+                var chMatch = /ch_(\d+)/i.exec(anchorHref || value);
+                if (chMatch) {
+                    var parsedOrdinal = parseInt(chMatch[1], 10);
+                    if (!isNaN(parsedOrdinal) && parsedOrdinal >= 1) {
+                        anchorOrdinal = parsedOrdinal;
+                    }
+                }
+            }
             var item = {
                 value: value,
                 noteId: entry.noteId,
+                ordinal: anchorOrdinal,
+                href: anchorHref,
                 blockId: anchor.blockId || '',
                 colorToken: entry.colorToken || 'YELLOW',
                 comment: entry.comment || ''
             };
+            if (item.comment && item.blockId) {
+                hasAnyPinNote = true;
+            }
             state.annotations.push(item);
             state.annotationsById.set(entry.noteId || (value + '#' + j), item);
             if (state.view) {
                 try { await state.view.addAnnotation(item); } catch (_) {}
             }
         }
-        if (state.hasRenderedPinNotes) {
-            forEachLoadedDoc(function (doc) {
-                renderPinNotes(doc);
+        if (state.hasRenderedPinNotes || hasAnyPinNote) {
+            var anyLoadedHasPins = false;
+            forEachLoadedDoc(function (doc, entry) {
+                renderPinNotes(doc, entry ? entry.index : undefined);
+                if (doc.__banreadHasPinNotes === true) {
+                    anyLoadedHasPins = true;
+                }
             });
-        } else {
-            var current = resolveCurrentDoc();
-            renderPinNotes(current ? current.doc : null);
+            state.hasRenderedPinNotes = anyLoadedHasPins;
         }
     }
 
