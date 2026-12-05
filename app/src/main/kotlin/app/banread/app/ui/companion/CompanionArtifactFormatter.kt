@@ -561,8 +561,14 @@ object CompanionArtifactFormatter {
         if (highlights.isNotEmpty()) append('\n')
     }
 
+    private const val MAX_GENERIC_JSON_DEPTH = 6
+
     private fun StringBuilder.appendGenericJsonObject(obj: JsonObject, indent: Int) {
         val pad = "  ".repeat(indent)
+        if (indent >= MAX_GENERIC_JSON_DEPTH) {
+            append(pad).append("- …（深层结构已截断）\n")
+            return
+        }
         for ((k, v) in obj) {
             when (v) {
                 is JsonNull -> Unit
@@ -590,6 +596,10 @@ object CompanionArtifactFormatter {
 
     private fun StringBuilder.appendGenericJsonArray(arr: JsonArray, indent: Int) {
         val pad = "  ".repeat(indent)
+        if (indent >= MAX_GENERIC_JSON_DEPTH) {
+            append(pad).append("- …（深层结构已截断）\n")
+            return
+        }
         for (el in arr) {
             when (el) {
                 is JsonNull -> Unit
@@ -598,7 +608,7 @@ object CompanionArtifactFormatter {
                     if (txt.isNotEmpty()) append(pad).append("- ").append(txt).append('\n')
                 }
                 is JsonObject -> appendGenericJsonObject(el, indent)
-                is JsonArray -> appendGenericJsonArray(el, indent)
+                is JsonArray -> appendGenericJsonArray(el, indent + 1)
             }
         }
     }

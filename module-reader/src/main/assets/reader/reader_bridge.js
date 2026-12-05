@@ -872,15 +872,23 @@
         }
     }
 
+    var PIN_HR_RE = /^(?:-{3,}|\*{3,})\s*$/;
+    var PIN_H1_RE = /^\s*#\s+(\S.*)$/;
+    var PIN_SUB_RE = /^\s*#{2,6}\s+(\S.*)$/;
+    var PIN_QUOTE_RE = /^\s*>\s?(.*)$/;
+    var PIN_UL_RE = /^\s*[-*]\s+(\S.*)$/;
+    var PIN_OL_RE = /^\s*\d+\.\s+(\S.*)$/;
+
     function isPinBlockStart(line) {
         var trimmed = line.trim();
         if (!trimmed) return true;
         if (trimmed.indexOf('```') === 0) return true;
-        if (/^(?:-{3,}|\*{3,})\s*$/.test(trimmed)) return true;
-        if (/^\s*#{1,6}\s+/.test(line)) return true;
-        if (/^\s*>\s?/.test(line)) return true;
-        if (/^\s*[-*]\s+/.test(line)) return true;
-        if (/^\s*\d+\.\s+/.test(line)) return true;
+        if (PIN_HR_RE.test(trimmed)) return true;
+        if (PIN_H1_RE.test(line)) return true;
+        if (PIN_SUB_RE.test(line)) return true;
+        if (PIN_QUOTE_RE.test(line)) return true;
+        if (PIN_UL_RE.test(line)) return true;
+        if (PIN_OL_RE.test(line)) return true;
         return false;
     }
 
@@ -890,6 +898,7 @@
         var lines = String(comment == null ? '' : comment).replace(/\r\n?/g, '\n').split('\n');
         var i = 0;
         while (i < lines.length) {
+            var loopStart = i;
             var line = lines[i];
             var trimmed = line.trim();
             if (!trimmed) {
@@ -912,14 +921,14 @@
                 body.appendChild(pre);
                 continue;
             }
-            if (/^(?:-{3,}|\*{3,})\s*$/.test(trimmed)) {
+            if (PIN_HR_RE.test(trimmed)) {
                 var hr = doc.createElement('hr');
                 hr.className = 'pin-note-rule';
                 body.appendChild(hr);
                 i++;
                 continue;
             }
-            var h1Match = /^\s*#\s+(.+)$/.exec(line);
+            var h1Match = PIN_H1_RE.exec(line);
             if (h1Match) {
                 var h4 = doc.createElement('h4');
                 h4.className = 'pin-note-heading';
@@ -928,7 +937,7 @@
                 i++;
                 continue;
             }
-            var subMatch = /^\s*#{2,6}\s+(.+)$/.exec(line);
+            var subMatch = PIN_SUB_RE.exec(line);
             if (subMatch) {
                 var h5 = doc.createElement('h5');
                 h5.className = 'pin-note-subheading';
@@ -937,10 +946,10 @@
                 i++;
                 continue;
             }
-            if (/^\s*>\s?/.test(line)) {
+            if (PIN_QUOTE_RE.test(line)) {
                 var quoteLines = [];
                 while (i < lines.length) {
-                    var qMatch = /^\s*>\s?(.*)$/.exec(lines[i]);
+                    var qMatch = PIN_QUOTE_RE.exec(lines[i]);
                     if (!qMatch) break;
                     quoteLines.push(qMatch[1]);
                     i++;
@@ -951,28 +960,28 @@
                 body.appendChild(bq);
                 continue;
             }
-            if (/^\s*[-*]\s+/.test(line)) {
+            if (PIN_UL_RE.test(line)) {
                 var ul = doc.createElement('ul');
                 ul.className = 'pin-note-list';
                 while (i < lines.length) {
-                    var ulMatch = /^\s*[-*]\s+(.+)$/.exec(lines[i]);
+                    var ulMatch = PIN_UL_RE.exec(lines[i]);
                     if (!ulMatch) break;
                     var uLi = doc.createElement('li');
-                    appendPinInlineNodes(doc, uLi, ulMatch[1]);
+                    appendPinInlineNodes(doc, uLi, ulMatch[1].trim());
                     ul.appendChild(uLi);
                     i++;
                 }
                 body.appendChild(ul);
                 continue;
             }
-            if (/^\s*\d+\.\s+/.test(line)) {
+            if (PIN_OL_RE.test(line)) {
                 var ol = doc.createElement('ol');
                 ol.className = 'pin-note-list';
                 while (i < lines.length) {
-                    var olMatch = /^\s*\d+\.\s+(.+)$/.exec(lines[i]);
+                    var olMatch = PIN_OL_RE.exec(lines[i]);
                     if (!olMatch) break;
                     var oLi = doc.createElement('li');
-                    appendPinInlineNodes(doc, oLi, olMatch[1]);
+                    appendPinInlineNodes(doc, oLi, olMatch[1].trim());
                     ol.appendChild(oLi);
                     i++;
                 }
@@ -989,8 +998,9 @@
                 p.className = 'pin-note-p';
                 appendPinInlineNodes(doc, p, paraLines.join('\n'));
                 body.appendChild(p);
-            } else {
-                i++;
+            }
+            if (i <= loopStart) {
+                i = loopStart + 1;
             }
         }
         return body;
@@ -1061,7 +1071,7 @@
         var remainingCount = 0;
         for (var r = 0; r < rendered.length; r++) {
             var renderedKey = rendered[r].getAttribute('data-pin-for');
-            var wantedNote = Object.hasOwn(wanted, renderedKey) ? wanted[renderedKey] : null;
+            var wantedNote = Object.prototype.hasOwnProperty.call(wanted, renderedKey) ? wanted[renderedKey] : null;
             if (!wantedNote && rendered[r].parentNode) {
                 rendered[r].parentNode.removeChild(rendered[r]);
             } else if (wantedNote) {

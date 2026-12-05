@@ -6,6 +6,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 class ReaderPinNoteBridgeTest {
 
@@ -384,5 +385,147 @@ class ReaderPinNoteBridgeTest {
             .start()
         val output = proc.inputStream.bufferedReader().readText()
         assertEquals("Node minimal DOM pin-note test failed: $output", 0, proc.waitFor())
+    }
+
+    @Test
+    fun `renderPinNotes terminates cleanly on empty markers, empty quotes, and unclosed code fences`() {
+        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
+        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+
+        val scriptFile = tempFolder.newFile("verify_pin_note_edge_markers.js")
+        scriptFile.writeText(
+            """
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const createdDetails = [];
+            const fakeBlock = {
+                nodeType: 1,
+                getAttribute: (k) => (k === 'data-block-id' ? 'B02' : null),
+                classList: { add() {}, remove() {}, contains() { return false; } },
+                insertAdjacentElement(pos, el) {
+                    if (pos === 'afterend') createdDetails.push(el);
+                }
+            };
+            const fakeDoc = {
+                body: { getAttribute: () => '2' },
+                addEventListener() {},
+                createElement(tag) {
+                    return {
+                        nodeType: 1,
+                        tagName: tag.toUpperCase(),
+                        className: '',
+                        attrs: {},
+                        children: [],
+                        textContent: '',
+                        setAttribute(k, v) { this.attrs[k] = String(v); },
+                        getAttribute(k) { return this.attrs[k] || null; },
+                        appendChild(c) { this.children.push(c); },
+                        parentNode: {
+                            removeChild(child) {
+                                const idx = createdDetails.indexOf(child);
+                                if (idx >= 0) createdDetails.splice(idx, 1);
+                            }
+                        }
+                    };
+                },
+                createTextNode(text) {
+                    return { nodeType: 3, textContent: String(text == null ? '' : text) };
+                },
+                querySelectorAll(sel) {
+                    if (sel.indexOf('details.pin-note') >= 0) return createdDetails.slice();
+                    if (sel === '[data-block-id]') return [fakeBlock];
+                    return [];
+                }
+            };
+
+            class FakeRenderer {
+                constructor() { this.attrs = {}; this.pages = 4; this.page = 1; }
+                setAttribute(k, v) { this.attrs[k] = String(v); }
+                removeAttribute(k) { delete this.attrs[k]; }
+                setStyles() {}
+                getContents() { return [{ index: 0, doc: fakeDoc }]; }
+                async goTo() {}
+            }
+
+            class FakeView {
+                constructor() {
+                    this.listeners = {};
+                    this.renderer = new FakeRenderer();
+                    this.book = { sections: [{ id: 'OEBPS/ch_02.xhtml' }] };
+                }
+                addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+                async open() {}
+                async init() {}
+                async addAnnotation() {}
+                async deleteAnnotation() {}
+                close() {}
+                remove() {}
+            }
+
+            const sandbox = {
+                console, Map, Promise, Set, RegExp, JSON, Math, Number, String, Array, Object, TypeError,
+                setTimeout, clearTimeout,
+                fetch: async () => ({ ok: true, text: async () => '', blob: async () => ({}) }),
+                document: {
+                    getElementById: () => ({ appendChild() {} }),
+                    createElement: () => new FakeView()
+                },
+                BanReadNative: { onBridgeReady() {}, onRelocated() {}, onError(e) { throw new Error(e); } },
+                Foliate: {
+                    Overlayer: { highlight: () => {}, underline: () => {}, squiggly: () => {} },
+                    EPUB: class { init() { return Promise.resolve({ sections: [{ id: 'OEBPS/ch_02.xhtml' }] }); } }
+                }
+            };
+            sandbox.globalThis = sandbox;
+            vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+
+            (async () => {
+                const bridge = sandbox.BanReadBridge;
+                await bridge.openBook('https://appassets.androidplatform.net/books/B_PIN_EDGE/');
+
+                const edgeComment = [
+                    '# ',
+                    '## ',
+                    '- ',
+                    '* ',
+                    '1. ',
+                    '> ',
+                    '- 正常无序项',
+                    '1. 正常有序项',
+                    '```',
+                    'unclosed code line 1',
+                    'unclosed code line 2'
+                ].join('\n');
+
+                await bridge.renderDecorations([
+                    { noteId: 'edge1', anchor: { ordinal: 2, blockId: 'B02' }, colorToken: 'YELLOW', comment: edgeComment }
+                ]);
+
+                assert.strictEqual(createdDetails.length, 1);
+                const details = createdDetails[0];
+                assert.strictEqual(details.children[0].textContent, '眉批');
+                const body = details.children[1];
+                assert.strictEqual(body.tagName, 'DIV');
+                assert.strictEqual(body.className, 'pin-note-body');
+                assert.strictEqual(body.children.some(c => c.tagName === 'UL' && c.children.length === 1), true);
+                assert.strictEqual(body.children.some(c => c.tagName === 'OL' && c.children.length === 1), true);
+                const pre = body.children.find(c => c.tagName === 'PRE');
+                assert.ok(pre, 'unclosed code fence should render as PRE');
+                assert.strictEqual(pre.children[0].textContent, 'unclosed code line 1\nunclosed code line 2');
+            })().catch(err => { console.error(err); process.exit(1); });
+            """.trimIndent(),
+        )
+        val proc = ProcessBuilder("node", scriptFile.absolutePath, bridgeFile.absolutePath)
+            .redirectErrorStream(true)
+            .start()
+        val finished = proc.waitFor(5, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            throw AssertionError("Node edge marker test timed out (likely infinite loop in buildPinNoteBody)")
+        }
+        val output = proc.inputStream.bufferedReader().readText()
+        assertEquals("Node edge marker pin-note test failed: $output", 0, proc.exitValue())
     }
 }

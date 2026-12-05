@@ -470,4 +470,30 @@ class CompanionArtifactFormatterTest {
         assertTrue(ctx.contains("核心命题"))
         assertTrue(ctx.contains("制度变迁的动力"))
     }
+
+    @Test
+    fun `generic json fallback bounds recursion depth on deeply nested objects and arrays`() {
+        var nested: JsonObject = buildJsonObject { put("leaf", "deep_leaf_value") }
+        for (level in 11 downTo 1) {
+            val child = nested
+            nested = buildJsonObject {
+                put(
+                    "level_$level",
+                    buildJsonArray {
+                        add(child)
+                    },
+                )
+            }
+        }
+        val artifact = AuditedArtifact.StructuredDiagram(
+            blueprint = "custom_deep",
+            caption = "深层嵌套蓝图",
+            data = nested,
+        )
+        val md = CompanionArtifactFormatter.formatArtifactAsMarkdown(artifact)
+        assertFalse(md.contains("```json"))
+        assertTrue(md.contains("level_1"))
+        assertFalse("Deeply nested leaf beyond depth limit should be truncated", md.contains("deep_leaf_value"))
+        assertTrue(md.contains("已截断"))
+    }
 }
