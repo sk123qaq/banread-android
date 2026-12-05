@@ -2,9 +2,6 @@ package app.banread.app
 
 import app.banread.ai.AiRuntimeFactory
 import app.banread.ai.InMemorySecretVaultAdapter
-import app.banread.app.IncomingAppIntent
-import app.banread.app.IncomingIntentRouter
-import app.banread.app.IncomingIntentSnapshot
 import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.ui.bookshelf.BookshelfSortOption
 import app.banread.app.ui.bookshelf.BookshelfViewModel
@@ -358,7 +355,7 @@ class W25BookshelfDetailAndIntentTest {
     fun `multi import reports new duplicate and failed counts`() = runTest {
         val vault = FakeLibraryVault()
         val registry = loadTestProfileRegistry()
-        val vm = BookshelfViewModel(vault, registry)
+        val vm = BookshelfViewModel(vault, registry, ioDispatcher = mainRule.dispatcher)
         vault.importLocalHandler = { uri ->
             when (uri) {
                 "file:///new.txt" -> Result.success(
@@ -410,7 +407,7 @@ class W25BookshelfDetailAndIntentTest {
     fun `zip study pack failure falls back to direct book import`() = runTest {
         val vault = FakeLibraryVault()
         val registry = loadTestProfileRegistry()
-        val vm = BookshelfViewModel(vault, registry)
+        val vm = BookshelfViewModel(vault, registry, ioDispatcher = mainRule.dispatcher)
         var ingestCalls = 0
         var importCalls = 0
         vault.ingestPackHandler = {
@@ -443,7 +440,7 @@ class W25BookshelfDetailAndIntentTest {
     fun `batch perspective applies to selection and leaves batch mode`() = runTest {
         val vault = FakeLibraryVault()
         val registry = loadTestProfileRegistry()
-        val vm = BookshelfViewModel(vault, registry)
+        val vm = BookshelfViewModel(vault, registry, ioDispatcher = mainRule.dispatcher)
         vault.worksFlow.value = listOf(
             sampleWorkSummary("w1", "第一本"),
             sampleWorkSummary("w2", "第二本"),
@@ -462,7 +459,7 @@ class W25BookshelfDetailAndIntentTest {
     fun `metadata dialog saves title author and cloth color`() = runTest {
         val vault = FakeLibraryVault()
         val registry = loadTestProfileRegistry()
-        val vm = BookshelfViewModel(vault, registry)
+        val vm = BookshelfViewModel(vault, registry, ioDispatcher = mainRule.dispatcher)
         val work = sampleWorkSummary("w1", "旧名")
         vault.worksFlow.value = listOf(work)
 
@@ -779,6 +776,7 @@ class W25BookshelfDetailAndIntentTest {
             syncCoordinator = null,
             shareCoordinator = shareCoord,
             libraryVault = vault,
+            ioDispatcher = mainRule.dispatcher,
         )
 
         vm.openShareSendDialog(
@@ -990,6 +988,7 @@ class W25BookshelfDetailAndIntentTest {
                 if (id == w1.workId) error("purge failed for b_one")
             },
             readerEngine = reader,
+            ioDispatcher = mainRule.dispatcher,
         )
 
         assertEquals(listOf(w2.workId, w1.workId), vm.uiState.value.filteredWorks.map { it.workId })
@@ -1012,16 +1011,18 @@ class W25BookshelfDetailAndIntentTest {
         assertFalse(vm.uiState.value.batchMode)
 
         vault.importLocalHandler = {
-            Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("EPUB contains DRM rights.xml")))
+            Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("Package contains restricted rights.xml")))
         }
         vm.importLocalUri("file:///drm.epub", "drm.epub")
         assertEquals("检测到 DRM 或不受支持的格式", vm.uiState.value.importErrorTitle)
         assertTrue(vm.uiState.value.importErrorDetail.orEmpty().contains("DRM"))
+        vm.dismissImportError()
 
         vault.importLocalHandler = {
             Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("File is encrypted")))
         }
         vm.importLocalUri("file:///enc.epub", "enc.epub")
+        assertEquals("检测到 DRM 或不受支持的格式", vm.uiState.value.importErrorTitle)
         assertTrue(vm.uiState.value.importErrorDetail.orEmpty().contains("DRM"))
     }
 

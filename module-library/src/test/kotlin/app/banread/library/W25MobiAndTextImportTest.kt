@@ -453,14 +453,16 @@ class W25MobiAndTextImportTest {
 
         val foliateKf8 = runFoliateBundleKf8(kf8File)
         assertEquals(listOf(sec1, sec2), foliateKf8.sections)
-        assertEquals(listOf("第一卷", "第二章 归港"), foliateKf8.topTocLabels)
-        assertEquals(listOf("第一章 KF8 启程"), foliateKf8.childTocLabels)
+        assertEquals(listOf("第一卷"), foliateKf8.topTocLabels)
+        assertEquals(listOf("第一章 KF8 启程", "第二章 归港"), foliateKf8.childTocLabels)
 
         val parsedKf8 = MobiBookParser.parse(kf8File)
         assertEquals("AZW3", parsedKf8.formatName)
         assertEquals(2, parsedKf8.chapters.size)
         assertEquals("第一章 KF8 启程", parsedKf8.chapters[0].title)
         assertEquals("第二章 归港", parsedKf8.chapters[1].title)
+        assertTrue(parsedKf8.chapters[0].blocks.any { it.cleanText.contains("KF8 正文第一段") })
+        assertTrue(parsedKf8.chapters[1].blocks.any { it.cleanText.contains("标题必须来自 NCX headingLevel=1") })
         assertTrue(parsedKf8.chapters[0].blocks.any { it.kind == MarkdownBlockKind.IMAGE && it.imageRel == "images/mobi_1.png" })
         assertTrue(parsedKf8.images.containsKey("images/mobi_1.png"))
         assertNotNull(parsedKf8.cover)
@@ -628,16 +630,16 @@ class W25MobiAndTextImportTest {
         )
         closeables += vault as Closeable
 
-        val badTxt = File(tempFolder.newFolder("badtxt_${System.nanoTime()}"), "bad.txt").apply {
-            writeBytes(byteArrayOf(0x01, 0x00, 0x02, 0x03))
+        val blankTxt = File(tempFolder.newFolder("badtxt_${System.nanoTime()}"), "bad.txt").apply {
+            writeText("   \n\t  ", Charsets.UTF_8)
         }
-        val badMd = File(tempFolder.newFolder("badmd_${System.nanoTime()}"), "bad.md").apply {
-            writeBytes(byteArrayOf(0x00, 0x23, 0x20))
+        val blankMd = File(tempFolder.newFolder("badmd_${System.nanoTime()}"), "bad.md").apply {
+            writeText("  \n  ", Charsets.UTF_8)
         }
         val badMobi = buildMobi(MobiSpec(html = "<html><body><p>x</p></body></html>", encryptionType = 2))
 
-        assertTrue(vault.importLocalBook(badTxt.absolutePath, "bad.txt").isFailure)
-        assertTrue(vault.importLocalBook(badMd.absolutePath, "bad.md").isFailure)
+        assertTrue(vault.importLocalBook(blankTxt.absolutePath, "bad.txt").isFailure)
+        assertTrue(vault.importLocalBook(blankMd.absolutePath, "bad.md").isFailure)
         assertTrue(vault.importLocalBook(badMobi.absolutePath, "bad.mobi").isFailure)
 
         assertTrue(vault.listWorks().isEmpty())
@@ -670,6 +672,15 @@ class W25MobiAndTextImportTest {
         db.close()
 
         val upgraded = vault.getWorkSummary(importedEpub.workId)!!
+        val checkDb = LibraryDatabase.build(context, allowInMemory = false)
+        val versionAfter = checkDb.openHelper.readableDatabase.query(
+            "SELECT parserVersion FROM works WHERE workId = ?",
+            arrayOf(importedEpub.workId.raw),
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else -1
+        }
+        checkDb.close()
+        assertEquals(5, versionAfter)
         assertEquals("用户EPUB书名", upgraded.title)
         assertEquals("用户EPUB作者", upgraded.author)
         assertEquals("#123456", upgraded.clothColor)
@@ -1200,13 +1211,13 @@ class W25MobiAndTextImportTest {
                 writeVarint(this, 0) // parent = 0
             }.toByteArray(),
             "002" to ByteArrayOutputStream().apply {
-                val valBuf = ByteArrayOutputStream().apply { writeVarint(this, 99) }.toByteArray()
-                write(0x7F) // 0x1F + 0x60 (tag21 ctrl==mask multi-bit)
+                val valBuf = ByteArrayOutputStream().apply { writeVarint(this, 0) }.toByteArray()
+                write(0x7F) // 0x1F + 0x60 (tag21 ctrl==mask multi-bit, parent=0)
                 writeVarint(this, valBuf.size)
                 writeVarint(this, 10)
                 writeVarint(this, 10)
                 writeVarint(this, cncxOffsets[2]) // "第二章 归港"
-                writeVarint(this, 0) // headingLevel 0
+                writeVarint(this, 1) // headingLevel 1: ensures non-zero heading levels are preserved
                 writeVarint(this, 1) // fid 1
                 writeVarint(this, 0) // frag off
                 write(valBuf)

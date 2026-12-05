@@ -342,7 +342,6 @@ private data class PendingCompanionOpenRequest(
     val selectedText: String,
     val toolId: ToolId?,
     val selectedBlockIds: List<app.banread.model.BlockId> = emptyList(),
-    val onJumpedToReader: (ReadingAnchor) -> Unit,
 )
 
 @Composable
@@ -625,7 +624,6 @@ private fun BanReadAppRoot(
                             selectionAnchor = null,
                             selectedText = "",
                             toolId = jump.toolId.takeIf { !jump.isDesktopNote && jump.scopeKey.startsWith("chapter:") },
-                            onJumpedToReader = {},
                         )
                         navigateTo(BanReadRoute.ReflowReader(route.workId))
                     },
@@ -688,6 +686,14 @@ private fun BanReadAppRoot(
                 readerVm.setActiveHighlightBlock(companionHighlightBlockId)
             }
 
+            val readerUiState by readerVm.uiState.collectAsState()
+            val activeReaderOrdinal = readerUiState.sessionState.currentCursor?.ordinal
+            LaunchedEffect(route.workId, activeReaderOrdinal) {
+                if (pendingCompanionOpen?.workId == route.workId) return@LaunchedEffect
+                val ordinal = activeReaderOrdinal ?: return@LaunchedEffect
+                companionVm?.syncReaderChapter(route.workId, ordinal)
+            }
+
             LaunchedEffect(companionVm, pendingCompanionOpen, route.workId) {
                 val vm = companionVm ?: return@LaunchedEffect
                 val req = pendingCompanionOpen ?: return@LaunchedEffect
@@ -703,14 +709,6 @@ private fun BanReadAppRoot(
                     selectedBlockIds = req.selectedBlockIds,
                     onJumpedToReader = { readerVm.markJumpedFromCompanion() },
                 )
-            }
-
-            val readerUiState by readerVm.uiState.collectAsState()
-            val activeReaderOrdinal = readerUiState.sessionState.currentCursor?.ordinal
-            LaunchedEffect(route.workId, activeReaderOrdinal) {
-                if (pendingCompanionOpen?.workId == route.workId) return@LaunchedEffect
-                val ordinal = activeReaderOrdinal ?: return@LaunchedEffect
-                companionVm?.syncReaderChapter(route.workId, ordinal)
             }
 
             val workScopedPins = if (companionState.workId == route.workId) {
@@ -771,7 +769,6 @@ private fun BanReadAppRoot(
                             selectedText = pinSelectedText,
                             toolId = toolId,
                             selectedBlockIds = listOf(blockId),
-                            onJumpedToReader = { readerVm.markJumpedFromCompanion() },
                         )
                     }
                 },
@@ -799,9 +796,6 @@ private fun BanReadAppRoot(
                             selectedText = selText,
                             toolId = toolId,
                             selectedBlockIds = selBlockIds,
-                            onJumpedToReader = {
-                                readerVm.markJumpedFromCompanion()
-                            },
                         )
                     }
                 },

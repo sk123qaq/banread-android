@@ -44,6 +44,7 @@ import app.banread.sync.SyncStatusSnapshot
 import app.banread.sync.WebDavConfig
 import app.banread.app.ui.common.userFacingErrorText
 import app.banread.app.ui.common.userFacingFailureText
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -275,6 +276,7 @@ class SettingsViewModel(
     private val shareCoordinator: ShareCoordinator? = null,
     private val libraryVault: LibraryVault? = null,
     private val readerEngine: ReaderEngine? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -1475,7 +1477,7 @@ class SettingsViewModel(
         if (covered && bookManifestsScopeKey == scopeKey) return
         bookManifestsJob?.cancel()
         bookManifestsJob = viewModelScope.launch {
-            val map = withContext(Dispatchers.IO) {
+            val map = withContext(ioDispatcher) {
                 LinkedHashMap<WorkId, ShareManifest>().also { map ->
                     for (w in works) {
                         if (!isActive) break

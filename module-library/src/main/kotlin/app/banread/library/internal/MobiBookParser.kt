@@ -981,7 +981,7 @@ internal object MobiBookParser {
                 val between = html.substring(cursor, match.range.first)
                 appendText(out, between, depth, listDepth, headingDepth)
                 cursor = match.range.last + 1
-                var tag = quoteTagAttributes(match.value)
+                val tag = quoteTagAttributes(match.value)
                 val lower = tag.lowercase()
                 when {
                     lower.startsWith("<p") && !lower.startsWith("<pre") && !lower.startsWith("<param") -> {
@@ -1022,7 +1022,6 @@ internal object MobiBookParser {
                     }
                     else -> out.append(tag)
                 }
-                if (tag.isEmpty()) tag = ""
             }
             appendText(out, html.substring(cursor.coerceAtMost(html.length)), depth, listDepth, headingDepth)
             if (depth > 0) out.append("</p>")
@@ -1081,7 +1080,11 @@ internal object MobiBookParser {
                         out.append(tag, valStart, i)
                     } else {
                         val valStart = i
-                        while (i < tag.length && !tag[i].isWhitespace() && tag[i] != '/' && tag[i] != '>') {
+                        while (i < tag.length &&
+                            !tag[i].isWhitespace() &&
+                            tag[i] != '>' &&
+                            !(tag[i] == '/' && i + 1 < tag.length && tag[i + 1] == '>')
+                        ) {
                             i++
                         }
                         out.append('"').append(tag, valStart, i).append('"')

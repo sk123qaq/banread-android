@@ -16,10 +16,12 @@ import app.banread.model.ImportedWork
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -57,6 +59,7 @@ class BookshelfViewModel(
     private val onPurgeWorkState: suspend (WorkId) -> Unit = {},
     private val readerEngine: ReaderEngine? = null,
     private val pdfPageCountResolver: suspend (WorkId) -> Int = { 0 },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private data class LocalBookshelfOverlay(
@@ -95,13 +98,19 @@ class BookshelfViewModel(
     }
 
     init {
-        viewModelScope.launch {
-            (readerEngine?.observeAllProgress() ?: kotlinx.coroutines.flow.flowOf(emptyList()))
-                .collect { shards ->
-                    progressByWork.value = withContext(Dispatchers.IO) {
-                        shards.associate { shard -> shard.workId to progressFor(shard) }
+        if (readerEngine != null) {
+            viewModelScope.launch {
+                readerEngine.observeAllProgress()
+                    .collectLatest { shards ->
+                        progressByWork.value = if (shards.isEmpty()) {
+                            emptyMap()
+                        } else {
+                            withContext(ioDispatcher) {
+                                shards.associate { shard -> shard.workId to progressFor(shard) }
+                            }
+                        }
                     }
-                }
+            }
         }
     }
 
@@ -447,7 +456,6 @@ class BookshelfViewModel(
                 libraryVault.overrideProfile(workId, next.readType, effectiveSubKind)
                 overlay.value = overlay.value.copy(
                     statusMessage = "已切换为${next.name}视角",
-                    perspectiveTarget = null,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -456,6 +464,8 @@ class BookshelfViewModel(
                     importErrorTitle = "切换视角失败",
                     importErrorDetail = userFacingErrorText(failure, "无法切换阅读视角"),
                 )
+            } finally {
+                overlay.value = overlay.value.copy(perspectiveTarget = null)
             }
         }
     }

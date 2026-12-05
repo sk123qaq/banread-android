@@ -12,7 +12,6 @@ import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterOutlineItem
 import app.banread.model.CompanionArchiveItem
 import app.banread.model.CompanionEngine
-import app.banread.model.HighlightStyle
 import app.banread.model.LibraryVault
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReadProfileId
@@ -213,10 +212,18 @@ class BookDetailViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Throwable) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    errorMessage = userFacingErrorText(failure, "无法加载书籍目录"),
-                )
+                val current = _uiState.value
+                _uiState.value = if (current.outline != null) {
+                    current.copy(
+                        isLoading = false,
+                        snackbarMessage = userFacingErrorText(failure, "无法刷新书籍详情"),
+                    )
+                } else {
+                    current.copy(
+                        isLoading = false,
+                        errorMessage = userFacingErrorText(failure, "无法加载书籍目录"),
+                    )
+                }
             }
         }
     }

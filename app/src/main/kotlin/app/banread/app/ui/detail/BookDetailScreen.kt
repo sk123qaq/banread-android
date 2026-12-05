@@ -49,7 +49,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -614,6 +613,7 @@ private fun DetailHeroCard(
                         progress >= 100 && !isPdf -> "已通读 · 总 ${state.totalMinutes} 分钟"
                         progress >= 100 && isPdf -> "已通读 · 共 ${state.totalPdfPages.coerceAtLeast(1)} 页"
                         isPdf && state.totalPdfPages > 0 -> "第 ${(state.currentPageIndex ?: 0) + 1} / ${state.totalPdfPages} 页"
+                        isPdf -> "PDF 文档"
                         else -> "预计剩余 ${state.remainingMinutes} 分钟 / 总 ${state.totalMinutes} 分钟"
                     },
                     color = palette.ink3,

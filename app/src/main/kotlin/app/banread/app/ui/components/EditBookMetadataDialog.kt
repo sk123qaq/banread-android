@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.banread.app.ui.theme.BanReadTheme
-import app.banread.app.ui.theme.contrastOnColor
 import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.model.CoverDisplayMode
 import app.banread.model.WorkSummary
@@ -68,6 +67,20 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 val BookClothPaletteColors = listOf("#2C4056", "#7A2E22", "#2F6A52", "#5B3D5C", "#87500E")
+
+internal fun resolveClothPreviewInks(bg: Color): Pair<Color, Color> {
+    val darkInk = Color(0xFF0B0E14)
+    val bgLum = bg.luminance()
+    fun contrast(fg: Color): Float {
+        val fgLum = fg.luminance()
+        val lighter = maxOf(fgLum, bgLum)
+        val darker = minOf(fgLum, bgLum)
+        return (lighter + 0.05f) / (darker + 0.05f)
+    }
+    val primaryInk = if (contrast(darkInk) >= contrast(Color.White)) darkInk else Color.White
+    val secondaryInk = primaryInk.copy(alpha = 0.92f)
+    return primaryInk to secondaryInk
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -129,7 +142,7 @@ fun EditBookMetadataDialog(
     }
 
     val previewBg = if (useClothSpine || previewBitmap == null) {
-        clothColor?.let(::parseHexColorOrFallback) ?: palette.paperDeep
+        if (clothColor.isNotBlank()) parseHexColorOrFallback(clothColor) else palette.paperDeep
     } else {
         palette.paperDeep
     }
@@ -183,7 +196,7 @@ fun EditBookMetadataDialog(
                                 modifier = Modifier.padding(8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                val primaryInk = contrastOnColor(previewBg)
+                                val (primaryInk, secondaryInk) = resolveClothPreviewInks(previewBg)
                                 Text(
                                     text = title.ifBlank { "未命名" },
                                     fontSize = 11.sp,
@@ -193,7 +206,7 @@ fun EditBookMetadataDialog(
                                 Text(
                                     text = author.ifBlank { " " },
                                     fontSize = 9.sp,
-                                    color = primaryInk.copy(alpha = 0.88f),
+                                    color = secondaryInk,
                                     maxLines = 2,
                                 )
                             }
