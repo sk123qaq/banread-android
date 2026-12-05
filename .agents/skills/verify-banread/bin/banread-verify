@@ -48,11 +48,27 @@ PY=$SKILL_DIR/bin/ui.py
 FIXTURE_SRC=$SKILL_DIR/bin/make-fixture-epub.py
 FIXTURE=${BANREAD_FIXTURE:-/tmp/verify-sample.epub}
 
+# Never inherit a physical device serial from the caller's environment.
+unset ANDROID_SERIAL
 export ADB SERIAL
 adb() { "$ADB" -s "$SERIAL" "$@"; }
 ui() { python3 "$PY" "$@"; }
 say() { printf '%s\n' "$*" >&2; }
 die() { say "FAIL: $*"; exit 1; }
+
+guard_emulator_serial() {
+  [[ $SERIAL =~ ^emulator-[0-9]+$ ]] \
+    || die "refusing non-emulator serial '$SERIAL' (physical phones are off-limits)"
+}
+
+guard_owned_avd() {
+  guard_emulator_serial
+  local avd_name
+  avd_name=$(owned_avd)
+  if [[ -n $avd_name && $avd_name != "$AVD" ]]; then
+    die "refusing to touch $SERIAL: its avd is '$avd_name', not '$AVD'"
+  fi
+}
 
 run_dir() {
   local id=${VERIFY_RUN:-}
@@ -82,6 +98,7 @@ wait_boot() {
 }
 
 cmd_doctor() {
+  guard_emulator_serial
   local bad=0
   [[ -x $ADB ]] || { say "no adb at $ADB (set ANDROID_HOME or ANDROID_SDK_ROOT)"; return 1; }
   local state
@@ -142,6 +159,7 @@ cmd_doctor() {
 }
 
 cmd_up() {
+  guard_emulator_serial
   local build=0
   [[ ${1:-} == --build ]] && build=1
   mkdir -p "$ARTIFACTS"
@@ -165,6 +183,7 @@ cmd_up() {
   fi
 
   if [[ $("$ADB" devices | awk -v s="$SERIAL" '$1 == s {print $2}') == device ]]; then
+    guard_owned_avd
     say "emulator already running on $SERIAL (avd $(owned_avd))"
   else
     # swiftshader_indirect segfaults on this host; -gpu off + no Vulkan is the stable boot.
@@ -175,7 +194,7 @@ cmd_up() {
     say "booting $AVD (pid $(cat "$run/emulator.pid"), log $run/emulator.log)"
     wait_boot 300 || { tail -20 "$run/emulator.log" >&2; die "emulator did not finish booting"; }
   fi
-  "$ADB" wait-for-device
+  adb wait-for-device
   for k in window transition animator; do
     adb shell settings put global "${k}_animation_scale" 0 >/dev/null
   done
@@ -191,6 +210,7 @@ cmd_up() {
 }
 
 cmd_down() {
+  guard_emulator_serial
   local run
   run=$(run_dir)
   if [[ $("$ADB" devices | awk -v s="$SERIAL" '$1 == s {print $2}') != device ]]; then
@@ -216,6 +236,7 @@ cmd_down() {
 }
 
 cmd_open() {
+  guard_owned_avd
   local attempt
   for attempt in 1 2 3; do
     adb shell am start -W -n "$ACTIVITY" >/dev/null 2>&1
@@ -231,6 +252,7 @@ cmd_open() {
 }
 
 cmd_reset() {
+  guard_owned_avd
   adb shell am force-stop "$APP_ID"
   adb shell pm clear "$APP_ID" >/dev/null || die "pm clear failed"
   say "cleared app data (books, progress, prefs)"
@@ -259,6 +281,7 @@ close_picker() {
 }
 
 cmd_import_local() {
+  guard_owned_avd
   local file=${1:-$FIXTURE}
   if [[ ! -f $file ]]; then
     say "building fixture epub -> $file"

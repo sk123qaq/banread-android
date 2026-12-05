@@ -6,7 +6,7 @@
  *
  * Source of truth:
  *   module-reader/src/main/kotlin/app/banread/reader/internal/DefaultReaderEngine.kt
- *   Sync commit: 13b87a5
+ *   Sync commit: ab69d29
  *
  * Since ca325e3 ("serialize DefaultReaderEngine session lifecycle under
  * mutex", #14) each public entry point of the engine runs its whole body
@@ -70,15 +70,17 @@ Init ==
 
 (* ---------------------------------------------------------------------------
  * open(): in the code as it is, the whole body is inside `mutex.withLock`
- * (109-176) and the call completes before the mutex is released. In one lock
+ * (115-182) and the call completes before the mutex is released. In one lock
  * hold it does:
- *   110      flushPendingProgressInternal()   (writes deferred positions)
- *   147      rendererPort.load(assetRoot, resolvedInitial)
- *   160-164  _activeState.value = ReaderSessionState(workId = workId, ...)
- *   165      startCollectingLocationEvents(workId)
- *   166      pushStylesToRendererLocked()
+ *   116      flushPendingProgressInternal()   (writes deferred positions)
+ *   153      rendererPort.load(assetRoot, resolvedInitial)
+ *   154-165  dao.upsertProgress(...)        (initial row when saved == null)
+ *   166-170  _activeState.value = ReaderSessionState(workId = workId, ...)
+ *   171      startCollectingLocationEvents(workId)
+ *   172      pushStylesToRendererLocked()
+ *   173-175  rendererPort.renderDecorations(existingNotes.filterNotBookmarks())
  * Because all of that is serialized, it is a single action here. The code
- * loads before it writes `_activeState` (comment at 146: "Load before mutating
+ * loads before it writes `_activeState` (comment at 152: "Load before mutating
  * _activeState or replacing locationCollectorJob so cancellation/failure
  * leaves no torn state"); atomically the order does not matter for the
  * invariants below, which only compare the three books once the call settles.
@@ -106,7 +108,7 @@ OpenUnlockedLock(t, w) ==
     /\ UNCHANGED <<switching, switchTarget, rendered, collector, badWrite>>
 
 (* Pre-fix: `startCollectingLocationEvents(workId)`, which cancels the old job
- * and starts one that closes over its own workId (463-470), ran unlocked. *)
+ * and starts one that closes over its own workId (610-617), ran unlocked. *)
 OpenUnlockedCollector(t) ==
     /\ Unlocked
     /\ phase[t] = "LOCKED"
@@ -132,14 +134,15 @@ OpenUnlockedReturn(t) ==
 
 (* ---------------------------------------------------------------------------
  * switchPdfSurface(): the guard, the load and the `_activeState` copy all run
- * inside one `mutex.withLock` (198-243). It reads `isActive = _activeState
- * .value.workId == workId` at 201 and, only when that is TRUE, calls
- * `rendererPort.load` at 214 and copies the new mode/cursor into
- * `_activeState` at 215-218. So a switch can only render the book it was
- * given while that book is the active one, and nothing can change `active`
- * between the test and the load. Modeled as one action, and only for the
- * active-book branch; the non-active branch (233-241) only writes that book's
- * progress row and touches nothing the invariants compare.
+ * inside one `mutex.withLock` (204-251). It reads `isActive = _activeState
+ * .value.workId == workId` at 207 and, only when that is TRUE, calls
+ * `rendererPort.load` at 220, copies the new mode/cursor into `_activeState`
+ * at 221-224, persists progress at 225-234, and pushes styles/decorations at
+ * 235-238. So a switch can only render the book it was given while that book
+ * is the active one, and nothing can change `active` between the test and the
+ * load. Modeled as one action, and only for the active-book branch; the
+ * non-active branch (239-249) only writes that book's progress row and touches
+ * nothing the invariants compare.
  * -------------------------------------------------------------------------- *)
 Switch(t, w) ==
     /\ ~Unlocked
@@ -172,30 +175,32 @@ Quiescent ==
     /\ \A t \in Openers : switching[t] = "IDLE"
 
 (* ---------------------------------------------------------------------------
- * goTo(): the read of `_activeState.value.workId` (251), the renderer
- * navigation (252-256) and `applyCursorObservationLocked(activeWorkId,
- * anchor)` (257) all run inside one `mutex.withLock` (250-258). The anchor
+ * goTo(): the read of `_activeState.value.workId` (257), the renderer
+ * navigation (258-262) and `applyCursorObservationLocked(activeWorkId,
+ * anchor)` (263) all run inside one `mutex.withLock` (256-264). The anchor
  * describes a position in the book the user is looking at, that is, the book
  * last handed to `rendererPort.load` (`rendered`); the row it is written to is
  * the book named `active`. When those disagree the position of one book lands
  * in another book's row.
  *
- * The write is deferred now: `applyCursorObservationLocked` (478-486) returns
- * unless `active` still names the caller's book, updates the in-memory
- * cursor, and schedules `scheduleDebouncedProgressPersist` (488-514); the SQLite
- * row is written later by `flushWorkProgress` (530-556). Row and anchor are
- * fixed when the write is scheduled, keyed by the same work id, so latching
- * `badWrite` here still covers the deferred write.
+ * The write is deferred now: `applyCursorObservationLocked` (625-633) returns
+ * unless `active` still names the caller's book (627), updates the in-memory
+ * cursor (629-631), and schedules `scheduleDebouncedProgressPersist` (635-661);
+ * the SQLite row is written later by `flushWorkProgress` (677-702). Row and
+ * anchor are fixed when the write is scheduled, keyed by the same work id, so
+ * latching `badWrite` here still covers the deferred write.
  *
  * Assumption (not enforced by the engine): open() has returned before goTo()
- * runs. Only BookDetailViewModel.kt:145->:163 sequences the two; jump taps
- * (ReflowReaderViewModel.kt:202, PdfReaderViewModel.kt:113) are not gated.
+ * runs. BookDetailViewModel.kt (340->341, 366->367, 386->387) and
+ * PdfReaderViewModel.kt (onSurfaceRecreated: 285->288) sequence the two;
+ * ReflowReaderViewModel.kt (513, 553, 568, 637, 1004, 1016) and
+ * CompanionViewModel.kt (934) goTo() handlers are not gated by open().
  * goTo() now blocks on the same mutex as open(), so a jump tap that arrives
  * mid-open waits for the load instead of racing it; the assumption is kept so
  * the model still describes the settled-state write.
  *
  * Only goTo()'s write is modeled. Progress writes driven by the location
- * collector (472-476 -> 478-486) are not.
+ * collector (619-623 -> 625-633) are not.
  * -------------------------------------------------------------------------- *)
 GoTo ==
     /\ Quiescent
@@ -222,16 +227,16 @@ ActiveSessionMatchesRenderer ==
     Quiescent => active = rendered
 
 (* Property 2: once every in-flight open() has settled, the location collector
- * listens for the book the engine calls active. The collector started at 165
- * closes over the work id written to `_activeState` at 160 in the same lock
- * hold, and its writes re-check `active` at 480, so a stale collector drops
+ * listens for the book the engine calls active. The collector started at 171
+ * closes over the work id written to `_activeState` at 166 in the same lock
+ * hold, and its writes re-check `active` at 627, so a stale collector drops
  * its observation instead of recording it. *)
 ActiveSessionMatchesCollector ==
     Quiescent => active = collector
 
 (* Property 3: after switchPdfSurface() has passed its active-work guard, the
  * engine's active book does not change before the load runs. In the code as
- * it is the guard (201) and the load (214) are in one lock hold, so this holds
+ * it is the guard (207) and the load (220) are in one lock hold, so this holds
  * by construction; it is the regression guard for the Unlocked shape, where
  * the two steps were at old lines 219 and 220. *)
 SwitchGuardHoldsUntilLoad ==
