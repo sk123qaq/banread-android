@@ -22,7 +22,7 @@ below; a pass covers the model at those bounds, not the whole app.
 `TypeOK` is the model's own typing invariant; it should never fail.
 
 `GoToWriteTargetsDisplayedWork` is named for exactly what is checked: the write
-path reached from `goTo()` (`applyCursorObservationLocked`, 478-486). Progress
+path reached from `goTo()` (`applyCursorObservationLocked`, 625-633). Progress
 writes driven by the location collector run the same locked helper and are *not*
 modeled; see "What this does not cover".
 
@@ -30,20 +30,21 @@ modeled; see "What this does not cover".
 
 All four invariants had real counterexamples at sync commit `e61e4d9`
 (`open()` released `mutex` before starting the collector and loading the
-renderer; `switchPdfSurface()` checked at 219 and loaded at 220 without the
-mutex; `applyCursorObservation` wrote progress without an active-work guard).
-Those four defects are gone from the code as of **`ca325e3`**
+renderer; `switchPdfSurface()` checked at old 219 and loaded at old 220 without
+the mutex; `applyCursorObservation` wrote progress without an active-work
+guard). Those four defects are gone from the code as of **`ca325e3`**
 ("fix(reader): serialize DefaultReaderEngine session lifecycle under mutex"):
 
-- `open()` now runs its whole body inside one `mutex.withLock` (109-176): the
-  load at 147, the `_activeState` write at 160-164, the collector start at 165
-  and the style push at 166 are all in the same lock hold.
+- `open()` now runs its whole body inside one `mutex.withLock` (115-182): the
+  load at 153, initial progress insert at 154-165, the `_activeState` write at
+  166-170, the collector start at 171, the style push at 172, and initial
+  decorations at 173-175 are all in the same lock hold.
 - `switchPdfSurface()` reads `isActive = _activeState.value.workId == workId` at
-  201 and calls `rendererPort.load` at 214 in the same lock hold.
-- `goTo()` holds the mutex from the `_activeState` read at 251 through the
-  navigate at 252-256 to the cursor write at 257.
+  207 and calls `rendererPort.load` at 220 in the same lock hold (204-251).
+- `goTo()` holds the mutex (256-264) from the `_activeState` read at 257
+  through the navigate at 258-262 to the cursor write at 263.
 - `applyCursorObservationLocked` returns early when `active` no longer names the
-  caller's book (480), so a stale collector observation is dropped instead of
+  caller's book (627), so a stale collector observation is dropped instead of
   written.
 
 That is an intentional promise change, with evidence in the same commit:
@@ -96,7 +97,7 @@ evidence that a run happened, not as fixtures.
 
 Expected at the sync commit below: `ReaderSessionCore.cfg` passes with 2
 distinct states at depth 2, `ReaderSession.cfg` passes with 11 distinct states
-at depth 3, the quiescence probe below is violated, and
+at depth 3–4 (depending on TLC worker scheduling), the quiescence probe below is violated, and
 `ReaderSessionUnlocked.cfg -continue` reports `SwitchGuardHoldsUntilLoad` 6176
 times, `GoToWriteTargetsDisplayedWork` 5406 times,
 `ActiveSessionMatchesRenderer` 204 times and `ActiveSessionMatchesCollector` 72
@@ -114,7 +115,7 @@ whether quiescence always means "no book":
 ```bash
 printf 'SPECIFICATION Spec\nCONSTANTS\n    Works = {"W1","W2"}\n    Openers = {"T1","T2"}\n    Unlocked = FALSE\n' > TmpProbe.cfg
 ./run-tlc.sh TmpProbe.cfg -inv 'Quiescent => (active = NONE)'   # MUST be violated
-rm -f TmpProbe.cfg
+rm -rf TmpProbe.cfg states ReaderSession_TTrace_*.tla
 ```
 
 A violation means settled sessions with a book are reachable, so the
@@ -140,9 +141,9 @@ confirm the invariant fires:
 
 | Model action | Code |
 | --- | --- |
-| `Open(t, w)` | the whole `open()` body in one `mutex.withLock` (109-176): load at 147, `_activeState.value = ReaderSessionState(...)` at 160-164, `startCollectingLocationEvents(workId)` at 165 |
-| `Switch(t, w)` | `switchPdfSurface()` in one `mutex.withLock` (198-243): `isActive` at 201, `rendererPort.load` at 214, `_activeState.value.copy(...)` at 215-218. Modeled only for the active-book branch; the else branch at 233-241 writes that book's progress row and touches nothing the invariants compare |
-| `GoTo` | `goTo()` (250-258): `_activeState.value.workId` at 251, navigate at 252-256, `applyCursorObservationLocked` at 257 → guard at 480, cursor at 482-484, `scheduleDebouncedProgressPersist` at 485 (row written later by `flushWorkProgress`, 530-556) |
+| `Open(t, w)` | the whole `open()` body in one `mutex.withLock` (115-182): `flushPendingProgressInternal()` at 116, load at 153, initial progress upsert at 154-165, `_activeState.value = ReaderSessionState(...)` at 166-170, `startCollectingLocationEvents(workId)` at 171 |
+| `Switch(t, w)` | `switchPdfSurface()` in one `mutex.withLock` (204-251): `isActive` at 207, `rendererPort.load` at 220, `_activeState.value.copy(...)` at 221-224, progress upsert at 225-234. Modeled only for the active-book branch; the else branch at 239-249 writes that book's progress row and touches nothing the invariants compare |
+| `GoTo` | `goTo()` (255-265): `_activeState.value.workId` at 257, navigate at 258-262, `applyCursorObservationLocked` at 263 → guard at 627, cursor at 629-631, `scheduleDebouncedProgressPersist` at 632 (row written later by `flushWorkProgress`, 677-702) |
 | `OpenUnlockedLock`, `OpenUnlockedCollector`, `OpenUnlockedLoad`, `OpenUnlockedReturn` | not in the code: the pre-`ca325e3` split of `open()` into a locked state write, then an unlocked collector start and load. Used only by `ReaderSessionUnlocked.cfg` |
 | `SwitchUnlockedCheck`, `SwitchUnlockedLoad` | not in the code: the pre-`ca325e3` guard-then-load window. Used only by `ReaderSessionUnlocked.cfg` |
 
@@ -160,10 +161,10 @@ every reachable state — the invariants are then checked after every step, whic
 is stronger than at quiescence. `GoTo` is enabled only at quiescence: the model
 assumes `open()` has returned before a jump tap arrives. The engine does not
 enforce that; `goTo()` now blocks on the same mutex, so a tap that arrives
-mid-open waits for the load, but `BookDetailViewModel.kt:145`→`:163` is still
-the only caller that sequences the two explicitly
-(`ReflowReaderViewModel.kt:202` and `PdfReaderViewModel.kt:113` tap handlers do
-not).
+mid-open waits for the load, while `BookDetailViewModel.kt` (`340->341`,
+`366->367`, `386->387`) and `PdfReaderViewModel.kt` (`285->288`) sequence the
+two explicitly (`ReflowReaderViewModel.kt` `513`/`553`/`568`/`637`/`1004`/`1016`
+and `CompanionViewModel.kt` `934` do not).
 
 ## Reading a counterexample
 
@@ -248,31 +249,41 @@ When the covered code changes, update the model **from the code**, then rerun:
 ## What this does not cover
 
 - Progress writes driven by the location collector: `applyCursorObservation`
-  (472-476) takes the mutex and calls the same locked helper as `goTo()`, but it
-  is not an action here. It cannot write another book's row (the guard at 480),
+  (619-623) takes the mutex and calls the same locked helper as `goTo()`, but it
+  is not an action here. It cannot write another book's row (the guard at 627),
   yet it is unmodeled.
-- The deferred write itself: `scheduleDebouncedProgressPersist` (488-514) and
-  `flushWorkProgress` (530-556) are keyed by work id, so the row and the anchor
+- The deferred write itself: `scheduleDebouncedProgressPersist` (635-661) and
+  `flushWorkProgress` (677-702) are keyed by work id, so the row and the anchor
   cannot be paired across books; the model latches `badWrite` when the pair is
   created, not when SQLite is written. `open()` and `switchPdfSurface()` flush
-  pending writes first (110, 199) and `migrateWorkState` flushes before it moves
-  rows; none of that ordering is modeled.
-- `saveAnnotation` (306-328) renders decorations outside the mutex, unlike
-  `mergeRemoteAnnotations` and `deleteAnnotation`, which check
-  `_activeState.value.workId == workId` under the lock. A note saved during a
-  book switch can therefore paint the old book's decorations into the new
-  renderer. No invariant here constrains decorations.
-- `snapshotProgress`, `mergeRemoteAnnotations`, `deleteAnnotation`,
-  `migrateWorkState`, `applyTypography`, `applyTheme`, `applyAppearance`,
-  `invalidateFontCache`, `close()`: they take the same mutex but no invariant
-  here constrains them.
+  pending writes first (116, 205), and `migrateWorkState` (546-586) and
+  `deleteWorkState` (588-608) flush or cancel pending writes under the mutex;
+  none of that ordering is modeled.
+- `migrateWorkState` (546-586) and `deleteWorkState` (588-608): `deleteWorkState`
+  cancels `locationCollectorJob` and resets `_activeState` to empty when the
+  deleted book is active (leaving `rendered` on the deleted asset until the next
+  `open()`); `migrateWorkState` updates `_activeState.value.workId` to `toWorkId`
+  (581-584) without restarting `locationCollectorJob` (which stays bound to
+  `fromWorkId`). Neither lifecycle path is modeled.
+- `saveAnnotation` (321-347), `updateAnnotation` (489-516),
+  `mergeRemoteAnnotations` (427-465), and `deleteAnnotation` (467-487): all four
+  now take `mutex` and check `_activeState.value.workId == workId` before calling
+  `rendererPort.renderDecorations(...)`. Still, no invariant here constrains
+  decorations.
+- `snapshotProgress`, `applyTypography`, `applyTheme`, `applyAppearance`,
+  `applySystemFontScale`, `invalidateFontCache`, `close()`: they take the same
+  mutex (or cancel `locationCollectorJob` on close) but no invariant here
+  constrains them.
+- `BanReadAppContainer` instantiates two separate `DefaultReaderEngine` objects
+  (`reflowReaderEngine` and `pdfReaderEngine`); cross-engine interaction is not
+  modeled.
 - Anything about the renderer's own state after `load()`: the model treats
-  `rendererPort.load` as one step that succeeds, and the OK book's display is
+  `rendererPort.load` as one step that succeeds, and the book's display is
   asynchronous.
 - Three or more concurrent `open()` calls, four-way concurrency (two opens plus
   two switches), and three or more books. Opening the same book twice
   concurrently *is* covered, because `Open` does not restrict the work.
-- The `switchPdfSurface` non-active branch (233-241), which writes a progress row
+- The `switchPdfSurface` non-active branch (239-249), which writes a progress row
   for a book it does not render.
 - Liveness: nothing here says an `open()` eventually returns or that the
   collector eventually fires.
@@ -282,23 +293,25 @@ When the covered code changes, update the model **from the code**, then rerun:
 ## Coverage record
 
 - Covered code: `module-reader/src/main/kotlin/app/banread/reader/internal/DefaultReaderEngine.kt`
-  `open()` 90-177, `switchPdfSurface()` 179-246, `goTo()` 249-259,
-  `startCollectingLocationEvents` 463-470, `applyCursorObservation` 472-476,
-  `applyCursorObservationLocked` 478-486, `scheduleDebouncedProgressPersist`
-  488-514, `flushPendingProgressInternal` 516-528, `flushWorkProgress` 530-556.
-- Sync commit: `13b87a5` (`ReaderSession.tla` header). Read since the previous
-  sync commit `e61e4d9`: `ca325e3` (mutex serialization, added
-  `DefaultReaderEngineConcurrencyTest`), `c5be2d9` (debounced progress writes,
-  style/font caching), `13b87a5` (settings only; no reader file).
-- Confirmed at `13b87a5`: `ReaderSessionCore.cfg` passes (2 distinct states,
-  depth 2) and `ReaderSession.cfg` passes (11 distinct states, depth 3), both
+  `open()` 96-183, `switchPdfSurface()` 185-253, `goTo()` 255-265,
+  `startCollectingLocationEvents` 610-617, `applyCursorObservation` 619-623,
+  `applyCursorObservationLocked` 625-633, `scheduleDebouncedProgressPersist`
+  635-661, `flushPendingProgressInternal` 663-675, `flushWorkProgress` 677-702.
+- Sync commit: `ab69d29` (`ReaderSession.tla` header). Read since the previous
+  sync commit `13b87a5`: `0554739` (W1-1 `deleteWorkState`), `c2f479b` (W1-2
+  migration/annotation transaction), `5363d6e` (W1-3 `saveAnnotation` mutex
+  fix + `open()`/`switchPdfSurface()` preservation), `a4f652c` (ReflowReader
+  detach guard), `fd5cfd1` (W2-2 `filterNotBookmarks` / `updateAnnotation` /
+  `searchInBook`), `7033a9d` (W2-1 `applySystemFontScale`), `8a180fd` (W2-5
+  `observeAllProgress`), `ab69d29` (no `DefaultReaderEngine` session change).
+- Confirmed at `ab69d29`: `ReaderSessionCore.cfg` passes (2 distinct states,
+  depth 2) and `ReaderSession.cfg` passes (11 distinct states, depth 3–4), both
   non-vacuous by the probe in "Check that the passes still bite";
   `ReaderSessionUnlocked.cfg` fails on all four invariants over 17,577 distinct
   states, depth 23, with the pre-fix counts (6176 / 5406 / 204 / 72).
-- Break tests at `13b87a5` (scratch copies, not committed): `rendered' = NONE`
-  in `Open` reports `ActiveSessionMatchesRenderer` and, with `-continue`,
-  `GoToWriteTargetsDisplayedWork` (20 and 10 violations at 2 and 3 distinct
-  states); `collector' = NONE` in `Open` reports
-  `ActiveSessionMatchesCollector`.
+- Break tests (scratch edits, reverted): replacing `rendered' = w` in `Open`
+  with `rendered' = NONE` violates `ActiveSessionMatchesRenderer` and
+  `GoToWriteTargetsDisplayedWork`; replacing `collector' = w` in `Open` with
+  `collector' = NONE` violates `ActiveSessionMatchesCollector`.
 - The four violations the model found at `e61e4d9` were real code defects and
   were fixed by `ca325e3`; the check now guards against their return.

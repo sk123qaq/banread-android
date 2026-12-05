@@ -1,65 +1,99 @@
-# Reflow reader (EPUB)
+# Reflow reader (EPUB / TXT / MD / MOBI)
 
 The WebView-based reader (`FoliateWebAdapter` + Compose overlay) that renders
-the compiled XHTML. This is where a book is actually read, paged, and where the
-reading cursor is written back to the database.
+compiled XHTML chapters. This is where a reflowable book is read, paged,
+annotated, searched, and where the reading cursor is written back to SQLite.
 
 ## Sub-features
 
-- Chapter render: top overlay shows the current chapter title; the page renders
-  the compiled `OEBPS/ch_NN.xhtml` (header line `第 N 章`, chapter title, a
-  `验证之书 · 伴读排版` byline, then the body paragraphs).
-- Page turning: tap zones are element-based only in spirit — the reader computes
-  them from the tap point. In the top 66 % of the page the split is
-  42 %/58 %, in the bottom third it widens to prev <32 % and next >58 %, so the
-  safe turn points are the extreme left/right margins.
-- Volume-key page turn (default on; toggled in Settings).
-- Volume-key page turn (default on; toggled in Settings) — volumedown forward,
-  volumeup back, verified as cursor ordinal 2→3→2.
-- HUD toolbar (tap the centre, not the bottom third): `目录`, `Aa 排版`, `主题`,
-  `✦ 伴读`, `更多`. `目录` pops back to the book detail page (the TOC lives
-  there); it does not open a sheet.
-- Cursor persistence: a turn updates `reading_progress` after a 350 ms debounce,
-  and the pending write is flushed on pause/stop/the next open — the row is not
-  written on every single turn.
-- The `✦ 伴读` pill floats bottom-right while the HUD is hidden; it disappears
-  behind the toolbar and its label becomes `伴读生成中 (N)` or
-  `✦ 已生成 · 查看` once a blueprint exists.
-- Failure mode: the reader has no in-reader error surface. If `open()` fails
-  the engine crashes — there is no "this book cannot be opened" screen to
-  assert on.
+- Minimal immersive overlay (HUD hidden): top bar shows the current chapter
+  title + bookmark indicator icon (`已加书签`) when bookmarked; bottom bar shows
+  `N% · 本章剩余约 M 分钟` on the left and the `伴读` pill (or `伴读生成中 (N)` /
+  `已生成 · 查看`) on the right.
+- Page turning: tap zones in the WebView (left/right margins turn prev/next;
+  center toggles HUD). Volume-key page turn (`音量键翻页`, default on) maps
+  `volumedown` → next page and `volumeup` → previous page.
+- Top HUD (when HUD is visible): `返回目录` (back to `BookDetail`), chapter
+  title, `书内搜索` (opens `ReaderSearchOverlay`), `添加书签` / `取消书签`
+  (toggles `BOOKMARK` annotation), and `分享批注` (exports Markdown).
+- Bottom HUD (when HUD is visible): `‹ 上一章` / progress slider / `下一章 ›`,
+  and five sheet buttons: `目录与批注`, `Aa 排版`, `主题`, `伴读`, `更多`.
+- `目录与批注` drawer (`ReaderTocDrawer`): three tabs — `目录`, `批注 N`,
+  `书签 N` (with `导出 Markdown` on the `批注` tab) and `关闭目录`. Tapping a
+  chapter or annotation jumps in the WebView and closes the drawer.
+- `书内搜索` overlay (`ReaderSearchOverlay`): `书内搜索` input (`输入关键词，全书中检索`),
+  hit count (`命中 N 处`), tap a hit to jump with highlight pulse, `关闭搜索`.
+- `Aa 排版`: sliders + step buttons for `字号`, `行高`, `段距`, `页边距`, plus
+  `对齐` (`两端对齐`, `左对齐`).
+- `主题`: 5 themes (`素白`, `暖纸`, `夜墨`, `纯黑`, `墨水屏`) + `跟随系统深色`.
+- `更多`: font selector (`+ 导入字体`), `中文标点挤压`, `音量键翻页`,
+  `阅读时屏幕常亮` (`FLAG_KEEP_SCREEN_ON`), and `翻页动画` (locked to no
+  animation under `墨水屏`).
+- Text selection & annotations: long-pressing WebView text opens
+  `SelectionFloatingActionBar` (`荧光块`, `下划线`, `波浪线`, color swatches,
+  `笔记`, `细读`, `解释`, `翻译`, `图解`, `追问`, `复制`).
+- Formatted `pin-note` (`眉批`, PR #37): notes with comments render inline below
+  the target `[data-block-id]` paragraph as a `<details class="pin-note">` with
+  summary `眉批 · <标题>` (from leading `# <标题>` markdown, else `眉批`) and
+  structured markdown body (`h4`/`h5`, `ul`/`ol`, `blockquote`, `pre`/`code`,
+  `hr`, inline `**`/`code`), isolated by `note.ordinal === docOrdinal` so notes
+  from one chapter never bleed into another.
+- Cursor persistence: turns update `reading_progress` after a 350 ms debounce
+  and flush on pause/stop/open.
+- Error surface: if `open()` fails, shows `这本书暂时打不开` with `重试` and
+  `返回目录`.
 
 ## How to get to it (user POV)
 
-Shelf → tap cover → `继续阅读 →`. Or shelf → cover → tap a chapter row.
+Shelf → tap cover → `开始阅读 →` (or `继续阅读 · ... →`, or tap any chapter row).
 
 ## Driving it with `ui.py`
 
 ```bash
 V=.agents/skills/verify-banread/bin/banread-verify
-$V ui tap "继续阅读 →"
-sleep 3                       # wait for the WebView to commit; a11y only gets the overlay
-$V shot 03-reader-ch2
+$V ui tap "开始阅读 →"
+sleep 3
+$V shot 03-reader-ch1
 $V rdb "select json_extract(cursorJson,'$.ordinal'), json_extract(cursorJson,'$.href') from reading_progress"
 $V page next; sleep 3
-$V rdb "select json_extract(cursorJson,'$.ordinal') from reading_progress"   # 3, after the debounce
-$V shot 04-reader-ch3
+$V rdb "select json_extract(cursorJson,'$.ordinal') from reading_progress"   # 2
+$V shot 04-reader-turned
+
+# HUD, bookmark, TOC drawer, search
+$V tap-at 540 1200
+$V wait "目录与批注"
+$V shot 04b-reader-hud
+$V tap "添加书签" --desc
+$V rdb "select colorToken from annotations"                                  # BOOKMARK
+$V tap "目录与批注"
+$V wait "书签 1"
+$V tap "关闭目录" --desc
+
+# Long-press selection + pin-note
+adb -s emulator-5554 shell input swipe 300 860 300 860 1200
+$V wait "笔记"
+$V tap "笔记"
+$V wait "添加阅读笔记"
+$V tap "笔记内容"
+adb -s emulator-5554 shell input text "\#%sPinNoteTitle"
+$V key enter
+adb -s emulator-5554 shell input text "-%sBulletOne"
+$V key back; sleep 1
+$V tap "保存"
+sleep 2
+$V shot 04g-pin-note-rendered
 ```
 
 ## Gotchas
 
-- The reader is a WebView and its **body text never reaches `uiautomator`**: a
-  dump shows only the chapter title (`第二章 守闸人`) and the `✦ 伴读` pill.
-  Do not `wait` on a paragraph string or on `BanRead Reader Host` — both hang.
-  Prove content with `$V rdb` (cursor ordinal/href) and a screenshot.
-- Screenshots are the primary evidence for *typesetting* (theme, margins,
-  punctuation squeeze); the a11y tree can only prove the chapter overlay.
-- Page-turn taps are coordinate-based: no node exists for "next page". Keep them
-  in the outer margins, above the bottom third, or use `$V page next`.
-- Tapping the centre column opens the HUD instead of turning a page; a journey
-  that asserts on `目录` must tap the middle, and a journey that turns pages
-  must stay near the edges.
-- Short chapters mean one or two turns jump a whole chapter; assert on the cursor
-  href, not on a page number.
-- After the turn, give the 350 ms debounce time (`sleep 2–3`) before reading the
-  DB, and remember nothing is written if you leave via a crash.
+- `uiautomator` does not reliably expose WebView text immediately after page
+  load; prove navigation and content with `$V rdb` + screenshots rather than
+  waiting on body paragraphs.
+- `adb shell input text` fails with `NullPointerException` on non-ASCII (CJK)
+  characters and treats `#` as a shell comment unless escaped (`\#`). Use ASCII
+  tokens when driving `书内搜索` or `添加阅读笔记` via `adb shell input text`.
+- `导出 Markdown` inside `ReaderTocDrawer` is visible only when the `批注 N` tab
+  is selected.
+- Center tap (`540 1200`) toggles the HUD; outer margins (`$V page next` /
+  `prev`) turn pages. Give the 350 ms debounce `sleep 2–3` before querying
+  `reading_progress`.

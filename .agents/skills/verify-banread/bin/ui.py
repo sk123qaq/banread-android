@@ -26,7 +26,9 @@ import time
 import xml.etree.ElementTree as ET
 
 ADB = os.environ.get("ADB", "adb").split()
-SERIAL = os.environ.get("SERIAL") or os.environ.get("ANDROID_SERIAL") or "emulator-5554"
+SERIAL = os.environ.get("SERIAL") or "emulator-5554"
+if not re.match(r"^emulator-\d+$", SERIAL):
+    raise SystemExit(f"FAIL: refusing non-emulator SERIAL={SERIAL!r} (physical devices are off-limits)")
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
 
