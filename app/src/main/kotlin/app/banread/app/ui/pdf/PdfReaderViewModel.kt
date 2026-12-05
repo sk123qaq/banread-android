@@ -236,9 +236,13 @@ class PdfReaderViewModel(
     }
 
     private suspend fun loadBookmarkNoteIds(): Map<Int, String> {
-        val entries = runCatching {
+        val entries = try {
             readerEngine.listNoteLogEntries(workId, includeDeleted = false)
-        }.getOrElse { emptyList() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
         return buildMap {
             entries.forEach { entry ->
                 if (entry.colorToken != BOOKMARK_COLOR_TOKEN) return@forEach
@@ -348,6 +352,47 @@ class PdfReaderViewModel(
     fun prevPage() {
         launchPageTurn(resetZoom = true) {
             pdfSurfaceController.prevPage()
+        }
+    }
+
+    fun syncActivePageFromEngine() {
+        renderJob?.cancel()
+        zoomRenderJob?.cancel()
+        renderJob = viewModelScope.launch {
+            try {
+                openJob?.join()
+                val active = readerEngine.activeState.value
+                if (active.workId != workId || active.mode != ReadingSurfaceMode.PDF_FIXED) return@launch
+                val cursor = active.currentCursor as? ReadingAnchor.PdfPage ?: return@launch
+                val pageCount = _uiState.value.viewportState.pageCount
+                val target = if (pageCount > 0) {
+                    cursor.pageIndex.coerceIn(0, pageCount - 1)
+                } else {
+                    cursor.pageIndex
+                }
+                if (target < 0) return@launch
+                pdfSurfaceController.setZoomAndPan(1f, 0f, 0f)
+                pdfSurfaceController.goToPage(target)
+                val page = pdfSurfaceController.renderCurrentPage(lastTargetWidthPx)
+                page?.let { lastRenderedPixelWidth = it.bitmap.width }
+                val bookmarks = loadBookmarkNoteIds()
+                bookmarkNoteIds.clear()
+                bookmarkNoteIds.putAll(bookmarks)
+                _uiState.value = _uiState.value.copy(
+                    renderedPage = page,
+                    bookmarkedPages = bookmarks.keys.toSet(),
+                    isCurrentPageBookmarked = bookmarks.containsKey(target),
+                    pendingCropRect = null,
+                    isLoading = false,
+                )
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    statusBanner = userFacingErrorText(failure, "跳转到批注页码失败"),
+                )
+            }
         }
     }
 

@@ -1,13 +1,18 @@
 package app.banread.app.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.BookClothPaletteColors
+import app.banread.app.ui.components.resolveClothPreviewInks
 import app.banread.app.ui.theme.BanReadPalette
 import app.banread.app.ui.theme.BanReadPalettes
+import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.model.ReaderTheme
+import app.banread.model.registry.ProfileRegistry
 import app.banread.reader.ThemePalette
 import app.banread.viz.VizThemeTokens
 import org.junit.Assert.assertEquals
@@ -18,8 +23,11 @@ import java.io.File
 class W21ThemeAndA11yGuardTest {
 
     private fun ratio(a: Color, b: Color): Float {
-        val la = a.luminance()
-        val lb = b.luminance()
+        // Callers pass (background, foreground); composite semi-transparent foregrounds first so alpha is honored.
+        val resolvedA = if (a.alpha < 1f) a.compositeOver(b) else a
+        val resolvedB = if (b.alpha < 1f) b.compositeOver(a) else b
+        val la = resolvedA.luminance()
+        val lb = resolvedB.luminance()
         val lighter = maxOf(la, lb)
         val darker = minOf(la, lb)
         return (lighter + 0.05f) / (darker + 0.05f)
@@ -55,6 +63,28 @@ class W21ThemeAndA11yGuardTest {
             assertContrast(palette, palette.pine, palette.onPine)
             assertContrast(palette, palette.danger, palette.onDanger)
             assertContrast(palette, palette.indigo, palette.onIndigo)
+        }
+    }
+
+    @Test
+    fun `metadata dialog cloth and paperDeep previews meet wcag aa contrast`() {
+        val allClothHexes = (BookClothPaletteColors + ProfileRegistry.DEFAULT_CLOTH_PALETTE).distinct()
+        for (palette in listOf(
+            BanReadPalettes.PAPER_LIGHT,
+            BanReadPalettes.SEPIA_WARM,
+            BanReadPalettes.EINK_HIGH_CONTRAST,
+            BanReadPalettes.SLATE_NIGHT,
+            BanReadPalettes.AMOLED_BLACK,
+        )) {
+            val (fgPrimary, fgSecondary) = resolveClothPreviewInks(palette.paperDeep)
+            assertContrast(palette, palette.paperDeep, fgPrimary)
+            assertContrast(palette, palette.paperDeep, fgSecondary)
+            for (hex in allClothHexes) {
+                val bg = parseHexColorOrFallback(hex)
+                val (clothPrimary, clothSecondary) = resolveClothPreviewInks(bg)
+                assertContrast(palette, bg, clothPrimary)
+                assertContrast(palette, bg, clothSecondary)
+            }
         }
     }
 
@@ -99,6 +129,8 @@ class W21ThemeAndA11yGuardTest {
             "CloudSync" to BanReadIcons.CloudSync,
             "ChevronRight" to BanReadIcons.ChevronRight,
             "ChevronDown" to BanReadIcons.ChevronDown,
+            "Sort" to BanReadIcons.Sort,
+            "Pin" to BanReadIcons.Pin,
             "ChevronUp" to BanReadIcons.ChevronUp,
             "QrScan" to BanReadIcons.QrScan,
             "QrCode" to BanReadIcons.QrCode,

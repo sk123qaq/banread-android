@@ -1,10 +1,14 @@
 package app.banread.app
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -64,15 +68,19 @@ import app.banread.app.ui.reader.ReflowReaderScreen
 import app.banread.app.ui.reader.ReflowReaderViewModel
 import app.banread.app.ui.settings.SettingsScreen
 import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.SharePresentationMode
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ChapterOrdinal
+import app.banread.sync.ShareChannel
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.ToolId
 import app.banread.model.WorkId
 import app.banread.reader.VolumeKeyPager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 sealed interface BanReadRoute {
@@ -149,7 +157,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var appContainer: BanReadAppContainer
     private var activePrevPageAction: (() -> Unit)? = null
     private var activeNextPageAction: (() -> Unit)? = null
-    private val pendingExternalPayload = mutableStateOf<String?>(null)
+    private val pendingIncomingIntent = mutableStateOf<IncomingAppIntent?>(null)
 
     private val volumeKeyPager = VolumeKeyPager(
         isReaderActive = false,
@@ -164,11 +172,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         appContainer = (application as BanReadApplication).container
         appContainer.warmupOnBackground()
-        extractIncomingShareOrPair(intent)?.let { pendingExternalPayload.value = it }
+        if (savedInstanceState == null) {
+            extractIncomingIntent(intent)?.let { pendingIncomingIntent.value = it }
+        }
 
         setContent {
             val prefs by appContainer.appPreferences.state.collectAsState()
-            val incomingPayload by pendingExternalPayload
+            val incomingIntent by pendingIncomingIntent
             val systemInDark = isSystemInDarkTheme()
             val effectiveTheme = resolveEffectiveReaderTheme(
                 selectedTheme = prefs.theme,
@@ -193,8 +203,11 @@ class MainActivity : ComponentActivity() {
                 BanReadAppRoot(
                     container = appContainer,
                     volumeTurnEnabled = prefs.volumeKeyPageTurn,
-                    incomingExternalPayload = incomingPayload,
-                    onConsumeIncomingPayload = { pendingExternalPayload.value = null },
+                    incomingIntent = incomingIntent,
+                    onConsumeIncomingIntent = {
+                        pendingIncomingIntent.value = null
+                        clearIncomingIntent()
+                    },
                     onBindReaderVolumePager = { isActive, isEnabled, prev, next ->
                         volumeKeyPager.isReaderActive = isActive
                         volumeKeyPager.isEnabled = isEnabled
@@ -209,29 +222,73 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractIncomingShareOrPair(intent)?.let { pendingExternalPayload.value = it }
+        extractIncomingIntent(intent)?.let { pendingIncomingIntent.value = it }
     }
 
-    private fun extractIncomingShareOrPair(intent: Intent?): String? {
+    private fun extractIncomingIntent(intent: Intent?): IncomingAppIntent? {
         if (intent == null) return null
-        when (intent.action) {
-            Intent.ACTION_VIEW -> {
-                val data = intent.data?.toString()?.trim()
-                if (!data.isNullOrEmpty()) return data
-            }
-            Intent.ACTION_SEND -> {
-                val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-                if (streamUri != null) return streamUri.toString()
-                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
-                if (!sharedText.isNullOrEmpty()) return sharedText
+        val action = intent.action ?: return null
+        val streams = mutableListOf<Pair<String, String?>>()
+        val clipItems = intent.clipData
+        if (clipItems != null) {
+            for (index in 0 until clipItems.itemCount) {
+                val uri = clipItems.getItemAt(index).uri ?: continue
+                val text = uri.toString().trim()
+                if (text.isEmpty()) continue
+                streams.add(text to displayNameOf(uri))
             }
         }
-        return null
+        val singleStream: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        singleStream?.let { uri ->
+            val text = uri.toString()
+            if (streams.none { it.first == text }) streams.add(text to displayNameOf(uri))
+        }
+        if (action == Intent.ACTION_SEND_MULTIPLE) {
+            val multiple: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+            }
+            multiple.forEach { uri ->
+                val text = uri.toString()
+                if (streams.none { it.first == text }) streams.add(text to displayNameOf(uri))
+            }
+        }
+        val dataUri = intent.data
+        val snapshot = IncomingIntentSnapshot(
+            action = action,
+            dataUri = dataUri?.toString(),
+            mimeType = intent.type,
+            displayName = displayNameOf(dataUri),
+            extraText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim(),
+            streamItems = streams,
+        )
+        return IncomingIntentRouter.route(snapshot)
+    }
+
+    private fun displayNameOf(uri: Uri?): String? {
+        if (uri == null) return null
+        if (uri.scheme == ContentResolver.SCHEME_FILE) return uri.lastPathSegment
+        val queried = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+        return queried?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment
+    }
+
+    private fun clearIncomingIntent() {
+        intent?.apply {
+            setData(null)
+            clipData = null
+            removeExtra(Intent.EXTRA_STREAM)
+            removeExtra(Intent.EXTRA_TEXT)
+        }
     }
 
     override fun onPause() {
@@ -285,15 +342,14 @@ private data class PendingCompanionOpenRequest(
     val selectedText: String,
     val toolId: ToolId?,
     val selectedBlockIds: List<app.banread.model.BlockId> = emptyList(),
-    val onJumpedToReader: (ReadingAnchor) -> Unit,
 )
 
 @Composable
 private fun BanReadAppRoot(
     container: BanReadAppContainer,
     volumeTurnEnabled: Boolean,
-    incomingExternalPayload: String?,
-    onConsumeIncomingPayload: () -> Unit,
+    incomingIntent: IncomingAppIntent?,
+    onConsumeIncomingIntent: () -> Unit,
     onBindReaderVolumePager: (
         isReaderActive: Boolean,
         isEnabled: Boolean,
@@ -308,11 +364,22 @@ private fun BanReadAppRoot(
     val currentRoute = backStack.last()
     val context = LocalContext.current
 
-    LaunchedEffect(incomingExternalPayload) {
-        if (!incomingExternalPayload.isNullOrBlank()) {
-            if (backStack.lastOrNull() != BanReadRoute.Settings) {
-                backStack.add(BanReadRoute.Settings)
+    var pendingShareWorkIds by remember { mutableStateOf<List<WorkId>>(emptyList()) }
+
+    LaunchedEffect(incomingIntent) {
+        when (incomingIntent) {
+            is IncomingAppIntent.PairDesktop, is IncomingAppIntent.ReceiveShare -> {
+                if (backStack.lastOrNull() != BanReadRoute.Settings) {
+                    backStack.add(BanReadRoute.Settings)
+                }
             }
+            is IncomingAppIntent.ImportBooks -> {
+                if (backStack.lastOrNull() != BanReadRoute.Bookshelf) {
+                    backStack.clear()
+                    backStack.add(BanReadRoute.Bookshelf)
+                }
+            }
+            null -> Unit
         }
     }
 
@@ -322,6 +389,20 @@ private fun BanReadAppRoot(
     LaunchedEffect(container) {
         if (bookshelfDeps == null) {
             bookshelfDeps = container.awaitBookshelfDeps()
+        }
+    }
+
+    val pdfPageCountResolver: suspend (WorkId) -> Int = remember(container) {
+        { workId ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = container.libraryVault.resolveOriginalBookFile(workId)
+                        ?: return@runCatching 0
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                        PdfRenderer(descriptor).use { it.pageCount }
+                    }
+                }.getOrDefault(0)
+            }
         }
     }
 
@@ -345,22 +426,6 @@ private fun BanReadAppRoot(
     }
     val emptyCompanionFlow = remember { MutableStateFlow(CompanionUiState()) }
     val companionState by (companionVm?.uiState ?: emptyCompanionFlow).collectAsState()
-
-    LaunchedEffect(companionVm, pendingCompanionOpen) {
-        val vm = companionVm ?: return@LaunchedEffect
-        val req = pendingCompanionOpen ?: return@LaunchedEffect
-        pendingCompanionOpen = null
-        vm.openSheet(
-            workId = req.workId,
-            currentOrdinal = req.ordinal,
-            detent = CompanionDetent.HALF,
-            selectionAnchor = req.selectionAnchor,
-            selectedText = req.selectedText,
-            initialToolId = req.toolId,
-            selectedBlockIds = req.selectedBlockIds,
-            onJumpedToReader = req.onJumpedToReader,
-        )
-    }
 
     fun navigateTo(route: BanReadRoute) {
         if (backStack.lastOrNull() == route) return
@@ -439,8 +504,17 @@ private fun BanReadAppRoot(
                         libraryVault = vault,
                         profileRegistry = registry,
                         onPurgeWorkState = container::purgeDeletedWorkState,
+                        readerEngine = container.reflowReaderEngine,
+                        pdfPageCountResolver = pdfPageCountResolver,
                     ),
                 )
+                val pendingImport = incomingIntent as? IncomingAppIntent.ImportBooks
+                LaunchedEffect(pendingImport) {
+                    if (pendingImport != null) {
+                        bookshelfVm.importLocalUris(pendingImport.items)
+                        onConsumeIncomingIntent()
+                    }
+                }
                 BookshelfScreen(
                     viewModel = bookshelfVm,
                     onOpenBook = { summary ->
@@ -450,6 +524,10 @@ private fun BanReadAppRoot(
                         if (currentRoute != BanReadRoute.Settings) {
                             navigateTo(BanReadRoute.Settings)
                         }
+                    },
+                    onShareBooks = { workIds ->
+                        pendingShareWorkIds = workIds
+                        navigateTo(BanReadRoute.Settings)
                     },
                 )
             }
@@ -472,10 +550,26 @@ private fun BanReadAppRoot(
                         readerEngine = container.reflowReaderEngine,
                     ),
                 )
-                LaunchedEffect(incomingExternalPayload) {
-                    if (!incomingExternalPayload.isNullOrBlank()) {
-                        settingsVm.handleIncomingExternalUri(incomingExternalPayload)
-                        onConsumeIncomingPayload()
+                val sharePayload = when (incomingIntent) {
+                    is IncomingAppIntent.PairDesktop -> incomingIntent.payload
+                    is IncomingAppIntent.ReceiveShare -> incomingIntent.payload
+                    else -> null
+                }
+                LaunchedEffect(sharePayload) {
+                    if (!sharePayload.isNullOrBlank()) {
+                        settingsVm.handleIncomingExternalUri(sharePayload)
+                        onConsumeIncomingIntent()
+                    }
+                }
+                LaunchedEffect(pendingShareWorkIds) {
+                    if (pendingShareWorkIds.isNotEmpty()) {
+                        val bulk = pendingShareWorkIds.size > 1
+                        settingsVm.openShareSendDialog(
+                            channel = if (bulk) ShareChannel.OFFLINE_PACKAGE else ShareChannel.LAN_DIRECT,
+                            mode = if (bulk) SharePresentationMode.LINK else SharePresentationMode.QR,
+                            preselectedWorkIds = pendingShareWorkIds,
+                        )
+                        pendingShareWorkIds = emptyList()
                     }
                 }
                 SettingsScreen(
@@ -499,6 +593,9 @@ private fun BanReadAppRoot(
                         readerEngine = container.reflowReaderEngine,
                         profileRegistry = registry,
                         pdfReaderEngine = container.pdfReaderEngine,
+                        companionEngine = container.companionEngine,
+                        onPurgeWorkState = container::purgeDeletedWorkState,
+                        pdfPageCountResolver = pdfPageCountResolver,
                     ),
                 )
                 LaunchedEffect(route.workId) {
@@ -514,6 +611,21 @@ private fun BanReadAppRoot(
                         } else {
                             navigateTo(BanReadRoute.ReflowReader(route.workId))
                         }
+                    },
+                    onShareBook = { workId ->
+                        pendingShareWorkIds = listOf(workId)
+                        navigateTo(BanReadRoute.Settings)
+                    },
+                    onOpenCompanionArchiveItem = { jump ->
+                        companionActivated = true
+                        pendingCompanionOpen = PendingCompanionOpenRequest(
+                            workId = route.workId,
+                            ordinal = jump.ordinal,
+                            selectionAnchor = null,
+                            selectedText = "",
+                            toolId = jump.toolId.takeIf { !jump.isDesktopNote && jump.scopeKey.startsWith("chapter:") },
+                        )
+                        navigateTo(BanReadRoute.ReflowReader(route.workId))
                     },
                 )
             }
@@ -577,8 +689,26 @@ private fun BanReadAppRoot(
             val readerUiState by readerVm.uiState.collectAsState()
             val activeReaderOrdinal = readerUiState.sessionState.currentCursor?.ordinal
             LaunchedEffect(route.workId, activeReaderOrdinal) {
+                if (pendingCompanionOpen?.workId == route.workId) return@LaunchedEffect
                 val ordinal = activeReaderOrdinal ?: return@LaunchedEffect
                 companionVm?.syncReaderChapter(route.workId, ordinal)
+            }
+
+            LaunchedEffect(companionVm, pendingCompanionOpen, route.workId) {
+                val vm = companionVm ?: return@LaunchedEffect
+                val req = pendingCompanionOpen ?: return@LaunchedEffect
+                if (req.workId != route.workId) return@LaunchedEffect
+                pendingCompanionOpen = null
+                vm.openSheet(
+                    workId = req.workId,
+                    currentOrdinal = req.ordinal,
+                    detent = CompanionDetent.HALF,
+                    selectionAnchor = req.selectionAnchor,
+                    selectedText = req.selectedText,
+                    initialToolId = req.toolId,
+                    selectedBlockIds = req.selectedBlockIds,
+                    onJumpedToReader = { readerVm.markJumpedFromCompanion() },
+                )
             }
 
             val workScopedPins = if (companionState.workId == route.workId) {
@@ -639,7 +769,6 @@ private fun BanReadAppRoot(
                             selectedText = pinSelectedText,
                             toolId = toolId,
                             selectedBlockIds = listOf(blockId),
-                            onJumpedToReader = { readerVm.markJumpedFromCompanion() },
                         )
                     }
                 },
@@ -667,9 +796,6 @@ private fun BanReadAppRoot(
                             selectedText = selText,
                             toolId = toolId,
                             selectedBlockIds = selBlockIds,
-                            onJumpedToReader = {
-                                readerVm.markJumpedFromCompanion()
-                            },
                         )
                     }
                 },
@@ -705,6 +831,10 @@ private fun BanReadAppRoot(
                     syncCoordinator = container.syncCoordinator,
                 ),
             )
+
+            LaunchedEffect(route.workId) {
+                pdfVm.syncActivePageFromEngine()
+            }
 
             DisposableEffect(route.workId, volumeTurnEnabled) {
                 onBindReaderVolumePager(

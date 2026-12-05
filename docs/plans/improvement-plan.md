@@ -83,7 +83,7 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 | `W2-2` | Wave 2 | 流式阅读器体验闭环（书签 / 批注管理与样式 / 书内搜索 / HUD 进度条 / 内置目录抽屉 / 常亮 / 消延迟） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-2` | `[x] DONE (3fa4469 + Round-2 95a909b + Round-3 d9eefdb, 合入 main b7239a3, 2026-12-04)` |
 | `W2-3` | Wave 2 | PDF 阅读器体验追平（裁白边 / 夜间反色 / 批注层 / 横屏与边界 / 沉浸 HUD 与跳页 / 图问续问 / 导入修名） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-3` | `[x] DONE (f0db736, 2026-12-03)` |
 | `W2-4` | Wave 2 | AI 伴读闭环（修双倍卡片 / 纯本机 LLM 知识对照框架 / 回读追问与切章隔离 / 绿点与 Pin / Token 与导出 / 清理全书死代码） | 依赖 `W2-0` | 4～5h | `W2-0`, `W2-1`, `W1-3` | `[x] DONE (6b26d95, 2026-12-04; round-2 ff8e624, 2026-12-04)` |
-| `W2-5` | Wave 2 | 书架、详情页与多格式导入升级（排序进度与批量 / 详情三 Tab / `foliate-js` 解析 MOBI / TXT+MD / `ACTION_VIEW`） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-1` | `[ ] TODO` |
+| `W2-5` | Wave 2 | 书架、详情页与多格式导入升级（排序进度与批量 / 详情三 Tab / `foliate-js` 解析 MOBI / TXT+MD / `ACTION_VIEW`） | 依赖 `W2-0` | 3～4h | `W2-0`, `W2-1`, `W1-1` | `[x] DONE (d75867f + round-2 5fb2a01 + 4ebda0f + round-3 1dfbc77 + round-3b bcdd743, 2026-12-05)` |
 | `W3-0` | Wave 3 | 🎨 **设置中心 / 同步 / 传书中心静态 HTML 原型设计与评审**（覆盖第 3 节 单元 6～8） | 🎨 **原型本身** | 2h | `W2-0` | `[ ] TODO` |
 | `W3-1` | Wave 3 | 设置、字体/存储管理子页、桌面连接、云同步与传书中心 UI 落地 | 依赖 `W3-0` | 3～4h | `W3-0`, `W2-1` | `[ ] TODO` |
 | `W3-2` | Wave 3 | 统一单 `ReaderEngine` 架构与自动同步闭环（打通 PDF 同步 / 写后自动触发 / Worker 防死循环 / TLA+ 更新） | 无 | 3～4h | `W1-2`, `W1-3`, `W2-3` | `[ ] TODO` |
@@ -420,17 +420,18 @@ export ANDROID_HOME=/home/shike/Android/Sdk
 
 ---
 
-#### [ ] `W2-5` 书架、书籍详情与多格式导入升级
-- **状态**：`[ ] TODO` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：3～4h ｜ **依赖**：`W2-0`, `W2-1`, `W1-1`
+#### [x] `W2-5` 书架、书籍详情与多格式导入升级
+- **状态**：`[x] DONE (d75867f + round-2 5fb2a01 + 4ebda0f + round-3 1dfbc77 + round-3b bcdd743, 2026-12-05)` ｜ **UI 原型门禁**：依赖 `W2-0` ｜ **建议耗时**：3～4h ｜ **依赖**：`W2-0`, `W2-1`, `W1-1`
 - **要改的文件与内容**：
-  - [ ] **书架升级**：支持 `OpenMultipleDocuments` 批量导入；`WorkSummary` 联查阅读进度实现排序（最近阅读/导入/书名/进度）、状态筛选、书卡进度条、长按菜单、批量操作模式、重复导入精确提示、编辑书名/作者/封面。
-  - [ ] **详情页升级**：落地 `目录 / 批注与书签 / 伴读归档` 三 Tab 排版（展示桌面 `note:*` 笔记、导出 Markdown 笔记、编辑元数据、单书缓存清理）。
-  - [ ] **补齐 MOBI/AZW3 与 TXT/Markdown 及系统打开入口**：
+  - [x] **书架升级**：支持 `OpenMultipleDocuments` 批量导入；`WorkSummary` 联查阅读进度实现排序（最近阅读/导入/书名/进度）、状态筛选、书卡进度条、长按菜单、批量操作模式、重复导入精确提示、编辑书名/作者/封面。
+  - [x] **详情页升级**：落地 `目录 / 批注与书签 / 伴读归档` 三 Tab 排版（展示桌面 `note:*` 笔记、导出 Markdown 笔记、编辑元数据、单书缓存清理）。
+  - [x] **补齐 MOBI/AZW3 与 TXT/Markdown 及系统打开入口**：
     - `LocalBookInspector.kt` & `RoomLibraryVault.kt` 对 MOBI/AZW3（尤其是 HuffCDIC 压缩）接入或桥接 `foliate-bundle.js` 已内置的 `MOBI` 解析能力提取完整分章、图片与封面，淘汰「1 段仅标题空壳」与粗暴剥标签单章降级；
     - 新增 `.txt` / `.md` 本地导入解析（智能按章切分并编译标准 XHTML）；
     - `AndroidManifest.xml` 注册标准电子书 MIME/扩展名的 `ACTION_VIEW` 导入入口，修复 `MainActivity.kt` 中 `ACTION_SEND` 区分「电子书导入」与「`.bcnote`/`.bcshare` 伴读分享接收」。
 - **验收与测试**：
-  - [ ] 新增测试覆盖：MOBI/TXT/MD 导入与分章、重复导入提示、元数据更新、书架排序筛选、`ACTION_VIEW`/`ACTION_SEND` 路由分流；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+  - [x] 新增测试覆盖：MOBI/TXT/MD 导入与分章、重复导入提示、元数据更新、书架排序筛选、`ACTION_VIEW`/`ACTION_SEND` 路由分流；跑通 `./gradlew :core-model:test testDebugUnitTest`。
+- **实测摘要**：round-1 `d75867f`（435 tests，52 项布局/导入验收）；round-2 审计修复 `5fb2a01` + `4ebda0f`（497 tests）；round-3 L1 修复 `1dfbc77` 与 round-3b 微调 `bcdd743`：`BookshelfViewModel`/`SettingsViewModel` 注入 `ioDispatcher`（消除单测 `Dispatchers.IO` 竞态）且 `overrideWorkProfile` 加 `finally` 清理弹窗；`EditBookMetadataDialog` 增加 `resolveClothPreviewInks`（含 `#A87A3E` 在内主辅文字合成对比度均 `>= 4.5:1`），`W21ThemeAndA11yGuardTest` 改用 `compositeOver` 校全 5 套 `paperDeep` + 8 种默认书脊色；强化 `W25MobiAndTextImportTest`（NCX `headingLevel=1` 子节点、`bad.txt`/`.md` 落盘后 `deleteWorkFilesOnDisk` 回滚、EPUB v4→v5 `works.parserVersion == 5`）；调整 `MainActivity` `LaunchedEffect` 顺序、细节页 `refresh()` snackbar 与 `totalPdfPages == 0` 文案、`quoteTagAttributes` 仅在 `/>` 时止步及清理未用 import；`./gradlew --no-daemon :core-model:test testDebugUnitTest --rerun --stacktrace` → **517 tests / 0 failed / 0 skipped**（app 193、ai 31、companion 28、library 93、reader 73、sync 35、viz 26、core-model 38）且 `W25BookshelfDetailAndIntentTest --rerun` 连续 3 次 100% 通过；`:app:lintDebug` 0 errors / 58 warnings；Debug、unsigned Release（`-Pbanread.allowUnsignedRelease=true`）与 R8 通过，裸 `:app:assembleRelease` 在 `:app:verifyReleaseSigningConfig` 按预期 fail-closed（exit 1）；`run-tlc.sh` 通过（75/11 states，0 errors）；模拟器（`banread-verify`）run `artifacts/verify-banread/20261204T162200Z/`（KF8 详情、三主题弹窗、伴读档案跳 `B02` 与 `↩ 返回伴读图谱`）与 `artifacts/verify-banread/20261205T025004Z/`（`r3b-metadata-cloth-default.png` 书脊对比度、`r3b-settings-no-hijack.png` 真实设置主页无劫持）。
 
 ---
 

@@ -53,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -147,6 +148,16 @@ fun SettingsScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            val isConfigChange = (context as? android.app.Activity)?.isChangingConfigurations == true
+            if (!isConfigChange) {
+                viewModel.dismissShareSendDialog()
+                viewModel.dismissShareReceiveDialog()
+            }
+        }
+    }
+
     LaunchedEffect(state.shareReceive.isOpen) {
         if (state.shareReceive.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
             transferTab = TransferHubTab.SCAN
@@ -163,6 +174,20 @@ fun SettingsScreen(
             SettingsSubPage.DESKTOP_HEALTH,
             -> subPage = SettingsSubPage.DESKTOP
             else -> subPage = SettingsSubPage.MAIN
+        }
+    }
+
+    LaunchedEffect(state.shareSend.isOpen) {
+        if (state.shareSend.isOpen &&
+            subPage != SettingsSubPage.TRANSFER_HUB &&
+            subPage != SettingsSubPage.BOOK_PICKER
+        ) {
+            transferTab = when {
+                state.shareSend.channel == ShareChannel.OFFLINE_PACKAGE -> TransferHubTab.OFFLINE
+                state.shareSend.presentationMode == SharePresentationMode.QR -> TransferHubTab.QR
+                else -> TransferHubTab.LINK
+            }
+            subPage = SettingsSubPage.TRANSFER_HUB
         }
     }
 

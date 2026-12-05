@@ -25,6 +25,15 @@ interface LibraryVault {
     suspend fun resolveOriginalBookFile(workId: WorkId): File? = null
     suspend fun deleteWork(workId: WorkId): Result<Unit>
     suspend fun searchBlocks(workId: WorkId, query: String, limit: Int = 100): List<BookSearchHit> = emptyList()
+
+    suspend fun updateWorkMetadata(
+        workId: WorkId,
+        title: String,
+        author: String,
+        clothColor: String? = null,
+        coverSourceUri: String? = null,
+        clearCover: Boolean = false,
+    ): Result<WorkSummary> = Result.failure(UnsupportedOperationException("Not implemented"))
 }
 
 data class ImportedWork(
@@ -42,6 +51,7 @@ data class ImportedWork(
     val coverDisplayMode: CoverDisplayMode = classifyCoverDisplayMode(coverRel, coverWidth, coverHeight),
     val bookSourceSha256: String? = null,
     val supersededWorkId: WorkId? = null,
+    val alreadyExisted: Boolean = false,
 )
 
 data class ReflowPrepProgress(
@@ -127,6 +137,10 @@ interface ReaderEngine {
     suspend fun searchInBook(workId: WorkId, query: String, limit: Int = 100): List<BookSearchHit> = emptyList()
     suspend fun migrateWorkState(fromWorkId: WorkId, toWorkId: WorkId) {}
     suspend fun deleteWorkState(workId: WorkId) {}
+
+    fun observeAllProgress(): Flow<List<DeviceProgressShard>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
+    suspend fun listAllProgress(): List<DeviceProgressShard> = emptyList()
 }
 
 interface BookRendererPort {
@@ -295,7 +309,33 @@ interface CompanionEngine {
     suspend fun getQaThreadTurns(workId: WorkId, threadId: String): List<CompanionQaTurn> = emptyList()
 
     suspend fun deleteQaThread(workId: WorkId, threadId: String) {}
+
+    suspend fun listArchiveItems(workId: WorkId): List<CompanionArchiveItem> = emptyList()
+
+    suspend fun setArtifactPinnedByKey(workId: WorkId, scopeKey: String, toolId: ToolId, pinned: Boolean): Boolean = false
+
+    suspend fun deleteCachedArtifact(workId: WorkId, scopeKey: String, toolId: ToolId): Boolean = false
+
+    suspend fun clearUnpinnedWorkCache(workId: WorkId): Int = 0
 }
+
+data class CompanionArchiveItem(
+    val workId: WorkId,
+    val scopeKey: String,
+    val toolId: ToolId,
+    val promptVersion: Int,
+    val ordinal: ChapterOrdinal?,
+    val caption: String,
+    val summary: String,
+    val isDesktopNote: Boolean,
+    val isDiagram: Boolean,
+    val isPinned: Boolean,
+    val tokenCost: Long,
+    val byteSize: Long,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val artifact: AuditedArtifact,
+)
 
 data class CachedToolSummary(
     val toolId: ToolId,

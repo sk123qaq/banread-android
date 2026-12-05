@@ -7,6 +7,7 @@ import app.banread.model.AuditedArtifact
 import app.banread.model.BlockId
 import app.banread.model.CachedToolSummary
 import app.banread.model.ChapterOrdinal
+import app.banread.model.CompanionArchiveItem
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
 import app.banread.model.CompanionQaThreadSummary
@@ -463,6 +464,93 @@ internal class RoomCompanionEngine(
                 )
             }
         }
+
+    override suspend fun listArchiveItems(workId: WorkId): List<CompanionArchiveItem> =
+        withContext(Dispatchers.IO) {
+            val decoded = dao.getResultsForWork(workId.raw).mapNotNull { row ->
+                val artifact = runCatching {
+                    json.decodeFromString(AuditedArtifact.serializer(), row.artifactJson)
+                }.getOrNull() ?: return@mapNotNull null
+                CompanionArchiveItem(
+                    workId = workId,
+                    scopeKey = row.scopeKey,
+                    toolId = ToolId(row.toolId),
+                    promptVersion = row.promptVersion,
+                    ordinal = ordinalFromScopeKey(row.scopeKey),
+                    caption = artifact.caption,
+                    summary = summarizeArtifact(artifact),
+                    isDesktopNote = row.scopeKey.startsWith("note:"),
+                    isDiagram = artifact is AuditedArtifact.StructuredDiagram,
+                    isPinned = row.isPinned,
+                    tokenCost = row.tokenCost,
+                    byteSize = row.byteSize,
+                    createdAtMs = row.createdAtMs,
+                    updatedAtMs = row.lastAccessedAtMs,
+                    artifact = artifact,
+                )
+            }
+            decoded
+                .groupBy { it.scopeKey to it.toolId }
+                .mapNotNull { (_, group) ->
+                    group.maxWithOrNull(
+                        compareBy<CompanionArchiveItem> { it.promptVersion }
+                            .thenBy { it.updatedAtMs },
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<CompanionArchiveItem> { it.isPinned }
+                        .thenByDescending { it.updatedAtMs },
+                )
+        }
+
+    private fun summarizeArtifact(artifact: AuditedArtifact): String {
+        val fallback = when (artifact) {
+            is AuditedArtifact.MarkdownReadCard -> artifact.markdown.lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                ?.trimStart('#', ' ')
+                .orEmpty()
+            is AuditedArtifact.FallbackList -> artifact.fallbackNotice
+            else -> ""
+        }
+        return listOf(artifact.summary, artifact.readingNote, fallback, artifact.caption)
+            .asSequence()
+            .flatMap { it.lineSequence() }
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
+    }
+
+    override suspend fun setArtifactPinnedByKey(
+        workId: WorkId,
+        scopeKey: String,
+        toolId: ToolId,
+        pinned: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        dao.updatePinnedByKey(
+            workId = workId.raw,
+            scopeKey = scopeKey,
+            toolId = toolId.raw,
+            isPinned = pinned,
+            updatedAtMs = System.currentTimeMillis(),
+        ) > 0
+    }
+
+    override suspend fun deleteCachedArtifact(
+        workId: WorkId,
+        scopeKey: String,
+        toolId: ToolId,
+    ): Boolean = withContext(Dispatchers.IO) {
+        dao.deleteResultByKey(workId.raw, scopeKey, toolId.raw) > 0
+    }
+
+    override suspend fun clearUnpinnedWorkCache(workId: WorkId): Int = withContext(Dispatchers.IO) {
+        dao.deleteUnpinnedResultsForWork(workId.raw)
+    }
+
+    private fun ordinalFromScopeKey(scopeKey: String): ChapterOrdinal? {
+        val segment = scopeKey.substringAfter(':', "").substringBefore(':')
+        val value = segment.toIntOrNull() ?: return null
+        return runCatching { ChapterOrdinal(value) }.getOrNull()
+    }
 
     override suspend fun setArtifactPinned(
         workId: WorkId,

@@ -110,6 +110,10 @@ internal class RoomLibraryVault private constructor(
             }
             tempZip.copyTo(storedPackFile, overwrite = true)
 
+            val duplicatedPack = existing != null &&
+                existing.workId == manifest.uid.raw &&
+                existing.bookSourceSha256 == manifest.bookSourceSha256.sha256Hex &&
+                !existing.workId.startsWith("local_")
             val (workEntity, supersededWorkId) = compileAndPersistBcBook(
                 unpackDir = unpackDir,
                 manifest = manifest,
@@ -119,7 +123,10 @@ internal class RoomLibraryVault private constructor(
             )
             persisted = true
 
-            Result.success(workEntity.toImportedWork(supersededWorkId = supersededWorkId?.let(::WorkId)))
+            Result.success(
+                workEntity.toImportedWork(supersededWorkId = supersededWorkId?.let(::WorkId))
+                    .copy(alreadyExisted = duplicatedPack),
+            )
         } catch (ex: CancellationException) {
             throw ex
         } catch (ex: AppFailureException) {
@@ -153,14 +160,16 @@ internal class RoomLibraryVault private constructor(
         try {
             copySourceToFile(sourceUri, tempFile)
             val sourceHash = BookSourceHash(TextSanitizer.sha256Hex(tempFile))
+            val effectiveDisplayName = displayName
+                ?: if (sourceUri.startsWith("content://")) queryContentResolverDisplayName(sourceUri) else null
 
             dao.findWorkBySourceHash(sourceHash.sha256Hex)?.let { existing ->
                 val upgraded = ensureWorkCompiledUpToDate(existing, fallbackSourceFile = tempFile)
                 persisted = true
-                return@withContext Result.success(upgraded.toImportedWork())
+                return@withContext Result.success(upgraded.toImportedWork().copy(alreadyExisted = true))
             }
 
-            val format = LocalBookInspector.sniffFormat(tempFile)
+            val format = LocalBookInspector.sniffFormat(tempFile, effectiveDisplayName, sourceUri)
             if (format == DetectedFormat.KFX_DRM) {
                 return@withContext Result.failure(
                     AppFailureException(AppFailure.UnsupportedDrmOrFormat("Kindle KFX format/DRM is not supported")),
@@ -204,74 +213,40 @@ internal class RoomLibraryVault private constructor(
                         rollbackBookFile = destFile
                     }
                     tempFile.copyTo(destFile, overwrite = true)
-
-                    val resolvedProfile = resolveProfileSmart(parsed.subjects)
-                    val clothColor = profileRegistry.clothColor(workId.raw)
-
-                    val logicalInputs = parsed.chapters.mapIndexed { idx, ch ->
-                        RoleAndSplit.LogicalChapterInput(
-                            originalOrdinal = idx + 1,
-                            n = ch.n,
-                            title = ch.title,
-                            role = ch.role,
-                            merged = false,
-                            sourceFiles = listOf(ch.fileName),
-                            contentSha256 = TextSanitizer.sha256Hex(ch.rawContentBytes),
-                            chars = ch.chars,
-                            blocks = ch.blocks,
-                        )
-                    }
-                    val finalized = RoleAndSplit.applyVirtualSplits(logicalInputs)
-                    val chaptersForResolution = finalized.map { ch ->
-                        val chOrd = ChapterOrdinal(ch.ordinal)
-                        ChapterForResolution(
-                            ordinal = ch.ordinal,
-                            title = ch.title,
-                            role = ch.role,
-                            sourceFiles = ch.sourceFiles,
-                            compiledHref = "OEBPS/ch_${chOrd.twoDigit()}.xhtml",
-                            blocks = ch.blocks,
-                            virtualSplitParentOrdinal = ch.virtualSplitParentOrdinal,
-                        )
-                    }
-                    val fnResolution = FootnoteResolver.resolveAll(workId.raw, chaptersForResolution)
-                    val compiledRoot = File(filesRoot, "compiled/${workId.raw}")
-                    XhtmlBookCompiler.compile(
-                        compiledRoot = compiledRoot,
-                        input = XhtmlBookCompiler.CompileInput(
-                            workId = workId.raw,
-                            title = parsed.title,
-                            author = parsed.author,
-                            chapters = finalized,
-                            inlineTargets = fnResolution.inlineTargetByRefKey,
-                            images = emptyMap(),
-                        ),
+                    val workEntity = persistParsedMobiWork(
+                        workIdRaw = workId.raw,
+                        sourceSha256Hex = sourceHash.sha256Hex,
+                        destFile = destFile,
+                        parsed = parsed,
+                        existingWork = null,
                     )
+                    persisted = true
+                    Result.success(workEntity.toImportedWork())
+                }
 
-                    val modes = setOf(ReadingSurfaceMode.REFLOWABLE)
-                    val workEntity = WorkEntity(
-                        workId = workId.raw,
-                        bookSourceSha256 = sourceHash.sha256Hex,
-                        title = parsed.title,
-                        author = parsed.author,
-                        subjectsJson = json.encodeToString(ListSerializer(String.serializer()), parsed.subjects),
-                        readProfileId = resolvedProfile.profile.readType.raw,
-                        literatureSubKind = resolvedProfile.subKind.ifBlank { null },
-                        profileSource = WorkProfileSource.AUTO,
-                        clothColor = clothColor,
-                        coverRel = null,
-                        originalFilePath = destFile.absolutePath,
-                        compiledRootPath = compiledRoot.absolutePath,
-                        format = WorkFormat.fromStored(parsed.formatName),
-                        supportedModesJson = json.encodeToString(ListSerializer(ReadingSurfaceMode.serializer()), modes.toList()),
-                        isScannedPdf = false,
-                        blockVersion = 2,
-                        canonicalVersion = 1,
-                        addedAtMs = System.currentTimeMillis(),
-                        parserVersion = CURRENT_REFLOW_PARSER_VERSION,
+                DetectedFormat.TXT, DetectedFormat.MD -> {
+                    val textFormat = if (format == DetectedFormat.MD) WorkFormat.MD else WorkFormat.TXT
+                    val ext = if (textFormat == WorkFormat.MD) "md" else "txt"
+                    val destFile = File(booksDir, "${workId.raw}.$ext")
+                    val hadExisting = dao.findWorkById(workId.raw) != null || destFile.exists()
+                    if (!hadExisting) {
+                        rollbackWorkId = workId.raw
+                        rollbackBookFile = destFile
+                    }
+                    tempFile.copyTo(destFile, overwrite = true)
+                    val parsed = LocalBookInspector.inspectAndParseTextOrMarkdown(
+                        file = destFile,
+                        format = format,
+                        displayName = effectiveDisplayName ?: sourceUri,
                     )
-                    val (chapterEntities, blockEntities) = toRoomEntities(workId.raw, finalized)
-                    dao.replaceWorkTree(workEntity, chapterEntities, blockEntities, fnResolution.entities)
+                    val workEntity = persistParsedTextWork(
+                        workIdRaw = workId.raw,
+                        sourceSha256Hex = sourceHash.sha256Hex,
+                        destFile = destFile,
+                        parsed = parsed,
+                        textFormat = textFormat,
+                        existingWork = null,
+                    )
                     persisted = true
                     Result.success(workEntity.toImportedWork())
                 }
@@ -629,11 +604,145 @@ internal class RoomLibraryVault private constructor(
         if (!fileCanonical.startsWith(rootCanonical) || !file.isFile) null else file
     }
 
+    override suspend fun updateWorkMetadata(
+        workId: WorkId,
+        title: String,
+        author: String,
+        clothColor: String?,
+        coverSourceUri: String?,
+        clearCover: Boolean,
+    ): Result<WorkSummary> = withContext(Dispatchers.IO) {
+        try {
+            val trimmedTitle = title.trim()
+            if (trimmedTitle.isBlank()) {
+                return@withContext Result.failure(
+                    AppFailureException(AppFailure.UnsupportedDrmOrFormat("书名不能为空"), "书名不能为空"),
+                )
+            }
+            val work = dao.findWorkById(workId.raw)
+                ?: return@withContext Result.failure(
+                    AppFailureException(AppFailure.UnsupportedDrmOrFormat("图书不存在：${workId.raw}"), "图书不存在"),
+                )
+            val requestedColor = clothColor?.trim()?.takeIf { it.isNotEmpty() }
+            if (requestedColor != null && !CLOTH_COLOR_RE.matches(requestedColor)) {
+                return@withContext Result.failure(
+                    AppFailureException(
+                        AppFailure.UnsupportedDrmOrFormat("布面颜色格式不正确：$requestedColor"),
+                        "布面颜色格式不正确",
+                    ),
+                )
+            }
+            var coverRel = work.coverRel
+            var coverWidth = work.coverWidth
+            var coverHeight = work.coverHeight
+            val oldCoverRel = work.coverRel
+            var newCoverRel: String? = null
+            if (clearCover) {
+                coverRel = null
+                coverWidth = null
+                coverHeight = null
+            }
+            if (!clearCover && coverSourceUri != null) {
+                // Stream with a hard cap so an oversized pick cannot fill the sandbox before failing.
+                val bytes = readSourceBytesCapped(coverSourceUri, MAX_CUSTOM_COVER_BYTES)
+                val inspected = ImageHeaderInspector.inspect(bytes)
+                    ?: return@withContext Result.failure(
+                        AppFailureException(
+                            AppFailure.UnsupportedDrmOrFormat("无法识别的封面图片"),
+                            "无法识别的封面图片",
+                        ),
+                    )
+                val fileName = "cover_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}." +
+                    inspected.format.extension
+                val persistedCover = persistCoverBytes(work.workId, fileName, bytes)
+                    ?: return@withContext Result.failure(
+                        AppFailureException(
+                            AppFailure.UnsupportedDrmOrFormat("封面写入失败"),
+                            "封面写入失败",
+                        ),
+                    )
+                newCoverRel = persistedCover.first
+                coverRel = persistedCover.first
+                coverWidth = inspected.width
+                coverHeight = inspected.height
+            }
+            val effectiveColor = requestedColor ?: work.clothColor
+            val updatedRows = try {
+                dao.updateWorkMetadata(
+                    workId = work.workId,
+                    title = trimmedTitle,
+                    author = author.trim(),
+                    clothColor = effectiveColor,
+                    coverRel = coverRel,
+                    coverWidth = coverWidth,
+                    coverHeight = coverHeight,
+                )
+            } catch (ex: Exception) {
+                newCoverRel?.let { deleteWorkCoverFile(work.workId, it, keepFileName = null) }
+                throw ex
+            }
+            if (updatedRows == 0) {
+                newCoverRel?.let {
+                    deleteWorkCoverFile(work.workId, it, keepFileName = null)
+                    workSandboxDir(work.workId).takeIf { d -> d.isDirectory && d.list()?.isEmpty() == true }?.delete()
+                }
+                return@withContext Result.failure(
+                    AppFailureException(AppFailure.UnsupportedDrmOrFormat("图书不存在：${workId.raw}"), "图书不存在"),
+                )
+            }
+            if (clearCover || newCoverRel != null) {
+                deleteWorkCoverFile(work.workId, oldCoverRel, keepFileName = newCoverRel)
+            }
+            val updated = work.copy(
+                title = trimmedTitle,
+                author = author.trim(),
+                clothColor = effectiveColor,
+                coverRel = coverRel,
+                coverWidth = coverWidth,
+                coverHeight = coverHeight,
+            )
+            Result.success(updated.toWorkSummary())
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: AppFailureException) {
+            Result.failure(ex)
+        } catch (ex: Exception) {
+            Result.failure(
+                AppFailureException(
+                    AppFailure.UnsupportedDrmOrFormat("更新书籍信息失败：${ex.message ?: ex::class.simpleName}"),
+                    "更新书籍信息失败",
+                ),
+            )
+        }
+    }
+
+    private fun deleteWorkCoverFile(workIdRaw: String, coverRel: String?, keepFileName: String?) {
+        if (coverRel.isNullOrBlank()) return
+        if (keepFileName != null && coverRel == keepFileName) return
+        val sandbox = workSandboxDir(workIdRaw)
+        val safeRel = LocalBookInspector.resolveSafeCoverZipPath("", coverRel) ?: return
+        val target = File(sandbox, safeRel)
+        val sandboxCanonical = sandboxCanonicalPaths[workIdRaw]
+            ?: runCatching { sandbox.canonicalFile.toPath() }.getOrNull()?.also {
+                sandboxCanonicalPaths[workIdRaw] = it
+            }
+            ?: return
+        val targetCanonical = runCatching { target.canonicalFile.toPath() }.getOrNull() ?: return
+        if (targetCanonical.startsWith(sandboxCanonical) && target.isFile) {
+            target.delete()
+        }
+    }
+
     override suspend fun deleteWork(workId: WorkId): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val existing = dao.findWorkById(workId.raw)
             dao.deleteWorkTree(workId.raw)
             deleteWorkFilesOnDisk(workId.raw, existing?.originalFilePath)
+            Result.success(Unit)
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            Result.failure(ex)
         }
     }
 
@@ -763,6 +872,45 @@ internal class RoomLibraryVault private constructor(
         }
     }
 
+    private fun readSourceBytesCapped(uriOrPath: String, maxBytes: Long): ByteArray {
+        val input = if (uriOrPath.startsWith("content://")) {
+            val uri = Uri.parse(uriOrPath)
+            context.contentResolver.openInputStream(uri)
+                ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Unable to open content URI: $uriOrPath"))
+        } else {
+            val localFile = if (uriOrPath.startsWith("file:")) {
+                File(Uri.parse(uriOrPath).path ?: "")
+            } else {
+                File(uriOrPath)
+            }
+            if (!localFile.isFile) {
+                throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("Source file not found: $uriOrPath"))
+            }
+            localFile.inputStream()
+        }
+        input.use { source ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val read = source.read(buffer)
+                if (read < 0) break
+                total += read.toLong()
+                if (total > maxBytes) {
+                    throw AppFailureException(
+                        AppFailure.UnsupportedDrmOrFormat("封面图片超过 10 MiB"),
+                        "封面图片超过 10 MiB",
+                    )
+                }
+                out.write(buffer, 0, read)
+            }
+            if (out.size() == 0) {
+                throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("无法识别的封面图片"), "无法识别的封面图片")
+            }
+            return out.toByteArray()
+        }
+    }
+
     private fun copySourceToFile(uriOrPath: String, dest: File) {
         dest.parentFile?.mkdirs()
         if (uriOrPath.startsWith("content://")) {
@@ -773,7 +921,7 @@ internal class RoomLibraryVault private constructor(
                 dest.outputStream().buffered().use { output -> input.copyTo(output) }
             }
         } else {
-            val localFile = if (uriOrPath.startsWith("file://")) {
+            val localFile = if (uriOrPath.startsWith("file:")) {
                 File(Uri.parse(uriOrPath).path ?: "")
             } else {
                 File(uriOrPath)
@@ -1025,17 +1173,13 @@ internal class RoomLibraryVault private constructor(
         work: WorkEntity,
         fallbackSourceFile: File? = null,
     ): WorkEntity {
-        if ((work.format != WorkFormat.EPUB && work.format != WorkFormat.BCBOOK) ||
-            work.parserVersion >= CURRENT_REFLOW_PARSER_VERSION
-        ) {
+        if (!isRecompilableFormat(work.format) || work.parserVersion >= CURRENT_REFLOW_PARSER_VERSION) {
             return work
         }
         val mutex = recompileLocks.computeIfAbsent(work.workId) { Mutex() }
         return mutex.withLock {
             val latest = dao.findWorkById(work.workId) ?: return@withLock work
-            if ((latest.format != WorkFormat.EPUB && latest.format != WorkFormat.BCBOOK) ||
-                latest.parserVersion >= CURRENT_REFLOW_PARSER_VERSION
-            ) {
+            if (!isRecompilableFormat(latest.format) || latest.parserVersion >= CURRENT_REFLOW_PARSER_VERSION) {
                 return@withLock latest
             }
             when (latest.format) {
@@ -1064,15 +1208,50 @@ internal class RoomLibraryVault private constructor(
                         latest
                     }
                 }
+                WorkFormat.MOBI, WorkFormat.AZW3 -> {
+                    val stored = File(filesRoot, "books/${latest.workId}.mobi")
+                    val storedAlt = File(filesRoot, "books/${latest.workId}.azw3")
+                    val origFile = resolveSafeExistingFile(latest.originalFilePath)
+                        ?: resolveSafeExistingFile(stored.absolutePath)
+                        ?: resolveSafeExistingFile(storedAlt.absolutePath)
+                        ?: fallbackSourceFile?.takeIf { it.isFile && it.canRead() }
+                        ?: return@withLock latest
+                    val ext = if (latest.format == WorkFormat.AZW3) "azw3" else "mobi"
+                    val destFile = File(filesRoot, "books/${latest.workId}.$ext").apply { parentFile?.mkdirs() }
+                    try {
+                        if (!destFile.isFile) {
+                            origFile.copyTo(destFile, overwrite = true)
+                        }
+                        val parsed = LocalBookInspector.inspectAndParseMobi(destFile)
+                        persistParsedMobiWork(
+                            workIdRaw = latest.workId,
+                            sourceSha256Hex = latest.bookSourceSha256,
+                            destFile = destFile,
+                            parsed = parsed,
+                            existingWork = latest,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        latest
+                    }
+                }
                 WorkFormat.BCBOOK -> {
                     val origFile = resolveSafeExistingFile(latest.originalFilePath)
                         ?: resolveSafeExistingFile(File(filesRoot, "books/${latest.workId}.bcbook").absolutePath)
                         ?: fallbackSourceFile?.takeIf { it.isFile && it.canRead() }
                         ?: return@withLock latest
+                    val storedDest = File(filesRoot, "books/${latest.workId}.bcbook").apply {
+                        parentFile?.mkdirs()
+                        if (!isFile) {
+                            origFile.copyTo(this, overwrite = true)
+                        }
+                    }
+                    val sourceForCompile = if (storedDest.isFile && storedDest.canRead()) storedDest else origFile
                     val tempDir = File(filesRoot, "tmp/recompile_${UUID.randomUUID()}").apply { mkdirs() }
                     try {
                         val unpackDir = File(tempDir, "unpacked")
-                        LocalBookInspector.safeUnpackZip(origFile, unpackDir)
+                        LocalBookInspector.safeUnpackZip(sourceForCompile, unpackDir)
                         val manifestFile = File(unpackDir, "manifest.json")
                         if (!manifestFile.isFile) return@withLock latest
                         val manifest = json.decodeFromString(BcBookManifest.serializer(), manifestFile.readText(Charsets.UTF_8))
@@ -1080,7 +1259,7 @@ internal class RoomLibraryVault private constructor(
                         compileAndPersistBcBook(
                             unpackDir = unpackDir,
                             manifest = manifest,
-                            storedPackFile = origFile,
+                            storedPackFile = sourceForCompile,
                             existingWork = latest,
                             isRecompile = true,
                         ).first
@@ -1095,6 +1274,207 @@ internal class RoomLibraryVault private constructor(
                 else -> latest
             }
         }
+    }
+
+    private fun isRecompilableFormat(format: WorkFormat): Boolean = format == WorkFormat.EPUB ||
+        format == WorkFormat.BCBOOK ||
+        format == WorkFormat.MOBI ||
+        format == WorkFormat.AZW3
+
+    private suspend fun persistParsedMobiWork(
+        workIdRaw: String,
+        sourceSha256Hex: String,
+        destFile: File,
+        parsed: LocalBookInspector.ParsedMobiResult,
+        existingWork: WorkEntity?,
+    ): WorkEntity {
+        val resolvedProfile = resolveProfileSmart(parsed.subjects)
+        val readProfileIdRaw = existingWork?.readProfileId ?: resolvedProfile.profile.readType.raw
+        val literatureSubKindRaw = if (existingWork != null) {
+            existingWork.literatureSubKind
+        } else {
+            resolvedProfile.subKind.ifBlank { null }
+        }
+        val clothColor = existingWork?.clothColor ?: profileRegistry.clothColor(workIdRaw)
+        val effectiveTitle = existingWork?.title ?: parsed.title
+        val effectiveAuthor = existingWork?.author ?: parsed.author
+        val existingCoverValid = existingWork?.coverRel != null &&
+            resolveVerifiedCoverFile(workIdRaw, existingWork.coverRel) != null
+        val cover: Triple<String?, Int?, Int?>? = if (existingCoverValid) {
+            Triple(existingWork!!.coverRel, existingWork.coverWidth, existingWork.coverHeight)
+        } else {
+            parsed.cover?.let { extracted ->
+                val ext = extracted.formatExt.lowercase().ifBlank { "img" }
+                persistCoverBytes(workIdRaw, "cover.$ext", extracted.bytes)?.let { (rel, _) ->
+                    Triple(rel, extracted.width, extracted.height)
+                }
+            }
+        }
+
+        val logicalInputs = parsed.chapters.mapIndexed { idx, ch ->
+            RoleAndSplit.LogicalChapterInput(
+                originalOrdinal = idx + 1,
+                n = ch.n,
+                title = ch.title,
+                role = ch.role,
+                merged = false,
+                sourceFiles = listOf(ch.fileName),
+                contentSha256 = TextSanitizer.sha256Hex(ch.rawContentBytes),
+                chars = ch.chars,
+                blocks = ch.blocks,
+            )
+        }
+        val finalized = RoleAndSplit.applyVirtualSplits(logicalInputs)
+        val chaptersForResolution = finalized.map { ch ->
+            val chOrd = ChapterOrdinal(ch.ordinal)
+            ChapterForResolution(
+                ordinal = ch.ordinal,
+                title = ch.title,
+                role = ch.role,
+                sourceFiles = ch.sourceFiles,
+                compiledHref = "OEBPS/ch_${chOrd.twoDigit()}.xhtml",
+                blocks = ch.blocks,
+                virtualSplitParentOrdinal = ch.virtualSplitParentOrdinal,
+            )
+        }
+        val fnResolution = FootnoteResolver.resolveAll(workIdRaw, chaptersForResolution)
+        val compiledRoot = File(filesRoot, "compiled/$workIdRaw")
+        XhtmlBookCompiler.compile(
+            compiledRoot = compiledRoot,
+            input = XhtmlBookCompiler.CompileInput(
+                workId = workIdRaw,
+                title = effectiveTitle,
+                author = effectiveAuthor,
+                chapters = finalized,
+                inlineTargets = fnResolution.inlineTargetByRefKey,
+                images = parsed.images,
+            ),
+        )
+
+        val modes = setOf(ReadingSurfaceMode.REFLOWABLE)
+        val workEntity = WorkEntity(
+            workId = workIdRaw,
+            bookSourceSha256 = sourceSha256Hex,
+            title = effectiveTitle,
+            author = effectiveAuthor,
+            subjectsJson = json.encodeToString(ListSerializer(String.serializer()), parsed.subjects),
+            readProfileId = readProfileIdRaw,
+            literatureSubKind = literatureSubKindRaw,
+            profileSource = existingWork?.profileSource ?: WorkProfileSource.AUTO,
+            clothColor = clothColor,
+            coverRel = cover?.first,
+            coverWidth = cover?.second,
+            coverHeight = cover?.third,
+            originalFilePath = destFile.absolutePath,
+            compiledRootPath = compiledRoot.absolutePath,
+            format = WorkFormat.fromStored(parsed.formatName),
+            supportedModesJson = json.encodeToString(ListSerializer(ReadingSurfaceMode.serializer()), modes.toList()),
+            isScannedPdf = false,
+            blockVersion = 2,
+            canonicalVersion = 1,
+            addedAtMs = existingWork?.addedAtMs ?: System.currentTimeMillis(),
+            parserVersion = CURRENT_REFLOW_PARSER_VERSION,
+        )
+        val rawHtmlIds = parsed.chapters.mapIndexed { idx, ch -> idx + 1 to ch.blockIdToHtmlIds }.toMap()
+        val htmlIdsByChapter = finalized.associate { ch ->
+            val origMap = rawHtmlIds[ch.originalOrdinal].orEmpty()
+            val mappedHtmlIds = linkedMapOf<String, Set<String>>()
+            for ((oldId, newPair) in ch.oldToNewBlockMap) {
+                if (newPair.first == ch.ordinal) {
+                    origMap[oldId]?.let { mappedHtmlIds[newPair.second] = it }
+                }
+            }
+            ch.ordinal to mappedHtmlIds
+        }
+        val (chapterEntities, blockEntities) = toRoomEntities(workIdRaw, finalized, htmlIdsByChapter)
+        dao.replaceWorkTree(workEntity, chapterEntities, blockEntities, fnResolution.entities)
+        return workEntity
+    }
+
+    private suspend fun persistParsedTextWork(
+        workIdRaw: String,
+        sourceSha256Hex: String,
+        destFile: File,
+        parsed: TextBookParser.ParsedTextBook,
+        textFormat: WorkFormat,
+        existingWork: WorkEntity?,
+    ): WorkEntity {
+        val resolvedProfile = resolveProfileSmart(parsed.subjects)
+        val readProfileIdRaw = existingWork?.readProfileId ?: resolvedProfile.profile.readType.raw
+        val literatureSubKindRaw = if (existingWork != null) {
+            existingWork.literatureSubKind
+        } else {
+            resolvedProfile.subKind.ifBlank { null }
+        }
+        val clothColor = existingWork?.clothColor ?: profileRegistry.clothColor(workIdRaw)
+        val effectiveTitle = existingWork?.title ?: parsed.title
+        val effectiveAuthor = existingWork?.author ?: parsed.author
+        val logicalInputs = parsed.chapters.mapIndexed { idx, ch ->
+            RoleAndSplit.LogicalChapterInput(
+                originalOrdinal = idx + 1,
+                n = ch.n,
+                title = ch.title,
+                role = ch.role,
+                merged = false,
+                sourceFiles = listOf(ch.fileName),
+                contentSha256 = TextSanitizer.sha256Hex(ch.rawContentBytes),
+                chars = ch.chars,
+                blocks = ch.blocks,
+            )
+        }
+        val finalized = RoleAndSplit.applyVirtualSplits(logicalInputs)
+        val chaptersForResolution = finalized.map { ch ->
+            val chOrd = ChapterOrdinal(ch.ordinal)
+            ChapterForResolution(
+                ordinal = ch.ordinal,
+                title = ch.title,
+                role = ch.role,
+                sourceFiles = ch.sourceFiles,
+                compiledHref = "OEBPS/ch_${chOrd.twoDigit()}.xhtml",
+                blocks = ch.blocks,
+                virtualSplitParentOrdinal = ch.virtualSplitParentOrdinal,
+            )
+        }
+        val fnResolution = FootnoteResolver.resolveAll(workIdRaw, chaptersForResolution)
+        val compiledRoot = File(filesRoot, "compiled/$workIdRaw")
+        XhtmlBookCompiler.compile(
+            compiledRoot = compiledRoot,
+            input = XhtmlBookCompiler.CompileInput(
+                workId = workIdRaw,
+                title = effectiveTitle,
+                author = effectiveAuthor,
+                chapters = finalized,
+                inlineTargets = fnResolution.inlineTargetByRefKey,
+                images = emptyMap(),
+            ),
+        )
+        val modes = setOf(ReadingSurfaceMode.REFLOWABLE)
+        val workEntity = WorkEntity(
+            workId = workIdRaw,
+            bookSourceSha256 = sourceSha256Hex,
+            title = effectiveTitle,
+            author = effectiveAuthor,
+            subjectsJson = json.encodeToString(ListSerializer(String.serializer()), parsed.subjects),
+            readProfileId = readProfileIdRaw,
+            literatureSubKind = literatureSubKindRaw,
+            profileSource = existingWork?.profileSource ?: WorkProfileSource.AUTO,
+            clothColor = clothColor,
+            coverRel = existingWork?.coverRel,
+            coverWidth = existingWork?.coverWidth,
+            coverHeight = existingWork?.coverHeight,
+            originalFilePath = destFile.absolutePath,
+            compiledRootPath = compiledRoot.absolutePath,
+            format = textFormat,
+            supportedModesJson = json.encodeToString(ListSerializer(ReadingSurfaceMode.serializer()), modes.toList()),
+            isScannedPdf = false,
+            blockVersion = 2,
+            canonicalVersion = 1,
+            addedAtMs = existingWork?.addedAtMs ?: System.currentTimeMillis(),
+            parserVersion = CURRENT_REFLOW_PARSER_VERSION,
+        )
+        val (chapterEntities, blockEntities) = toRoomEntities(workIdRaw, finalized)
+        dao.replaceWorkTree(workEntity, chapterEntities, blockEntities, fnResolution.entities)
+        return workEntity
     }
 
     private fun resolveSafeExistingFile(path: String): File? {
@@ -1166,13 +1546,15 @@ internal class RoomLibraryVault private constructor(
 
         val fnResolution = FootnoteResolver.resolveAll(workIdRaw, chaptersForResolution)
 
+        val effectiveTitle = existingWork?.title ?: manifest.title
+        val effectiveAuthor = existingWork?.author ?: manifest.author
         val compiledRoot = File(filesRoot, "compiled/$workIdRaw")
         XhtmlBookCompiler.compile(
             compiledRoot = compiledRoot,
             input = XhtmlBookCompiler.CompileInput(
                 workId = workIdRaw,
-                title = manifest.title,
-                author = manifest.author,
+                title = effectiveTitle,
+                author = effectiveAuthor,
                 chapters = finalizedChapters,
                 inlineTargets = fnResolution.inlineTargetByRefKey,
                 images = images,
@@ -1194,12 +1576,26 @@ internal class RoomLibraryVault private constructor(
         val effectiveSubKind = if (preserveOverride) existingWork!!.literatureSubKind else manifest.subKind.ifBlank { null }
         val effectiveProfileSource = if (preserveOverride) WorkProfileSource.USER_OVERRIDE else WorkProfileSource.DESKTOP
 
-        val existingCoverValid = isRecompile &&
-            existingWork?.coverRel != null &&
-            existingWork.workId == workIdRaw &&
-            resolveVerifiedCoverFile(workIdRaw, existingWork.coverRel) != null
-        val (validatedCoverRel, coverWidth, coverHeight) = if (existingCoverValid) {
-            Triple(existingWork!!.coverRel, existingWork.coverWidth, existingWork.coverHeight)
+        val existingCoverFile = existingWork?.coverRel?.let { rel ->
+            resolveVerifiedCoverFile(existingWork.workId, rel)
+        }
+        val (validatedCoverRel, coverWidth, coverHeight) = if (existingCoverFile != null) {
+            if (existingWork!!.workId == workIdRaw) {
+                Triple(existingWork.coverRel, existingWork.coverWidth, existingWork.coverHeight)
+            } else {
+                val migrated = runCatching {
+                    persistCoverBytes(workIdRaw, existingWork.coverRel!!, existingCoverFile.readBytes())
+                }.getOrNull()
+                if (migrated != null) {
+                    Triple(migrated.first, existingWork.coverWidth, existingWork.coverHeight)
+                } else {
+                    extractAndPersistBcBookCover(
+                        workIdRaw = workIdRaw,
+                        unpackDir = unpackDir,
+                        manifestCoverRel = manifest.coverRel,
+                    )
+                }
+            }
         } else {
             extractAndPersistBcBookCover(
                 workIdRaw = workIdRaw,
@@ -1219,13 +1615,13 @@ internal class RoomLibraryVault private constructor(
         val workEntity = WorkEntity(
             workId = workIdRaw,
             bookSourceSha256 = manifest.bookSourceSha256.sha256Hex,
-            title = manifest.title,
-            author = manifest.author,
+            title = effectiveTitle,
+            author = effectiveAuthor,
             subjectsJson = json.encodeToString(ListSerializer(String.serializer()), manifest.subjects),
             readProfileId = effectiveProfileId,
             literatureSubKind = effectiveSubKind,
             profileSource = effectiveProfileSource,
-            clothColor = if (isRecompile && existingWork != null) existingWork.clothColor else manifest.clothColor,
+            clothColor = existingWork?.clothColor ?: manifest.clothColor,
             coverRel = validatedCoverRel,
             coverWidth = coverWidth,
             coverHeight = coverHeight,
@@ -1317,14 +1713,16 @@ internal class RoomLibraryVault private constructor(
             )
         }
 
+        val effectiveTitle = existingWork?.title ?: parsed.title
+        val effectiveAuthor = existingWork?.author ?: parsed.author
         val fnResolution = FootnoteResolver.resolveAll(workIdRaw, chaptersForResolution)
         val compiledRoot = File(filesRoot, "compiled/$workIdRaw")
         XhtmlBookCompiler.compile(
             compiledRoot = compiledRoot,
             input = XhtmlBookCompiler.CompileInput(
                 workId = workIdRaw,
-                title = parsed.title,
-                author = parsed.author,
+                title = effectiveTitle,
+                author = effectiveAuthor,
                 chapters = finalized,
                 inlineTargets = fnResolution.inlineTargetByRefKey,
                 images = parsed.images,
@@ -1332,7 +1730,7 @@ internal class RoomLibraryVault private constructor(
         )
 
         val existingCoverValid = existingWork?.coverRel != null &&
-            resolveVerifiedCoverFile(workIdRaw, existingWork.coverRel) != null
+            resolveVerifiedCoverFile(existingWork.workId, existingWork.coverRel) != null
         val (coverRel, coverWidth, coverHeight) = if (existingCoverValid) {
             Triple(existingWork!!.coverRel, existingWork.coverWidth, existingWork.coverHeight)
         } else {
@@ -1350,8 +1748,8 @@ internal class RoomLibraryVault private constructor(
         val workEntity = WorkEntity(
             workId = workIdRaw,
             bookSourceSha256 = sourceSha256Hex,
-            title = parsed.title,
-            author = parsed.author,
+            title = effectiveTitle,
+            author = effectiveAuthor,
             subjectsJson = json.encodeToString(ListSerializer(String.serializer()), parsed.subjects),
             readProfileId = existingWork?.readProfileId ?: resolvedProfile.profile.readType.raw,
             literatureSubKind = if (existingWork != null) existingWork.literatureSubKind else resolvedProfile.subKind.ifBlank { null },
@@ -1394,7 +1792,9 @@ internal class RoomLibraryVault private constructor(
     }
 
     companion object {
-        internal const val CURRENT_REFLOW_PARSER_VERSION = 4
+        internal const val CURRENT_REFLOW_PARSER_VERSION = 5
+        private const val MAX_CUSTOM_COVER_BYTES = ImageHeaderInspector.MAX_COVER_BYTES
+        private val CLOTH_COLOR_RE = Regex("^#[0-9A-Fa-f]{6}$")
         private const val MAX_PDF_COVER_WIDTH_PX = 480
 
         fun create(

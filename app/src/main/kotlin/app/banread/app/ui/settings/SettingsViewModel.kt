@@ -44,6 +44,7 @@ import app.banread.sync.SyncStatusSnapshot
 import app.banread.sync.WebDavConfig
 import app.banread.app.ui.common.userFacingErrorText
 import app.banread.app.ui.common.userFacingFailureText
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -275,6 +276,7 @@ class SettingsViewModel(
     private val shareCoordinator: ShareCoordinator? = null,
     private val libraryVault: LibraryVault? = null,
     private val readerEngine: ReaderEngine? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -1317,21 +1319,35 @@ class SettingsViewModel(
     fun openShareSendDialog(
         channel: ShareChannel = ShareChannel.R2_RELAY,
         mode: SharePresentationMode = SharePresentationMode.QR,
+        preselectedWorkIds: List<WorkId> = emptyList(),
     ) {
         viewModelScope.launch {
             val works = runCatching { libraryVault?.listWorks().orEmpty() }.getOrDefault(_uiState.value.shareWorks)
-            val chosenWork = _uiState.value.shareSend.selectedWorkId
-                ?.takeIf { id -> works.any { it.workId == id } }
+            val validPreselected = preselectedWorkIds.filter { id -> works.any { it.workId == id } }
+            val chosenWork = validPreselected.firstOrNull()
+                ?: _uiState.value.shareSend.selectedWorkId
+                    ?.takeIf { id -> works.any { it.workId == id } }
                 ?: works.firstOrNull()?.workId
             val syncSnap = runCatching { syncCoordinator?.getSyncStatus() }.getOrNull() ?: _uiState.value.syncStatus
             val prevSelections = _uiState.value.shareSend.bookSelections
             val mergedSelections = LinkedHashMap<WorkId, BookShareSelection>()
             works.forEach { w ->
                 val prev = prevSelections[w.workId]
+                val preselected = validPreselected.isEmpty() && w.workId == chosenWork ||
+                    w.workId in validPreselected
                 mergedSelections[w.workId] = prev ?: BookShareSelection(
-                    selected = w.workId == chosenWork,
+                    selected = preselected,
                     mode = BookShareMode.NOTE_ONLY,
                 )
+            }
+            if (validPreselected.isNotEmpty()) {
+                works.forEach { w ->
+                    val prev = prevSelections[w.workId]
+                    mergedSelections[w.workId] = BookShareSelection(
+                        selected = w.workId in validPreselected,
+                        mode = prev?.mode ?: BookShareMode.NOTE_ONLY,
+                    )
+                }
             }
             if (mergedSelections.values.none { it.selected } && chosenWork != null) {
                 mergedSelections[chosenWork] = BookShareSelection(selected = true, mode = BookShareMode.NOTE_ONLY)
@@ -1350,6 +1366,7 @@ class SettingsViewModel(
                     exportedPackagePath = null,
                     pendingSystemSharePaths = emptyList(),
                 ),
+                shareReceive = _uiState.value.shareReceive.copy(isOpen = false),
             )
             refreshShareManifestPreview()
             refreshAllBookManifests(works)
@@ -1460,7 +1477,7 @@ class SettingsViewModel(
         if (covered && bookManifestsScopeKey == scopeKey) return
         bookManifestsJob?.cancel()
         bookManifestsJob = viewModelScope.launch {
-            val map = withContext(Dispatchers.IO) {
+            val map = withContext(ioDispatcher) {
                 LinkedHashMap<WorkId, ShareManifest>().also { map ->
                     for (w in works) {
                         if (!isActive) break
@@ -1667,7 +1684,14 @@ class SettingsViewModel(
     }
 
     fun openShareReceiveDialog(initialInput: String? = null) {
+        shareCoordinator?.stopLanShareServer()
         _uiState.value = _uiState.value.copy(
+            shareSend = _uiState.value.shareSend.copy(
+                isOpen = false,
+                activeLanSession = null,
+                pendingSystemSharePaths = emptyList(),
+                errorMessage = null,
+            ),
             shareReceive = ShareReceiveDialogState(
                 isOpen = true,
                 linkOrUriInput = initialInput.orEmpty(),

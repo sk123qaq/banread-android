@@ -17,6 +17,7 @@ import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterOutlineItem
 import app.banread.model.ChapterRole
 import app.banread.model.CompanionBlockPin
+import app.banread.model.CompanionArchiveItem
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
 import app.banread.model.CompanionQaThreadSummary
@@ -95,6 +96,22 @@ internal class FakeLibraryVault : LibraryVault {
     val deletedWorkIds = mutableListOf<WorkId>()
     val overriddenProfiles = mutableListOf<Triple<WorkId, ReadProfileId, String?>>()
     var lastImportDisplayName: String? = null
+    var updateMetadataHandler: suspend (WorkId, String, String, String?, String?, Boolean) -> Result<WorkSummary> =
+        { workId, title, author, clothColor, _, _ ->
+            val existing = worksFlow.value.firstOrNull { it.workId == workId }
+            if (existing == null) {
+                Result.failure(AppFailureException(AppFailure.UnsupportedDrmOrFormat("missing work")))
+            } else {
+                val updated = existing.copy(
+                    title = title,
+                    author = author,
+                    clothColor = clothColor ?: existing.clothColor,
+                )
+                worksFlow.value = worksFlow.value.map { if (it.workId == workId) updated else it }
+                Result.success(updated)
+            }
+        }
+    val metadataUpdates = mutableListOf<Triple<WorkId, String, String>>()
 
     override suspend fun importLocalBook(sourceUri: String): Result<ImportedWork> =
         importLocalHandler(sourceUri)
@@ -177,6 +194,18 @@ internal class FakeLibraryVault : LibraryVault {
 
     override suspend fun resolveCoverFile(workId: WorkId): File? = null
 
+    override suspend fun updateWorkMetadata(
+        workId: WorkId,
+        title: String,
+        author: String,
+        clothColor: String?,
+        coverSourceUri: String?,
+        clearCover: Boolean,
+    ): Result<WorkSummary> {
+        metadataUpdates += Triple(workId, title, author)
+        return updateMetadataHandler(workId, title, author, clothColor, coverSourceUri, clearCover)
+    }
+
     override suspend fun searchBlocks(workId: WorkId, query: String, limit: Int): List<BookSearchHit> =
         blockSearchHandler(workId, query, limit)
 
@@ -192,6 +221,7 @@ internal class FakeReaderEngine : ReaderEngine {
     override val activeState: StateFlow<ReaderSessionState> = _activeState.asStateFlow()
 
     var initialOrdinalByWork = mutableMapOf<String, ChapterOrdinal>()
+    val allProgress = MutableStateFlow<List<DeviceProgressShard>>(emptyList())
     var openCalls = 0
     var openError: Throwable? = null
     var applyAppearanceCalls = 0
@@ -286,6 +316,16 @@ internal class FakeReaderEngine : ReaderEngine {
     }
 
     val mergedRemoteNotes = mutableListOf<NoteLogEntry>()
+
+    var flushCalls = 0
+
+    override suspend fun flushPendingProgress() {
+        flushCalls++
+    }
+
+    override fun observeAllProgress(): Flow<List<DeviceProgressShard>> = allProgress
+
+    override suspend fun listAllProgress(): List<DeviceProgressShard> = allProgress.value
 
     override suspend fun snapshotProgress(workId: WorkId): DeviceProgressShard? {
         val state = _activeState.value
@@ -490,6 +530,30 @@ internal class FakeCompanionEngine(
     val qaThreadsByChapter = mutableMapOf<Int, List<CompanionQaThreadSummary>>()
     val qaTurnsByThread = mutableMapOf<String, MutableList<CompanionQaTurn>>()
     var pinResult: Boolean = true
+    var archiveItems: List<CompanionArchiveItem> = emptyList()
+    val archivePinUpdates = mutableListOf<Triple<String, ToolId, Boolean>>()
+    val archiveDeletes = mutableListOf<Pair<String, ToolId>>()
+    var clearedUnpinnedCache = 0
+
+    override suspend fun listArchiveItems(workId: WorkId): List<CompanionArchiveItem> =
+        archiveItems.filter { it.workId == workId }
+
+    override suspend fun setArtifactPinnedByKey(
+        workId: WorkId,
+        scopeKey: String,
+        toolId: ToolId,
+        pinned: Boolean,
+    ): Boolean {
+        archivePinUpdates += Triple(scopeKey, toolId, pinned)
+        return pinResult
+    }
+
+    override suspend fun deleteCachedArtifact(workId: WorkId, scopeKey: String, toolId: ToolId): Boolean {
+        archiveDeletes += scopeKey to toolId
+        return true
+    }
+
+    override suspend fun clearUnpinnedWorkCache(workId: WorkId): Int = clearedUnpinnedCache
     var runToolHandler: ((CompanionRequest) -> List<CompanionEvent>)? = null
     var askHandler: ((String) -> Flow<CompanionEvent>)? = null
     var scannedRegionHandler: (WorkId, Int, ByteArray, String) -> Flow<CompanionEvent> = { _, pageIdx, _, _ ->
