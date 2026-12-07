@@ -168,7 +168,6 @@ fun ByokEditorPage(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                .imePadding()
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -545,6 +544,9 @@ fun ByokEditorPage(
     if (confirmDeleteOpen) {
         AlertDialog(
             onDismissRequest = { confirmDeleteOpen = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
             title = { Text("删除模型配置") },
             text = { Text("确定删除「${editor.displayName.ifBlank { editor.modelId }}」及其加密密钥吗？删除后可在下方提示栏撤销恢复。") },
             confirmButton = {

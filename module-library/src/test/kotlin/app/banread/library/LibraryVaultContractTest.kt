@@ -144,6 +144,36 @@ class LibraryVaultContractTest {
     }
 
     @Test
+    fun `listWorks and getWorkSummary preserve cleaned compiled dir while getWorkOutline transparently recompiles`() = runTest {
+        val epubFile = buildMinimalEpub(
+            dest = tempFolder.newFile("recompile_seam.epub"),
+            title = "缓存重建测试",
+            author = "作者",
+            subject = "测试",
+        )
+        val imported = vault.importLocalBook(epubFile.absolutePath).getOrThrow()
+        val compiledOpf = File(filesRoot, "compiled/${imported.workId.raw}/OEBPS/content.opf")
+        assertTrue(compiledOpf.isFile)
+
+        File(filesRoot, "compiled").deleteRecursively()
+        assertFalse(compiledOpf.exists())
+
+        assertEquals(1, vault.listWorks().size)
+        assertNotNull(vault.getWorkSummary(imported.workId))
+        assertFalse(
+            "listWorks/getWorkSummary must not recompile deleted compiled cache",
+            compiledOpf.exists(),
+        )
+
+        val outline = vault.getWorkOutline(imported.workId)
+        assertTrue(outline.bodyChapters.isNotEmpty())
+        assertTrue(
+            "Opening book outline must transparently recompile compiled/OEBPS/content.opf",
+            compiledOpf.isFile,
+        )
+    }
+
+    @Test
     fun `cross-checks real bundler output from slice1-mobile-gateway when workspace is present`() = runTest {
         val slice1Repo = File("/home/shike/orca/workspaces/book-corpus/slice1-mobile-gateway")
         val venvPython = File(slice1Repo, ".venv/bin/python")

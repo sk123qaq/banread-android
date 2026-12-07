@@ -24,6 +24,7 @@ import app.banread.model.ChapterContentHash
 import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterRole
 import app.banread.model.DeviceId
+import app.banread.model.DeviceProgressShard
 import app.banread.model.LibraryVault
 import app.banread.model.LogicalChapterEntry
 import app.banread.model.NormalizedRect
@@ -354,6 +355,82 @@ class ReaderEngineContractTest {
         val ex = bad.exceptionOrNull()
         assertTrue(ex is AppFailureException)
         assertTrue((ex as AppFailureException).failure is AppFailure.UnsupportedDrmOrFormat)
+    }
+
+    @Test
+    fun `7b_fontManager importFontDetailed deduplicates by sha256 and by family name`() = runTest {
+        val rawA = buildValidSyntheticTtf("KaiTiDup")
+        val fileA = tempFolder.newFile("dup_a.ttf").apply { writeBytes(rawA) }
+        val fileSameBytes = tempFolder.newFile("dup_same.ttf").apply { writeBytes(rawA) }
+        val fileSameFamily = tempFolder.newFile("dup_family.ttf").apply { writeBytes(rawA + byteArrayOf(0, 0, 0, 1)) }
+
+        val first = fontManager.importFontDetailed(fileA.absolutePath).getOrThrow()
+        assertFalse(first.isDuplicate)
+        assertEquals("KaiTiDup", first.font.displayName)
+        assertTrue(first.font.sha256.length == 64)
+
+        val dupSha = fontManager.importFontDetailed(fileSameBytes.absolutePath).getOrThrow()
+        assertTrue(dupSha.isDuplicate)
+        assertEquals("文件指纹相同", dupSha.duplicateReason)
+        assertEquals(first.font.fontId, dupSha.font.fontId)
+
+        val dupFamily = fontManager.importFontDetailed(fileSameFamily.absolutePath).getOrThrow()
+        assertTrue(dupFamily.isDuplicate)
+        assertEquals("字体族名相同", dupFamily.duplicateReason)
+        assertEquals(1, fontManager.listFonts().size)
+    }
+
+    @Test
+    fun `7c_mergeRemoteProgress preserves remote timestamp when force is false and clamps when force is true`() = runTest {
+        val bcBook = buildMultiChapterBcBook(tempFolder.newFile("B0107C.bcbook"), chapterCount = 10)
+        val imported = vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+
+        val ch5 = vault.resolveAnchor(imported.workId, ChapterOrdinal(5), BlockId("B01"))
+        val ch7 = vault.resolveAnchor(imported.workId, ChapterOrdinal(7), BlockId("B01"))
+        // Remote cursor from 1 hour ago on an unread local book must retain its original timestamp
+        // when force = false, so it does not falsely beat newer local/other-device edits.
+        val remoteHourAgoTs = System.currentTimeMillis() - 3_600_000L
+        val nonForceAccepted = readerEngine.mergeRemoteProgress(
+            workId = imported.workId,
+            remoteProgress = DeviceProgressShard(
+                workId = imported.workId,
+                deviceId = DeviceId("remote-mac"),
+                cursor = ch5,
+                updatedAtEpochMs = remoteHourAgoTs,
+            ),
+            force = false,
+        )
+        assertTrue(nonForceAccepted)
+        val afterNonForce = readerEngine.snapshotProgress(imported.workId)!!
+        assertEquals(remoteHourAgoTs, afterNonForce.updatedAtEpochMs)
+
+        val staleTs = remoteHourAgoTs - 60_000L
+        val staleRejected = readerEngine.mergeRemoteProgress(
+            workId = imported.workId,
+            remoteProgress = DeviceProgressShard(
+                workId = imported.workId,
+                deviceId = DeviceId("remote-old"),
+                cursor = ch7,
+                updatedAtEpochMs = staleTs,
+            ),
+            force = false,
+        )
+        assertFalse(staleRejected)
+
+        val beforeForce = System.currentTimeMillis()
+        val forceAccepted = readerEngine.mergeRemoteProgress(
+            workId = imported.workId,
+            remoteProgress = DeviceProgressShard(
+                workId = imported.workId,
+                deviceId = DeviceId("remote-force"),
+                cursor = ch7,
+                updatedAtEpochMs = staleTs,
+            ),
+            force = true,
+        )
+        assertTrue(forceAccepted)
+        val afterForce = readerEngine.snapshotProgress(imported.workId)!!
+        assertTrue(afterForce.updatedAtEpochMs >= beforeForce)
     }
 
     @Test

@@ -5,9 +5,11 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.StateSyncPort
 import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -18,6 +20,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 class CloudShardAdaptersTest {
 
@@ -225,6 +228,90 @@ class CloudShardAdaptersTest {
             assertTrue("Expected >2MiB rejection on ${adapter::class.simpleName}", sizeRes.isFailure)
             val listRes = runCatching { adapter.listShards("companion_cache/") }
             assertTrue("Expected prefix rejection on ${adapter::class.simpleName}", listRes.isFailure)
+        }
+    }
+
+    @Test
+    fun `probeConnection distinguishes 200 or 207 success, 401 or 403 auth, 404 missing, and timeout`() = runTest {
+        var nextDavCode = 207
+        var nextS3Code = 200
+        var delayMs = 0L
+        val probeServer = TestLoopbackHttpServer { req ->
+            if (delayMs > 0L) Thread.sleep(delayMs)
+            when {
+                req.path.startsWith("/dav") -> {
+                    val body = if (nextDavCode == 207) {
+                        """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href></d:response></d:multistatus>""".toByteArray()
+                    } else {
+                        ByteArray(0)
+                    }
+                    TestHttpResponse(nextDavCode, body)
+                }
+                req.path.startsWith("/probe-bucket") -> {
+                    val body = if (nextS3Code == 200) {
+                        """<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><KeyCount>0</KeyCount></ListBucketResult>""".toByteArray()
+                    } else {
+                        ByteArray(0)
+                    }
+                    TestHttpResponse(nextS3Code, body)
+                }
+                else -> TestHttpResponse(404)
+            }
+        }
+        try {
+            val shortTimeoutClient = OkHttpClient.Builder()
+                .readTimeout(150, TimeUnit.MILLISECONDS)
+                .callTimeout(300, TimeUnit.MILLISECONDS)
+                .build()
+            val vault = InMemorySecretVaultAdapter().apply {
+                putSecret("dav_secret", "pass123")
+                putSecret("s3_secret", "secret123")
+            }
+            val dav = WebDavShardAdapter(
+                config = WebDavConfig("${probeServer.baseUrl}/dav", "user"),
+                secretVault = vault,
+                secretAlias = "dav_secret",
+                client = shortTimeoutClient,
+            )
+            val s3 = S3R2ShardAdapter(
+                config = S3R2Config(probeServer.baseUrl, "probe-bucket", "auto", "AKIA123456"),
+                secretVault = vault,
+                secretAlias = "s3_secret",
+                client = shortTimeoutClient,
+            )
+
+            assertTrue(dav.probeConnection().isSuccess)
+            assertTrue(s3.probeConnection().isSuccess)
+
+            nextDavCode = 401
+            val dav401 = dav.probeConnection()
+            assertTrue(dav401.isFailure)
+            assertTrue(dav401.exceptionOrNull()?.message?.contains("401") == true)
+
+            nextS3Code = 403
+            val s3403 = s3.probeConnection()
+            assertTrue(s3403.isFailure)
+            assertTrue(s3403.exceptionOrNull()?.message?.contains("403") == true)
+
+            nextDavCode = 404
+            val dav404 = dav.probeConnection()
+            assertTrue(dav404.isFailure)
+            assertTrue(dav404.exceptionOrNull()?.message?.contains("404") == true)
+
+            nextS3Code = 404
+            val s3404 = s3.probeConnection()
+            assertTrue(s3404.isFailure)
+            assertTrue(s3404.exceptionOrNull()?.message?.contains("404") == true)
+
+            nextDavCode = 207
+            nextS3Code = 200
+            delayMs = 450L
+            val davTimeout = dav.probeConnection()
+            assertTrue(davTimeout.isFailure)
+            val s3Timeout = s3.probeConnection()
+            assertTrue(s3Timeout.isFailure)
+        } finally {
+            probeServer.close()
         }
     }
 

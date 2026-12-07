@@ -117,13 +117,13 @@ private enum class SettingsSubPage {
     BOOK_PICKER,
 }
 
-private data class SystemFontOption(
+internal data class SystemFontOption(
     val fontFamily: String,
     val title: String,
     val subtitle: String,
 )
 
-private val SYSTEM_FONT_OPTIONS: List<SystemFontOption> = listOf(
+internal val SYSTEM_FONT_OPTIONS: List<SystemFontOption> = listOf(
     SystemFontOption("", "系统默认", "跟随系统与阅读主题渲染"),
     SystemFontOption("Noto Serif CJK SC", "系统宋体", "适合文学、历史与长篇精读"),
     SystemFontOption("Noto Sans CJK SC", "系统黑体", "适合教材、文档与快速浏览"),
@@ -1066,6 +1066,9 @@ private fun SettingsMainContent(
     if (deviceDialogOpen) {
         AlertDialog(
             onDismissRequest = { deviceDialogOpen = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
             title = { Text("修改本机设备名称") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1302,7 +1305,7 @@ private fun FontsManagementPage(
                     ) {
                         Text("尚未导入自定义字体", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = "导入时将校验证实 SFNT 文件头并按 SHA-256 指纹与字族名自动去重。",
+                            text = "导入时将校验真实 SFNT 文件头并按 SHA-256 指纹与字族名自动去重。",
                             color = palette.ink3,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,
@@ -1380,6 +1383,9 @@ private fun FontsManagementPage(
     pendingDeleteFont?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteFont = null },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
             title = { Text("删除自定义字体") },
             text = {
                 Text("确定移除字体「${target.displayName}」？若当前正文正在使用该字体，将自动安全回退为「系统默认」。")
@@ -1587,6 +1593,9 @@ private fun StorageManagementPage(
         }
         AlertDialog(
             onDismissRequest = { pendingClean = null },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
             title = { Text(title) },
             text = { Text(body) },
             confirmButton = {

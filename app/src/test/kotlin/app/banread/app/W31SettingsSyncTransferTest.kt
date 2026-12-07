@@ -9,22 +9,36 @@ import app.banread.app.ui.settings.SettingsViewModel
 import app.banread.app.ui.settings.StorageCleanKind
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
+import app.banread.model.AuditedArtifact
+import app.banread.model.BlockId
+import app.banread.model.ChapterOrdinal
 import app.banread.model.CompanionCacheStats
 import app.banread.model.DesktopBookSummary
 import app.banread.model.DeviceId
+import app.banread.model.DeviceProgressShard
+import app.banread.model.ImportedWork
 import app.banread.model.ReadProfileId
+import app.banread.model.ReadingAnchor
+import app.banread.model.SharedCompanionArtifact
+import app.banread.model.SharedQaTurn
 import app.banread.model.StateSyncPort
 import app.banread.model.TextAlignment
+import app.banread.model.TextQuote
 import app.banread.model.ThinkingLevel
 import app.banread.model.WorkId
 import app.banread.sync.InMemoryDesktopGatewayAdapter
 import app.banread.sync.InMemoryStateSyncAdapter
 import app.banread.sync.ShareChannel
+import app.banread.sync.ShareManifest
 import app.banread.sync.SyncCoordinatorFactory
 import app.banread.sync.SyncErrorCategory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -36,6 +50,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -332,5 +347,363 @@ class W31SettingsSyncTransferTest {
         vm.confirmIncomingShareImport()
         advanceUntilIdle()
         assertFalse(vm.uiState.value.shareReceive.isOpen)
+    }
+
+    @Test
+    fun `desktop updateDesktopCompanionCache preserves local progress and notes and handles empty outbox`() = runTest {
+        val workId = WorkId("B_DESK")
+        val filesRoot = tempFolder.newFolder("w31_desktop_seam")
+        val bcbookFile = tempFolder.newFile("B_DESK.bcbook").also { f ->
+            ZipOutputStream(FileOutputStream(f)).use { zos ->
+                zos.putNextEntry(ZipEntry("manifest.json"))
+                zos.write("""{"title":"桌面更新测试","book_source_sha256":"${"c".repeat(64)}"}""".toByteArray())
+                zos.closeEntry()
+            }
+        }
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "桌面更新测试", format = "BCBOOK"))
+            ingestPackHandler = { _ ->
+                Result.success(
+                    ImportedWork(
+                        workId = workId,
+                        title = "桌面更新测试",
+                        author = "作者",
+                        readProfileId = ReadProfileId("history"),
+                        literatureSubKind = null,
+                        clothColor = "#1E3A36",
+                        supportedModes = emptySet(),
+                    ),
+                )
+            }
+        }
+        val reader = FakeReaderEngine()
+        val anchor = ReadingAnchor.ReflowCfi(
+            ordinal = ChapterOrdinal(5),
+            href = "OEBPS/ch_05.xhtml",
+            progression = 0.5f,
+            totalProgression = 0.4f,
+            cfi = "epubcfi(/6/10!/4/2)",
+            textQuote = TextQuote("测试划线", "", ""),
+            blockId = BlockId("B05"),
+        )
+        reader.saveAnnotation(workId, anchor, "YELLOW", "本地笔记")
+        reader.persistedProgressByWork[workId.raw] = DeviceProgressShard(
+            workId = workId,
+            deviceId = DeviceId("local-phone"),
+            deviceName = "Boox Leaf3",
+            cursor = anchor,
+            updatedAtEpochMs = 5_000L,
+        )
+
+        val gw = InMemoryDesktopGatewayAdapter(expectedToken = "tok-desk").apply {
+            catalog += DesktopBookSummary(
+                uid = workId,
+                title = "桌面更新测试",
+                author = "作者",
+                readType = ReadProfileId("history"),
+                clothColor = "#1E3A36",
+                logicalChapterCount = 5,
+                hasCompanionCache = true,
+                canonicalVersion = 2,
+            )
+            bundlesByWorkId[workId.raw] = bcbookFile.readBytes()
+        }
+        val syncCoord = SyncCoordinatorFactory.createForTest(
+            filesRoot = filesRoot,
+            libraryVault = vault,
+            readerEngine = reader,
+            companionEngine = FakeCompanionEngine(loadTestProfileRegistry()),
+            secretVault = InMemorySecretVaultAdapter(),
+            deviceId = DeviceId("local-phone"),
+            desktopBridge = gw,
+            ioDispatcher = mainRule.dispatcher,
+        )
+        val vm = SettingsViewModel(
+            aiRuntime = AiRuntimeFactory.createInMemory(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+            syncCoordinator = syncCoord,
+            libraryVault = vault,
+            readerEngine = reader,
+            filesRoot = filesRoot,
+            ioDispatcher = mainRule.dispatcher,
+        )
+        vm.updatePairUriInput("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-desk")
+        vm.pairDesktop()
+        advanceUntilIdle()
+
+        vm.refreshDesktopOutboxPreview()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.desktopSync.outboxTickets.isEmpty())
+
+        vm.updateDesktopCompanionCache(workId)
+        advanceUntilIdle()
+        assertFalse(workId in vm.uiState.value.desktopSync.updatingCacheWorkIds)
+        assertEquals(1, reader.listNoteLogEntries(workId, includeDeleted = false).size)
+        assertEquals(anchor, reader.snapshotProgress(workId)?.cursor)
+    }
+
+    @Test
+    fun `cloud sync resets test banner on edit, classifies TIMEOUT queue errors, clears queue, and formats banner with friendly deviceName`() = runTest {
+        val workId = WorkId("B_CLOUD")
+        val filesRoot = tempFolder.newFolder("w31_cloud_seam")
+        val delegate = InMemoryStateSyncAdapter()
+        var mode = "ok"
+        val port = object : StateSyncPort {
+            override suspend fun probeConnection(): Result<Unit> = when (mode) {
+                "timeout" -> Result.failure(AppFailureException(AppFailure.NetworkOrSyncConflict("SocketTimeoutException: timeout")))
+                "auth" -> Result.failure(AppFailureException(AppFailure.NetworkOrSyncConflict("HTTP 403 Forbidden")))
+                else -> Result.success(Unit)
+            }
+            override suspend fun putShard(relativePath: String, contentBytes: ByteArray) {
+                if (mode == "timeout") throw AppFailureException(AppFailure.NetworkOrSyncConflict("SocketTimeoutException: read timed out"))
+                delegate.putShard(relativePath, contentBytes)
+            }
+            override suspend fun listShards(prefix: String): List<String> {
+                if (mode == "timeout") throw AppFailureException(AppFailure.NetworkOrSyncConflict("SocketTimeoutException: read timed out"))
+                return delegate.listShards(prefix)
+            }
+            override suspend fun getShard(relativePath: String): ByteArray? {
+                if (mode == "timeout") throw AppFailureException(AppFailure.NetworkOrSyncConflict("SocketTimeoutException: read timed out"))
+                return delegate.getShard(relativePath)
+            }
+        }
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "云端友好名测试"))
+        }
+        val reader = FakeReaderEngine()
+        val localAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(2), BlockId("B01"), 0, 12, "本地片段")
+        val remoteAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(8), BlockId("B03"), 0, 12, "云端片段")
+        reader.persistedProgressByWork[workId.raw] = DeviceProgressShard(
+            workId = workId,
+            deviceId = DeviceId("android-raw-id"),
+            deviceName = "主力手机",
+            cursor = localAnchor,
+            updatedAtEpochMs = 1_000L,
+        )
+        delegate.putShard(
+            "progress/${workId.raw}/android-other-raw.json",
+            Json.encodeToString(
+                DeviceProgressShard.serializer(),
+                DeviceProgressShard(
+                    workId = workId,
+                    deviceId = DeviceId("android-other-raw"),
+                    deviceName = "Boox Leaf3",
+                    cursor = remoteAnchor,
+                    updatedAtEpochMs = 9_000L,
+                ),
+            ).toByteArray(),
+        )
+
+        val syncCoord = SyncCoordinatorFactory.createForTest(
+            filesRoot = filesRoot,
+            libraryVault = vault,
+            readerEngine = reader,
+            companionEngine = null,
+            secretVault = InMemorySecretVaultAdapter(),
+            deviceId = DeviceId("android-raw-id"),
+            desktopBridge = InMemoryDesktopGatewayAdapter(),
+            stateSyncPort = port,
+            ioDispatcher = mainRule.dispatcher,
+        )
+        syncCoord.updateDeviceName("主力手机")
+        val vm = SettingsViewModel(
+            aiRuntime = AiRuntimeFactory.createInMemory(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+            syncCoordinator = syncCoord,
+            libraryVault = vault,
+            readerEngine = reader,
+            filesRoot = filesRoot,
+            ioDispatcher = mainRule.dispatcher,
+        )
+        advanceUntilIdle()
+
+        val outcome = syncCoord.reconcileWork(workId).getOrThrow()
+        assertNotNull(outcome.remoteCursorBanner)
+        assertTrue(outcome.remoteCursorBanner!!.message.contains("Boox Leaf3"))
+        assertFalse(outcome.remoteCursorBanner!!.message.contains("android-other-raw"))
+
+        vm.selectCloudCategory(CloudSyncCategory.WEBDAV)
+        vm.updateCloudConfigFields {
+            it.copy(
+                webDavUrlInput = "https://dav.example.com/banread/",
+                webDavUserInput = "alice",
+                webDavSecretInput = "pass-123",
+            )
+        }
+        vm.testCloudConnection()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.desktopSync.cloudTestState is CloudTestBannerState.Success)
+
+        vm.updateCloudConfigFields { it.copy(webDavUserInput = "bob") }
+        assertTrue(vm.uiState.value.desktopSync.cloudTestState is CloudTestBannerState.Idle)
+
+        vm.testCloudConnection()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.desktopSync.cloudTestState is CloudTestBannerState.Success)
+        vm.applyCloudStoragePreset("nextcloud")
+        assertTrue(vm.uiState.value.desktopSync.cloudTestState is CloudTestBannerState.Idle)
+        vm.selectCloudCategory(CloudSyncCategory.OBJECT_STORAGE)
+        assertTrue(vm.uiState.value.desktopSync.cloudTestState is CloudTestBannerState.Idle)
+
+        mode = "timeout"
+        vm.syncAllBooksNow()
+        advanceUntilIdle()
+        val details = vm.uiState.value.desktopSync.pendingSyncDetails
+        assertEquals(1, details.size)
+        assertEquals(SyncErrorCategory.TIMEOUT, details.single().errorCategory)
+
+        vm.clearPendingSyncQueue()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.desktopSync.pendingSyncDetails.isEmpty())
+
+        vm.disableCloudSyncNow()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.desktopSync.cloudTestState is CloudTestBannerState.Idle)
+    }
+
+    @Test
+    fun `contentScopeChips filter real offline zip payloads, stop stale LAN session on change, and importProgress controls progress merge`() = runTest {
+        val workId = WorkId("B_SCOPE")
+        val filesRoot = tempFolder.newFolder("w31_scope_zip")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(
+                sampleWorkSummary(workId.raw, "载荷过滤验证")
+                    .copy(bookSourceSha256 = "c".repeat(64)),
+            )
+        }
+        val reader = FakeReaderEngine()
+        val anchor = ReadingAnchor.ReflowCfi(
+            ordinal = ChapterOrdinal(4),
+            href = "OEBPS/ch_04.xhtml",
+            progression = 0.25f,
+            totalProgression = 0.35f,
+            cfi = "epubcfi(/6/8!/4/2)",
+            textQuote = TextQuote("选中句", "", ""),
+            blockId = BlockId("B04"),
+        )
+        reader.saveAnnotation(workId, anchor, "BLUE", "批注内容")
+        reader.persistedProgressByWork[workId.raw] = DeviceProgressShard(
+            workId = workId,
+            deviceId = DeviceId("sender-phone"),
+            deviceName = "发送机",
+            cursor = anchor,
+            updatedAtEpochMs = 8_000L,
+        )
+
+        val companion = FakeCompanionEngine(loadTestProfileRegistry()).apply {
+            shareArtifacts = listOf(
+                SharedCompanionArtifact(
+                    scopeKey = "chapter:04",
+                    toolId = "relation_graph",
+                    promptVersion = 1,
+                    artifact = AuditedArtifact.MarkdownReadCard(
+                        caption = "导图卡",
+                        markdown = "正文摘要",
+                    ),
+                ),
+            )
+            shareQaTurns = listOf(
+                SharedQaTurn(
+                    threadId = "t1",
+                    scopeKey = "chapter:04",
+                    turnIndex = 0,
+                    role = "user",
+                    content = "这段怎么理解",
+                ),
+            )
+        }
+        val shareCoord = SyncCoordinatorFactory.createShareCoordinator(
+            context = null,
+            filesRoot = filesRoot,
+            libraryVault = vault,
+            readerEngine = reader,
+            companionEngine = companion,
+            secretVault = InMemorySecretVaultAdapter(),
+            deviceId = DeviceId("sender-phone"),
+            ioDispatcher = mainRule.dispatcher,
+        )
+        val vm = SettingsViewModel(
+            aiRuntime = AiRuntimeFactory.createInMemory(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+            shareCoordinator = shareCoord,
+            libraryVault = vault,
+            readerEngine = reader,
+            filesRoot = filesRoot,
+            ioDispatcher = mainRule.dispatcher,
+        )
+        advanceUntilIdle()
+
+        vm.openShareSendDialog()
+        advanceUntilIdle()
+        vm.startLanDirectShareNow()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.shareSend.activeLanSession)
+
+        vm.updateShareSendOptions {
+            it.copy(
+                includeMaps = false,
+                includeNotes = false,
+                includeQa = false,
+                includeProgress = false,
+            )
+        }
+        assertNull(vm.uiState.value.shareSend.activeLanSession)
+
+        vm.exportOfflinePackageNow()
+        advanceUntilIdle()
+        val emptyZip = File(vm.uiState.value.shareSend.exportedPackagePath!!)
+        val codec = Json { ignoreUnknownKeys = true }
+        ZipFile(emptyZip).use { zf ->
+            val manifest = codec.decodeFromString(
+                ShareManifest.serializer(),
+                zf.getInputStream(zf.getEntry("share_manifest.json")).readBytes().toString(Charsets.UTF_8),
+            )
+            val companionObj = codec.parseToJsonElement(
+                zf.getInputStream(zf.getEntry("companion.json")).readBytes().toString(Charsets.UTF_8),
+            ).jsonObject
+            assertFalse(manifest.includeMaps)
+            assertFalse(manifest.includeNotes)
+            assertFalse(manifest.includeQa)
+            assertFalse(manifest.includeProgress)
+            assertEquals(0, manifest.mapCount)
+            assertEquals(0, manifest.noteCount)
+            assertEquals(0, manifest.qaCount)
+            assertTrue(companionObj["artifacts"]?.jsonArray?.isEmpty() != false)
+            assertTrue(companionObj["notes"]?.jsonArray?.isEmpty() != false)
+            assertTrue(companionObj["qaTurns"]?.jsonArray?.isEmpty() != false)
+            val progressElem = companionObj["progress"]
+            assertTrue(progressElem == null || progressElem is JsonNull)
+        }
+
+        vm.updateShareSendOptions {
+            it.copy(
+                includeMaps = true,
+                includeNotes = true,
+                includeQa = true,
+                includeProgress = true,
+            )
+        }
+        vm.exportOfflinePackageNow()
+        advanceUntilIdle()
+        val fullZip = File(vm.uiState.value.shareSend.exportedPackagePath!!)
+
+        vm.openShareReceiveDialog(fullZip.absolutePath)
+        advanceUntilIdle()
+        vm.updateReceiveImportProgress(false)
+        vm.confirmIncomingShareImport()
+        advanceUntilIdle()
+        assertEquals(0, reader.mergedRemoteProgressCalls)
+        assertFalse(vm.uiState.value.lastShareLog.contains("含阅读进度"))
+
+        vm.openShareReceiveDialog(fullZip.absolutePath)
+        advanceUntilIdle()
+        vm.updateReceiveImportProgress(true)
+        vm.confirmIncomingShareImport()
+        advanceUntilIdle()
+        assertEquals(1, reader.mergedRemoteProgressCalls)
+        assertTrue(vm.uiState.value.lastShareLog.contains("含阅读进度"))
     }
 }

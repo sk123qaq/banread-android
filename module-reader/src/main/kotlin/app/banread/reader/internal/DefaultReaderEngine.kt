@@ -390,7 +390,7 @@ internal class DefaultReaderEngine(
             is ReadingAnchor.PdfPage -> ReadingSurfaceMode.PDF_FIXED
             else -> ReadingSurfaceMode.REFLOWABLE
         }
-        val effectiveTs = maxOf(remoteProgress.updatedAtEpochMs, System.currentTimeMillis())
+        val effectiveTs = if (force) maxOf(remoteProgress.updatedAtEpochMs, System.currentTimeMillis()) else remoteProgress.updatedAtEpochMs
         val pendingJob = synchronized(pendingProgressLock) {
             pendingProgressByWork.remove(workId.raw)
             pendingDebounceJobs.remove(workId.raw)

@@ -560,6 +560,9 @@ internal fun CloudSyncConfigPage(
     if (confirmDisableOpen) {
         AlertDialog(
             onDismissRequest = { confirmDisableOpen = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
             title = { Text("关闭云端同步") },
             text = { Text("关闭后将暂停阅读进度与笔记的跨设备云端分片同步，本地数据与已保存书籍不受影响。") },
             confirmButton = {
@@ -739,6 +742,9 @@ private fun PendingSyncQueueBottomSheet(
     if (confirmClearOpen) {
         AlertDialog(
             onDismissRequest = { confirmClearOpen = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
             title = { Text("清空待重试队列") },
             text = { Text("确定丢弃所有尚未成功同步的队列任务吗？下次手动全量同步时仍会重新比对本地书籍状态。") },
             confirmButton = {

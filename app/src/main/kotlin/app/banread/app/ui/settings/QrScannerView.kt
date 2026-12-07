@@ -108,13 +108,17 @@ internal fun QrCameraScannerStage(
     val latestPaused by rememberUpdatedState(paused)
     val latestOnQrDetected by rememberUpdatedState(onQrDetected)
 
+    var hasRequestedOnce by rememberSaveable { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasCameraPermission = granted
+        if (!granted) {
+            hasRequestedOnce = true
+        }
     }
 
-    var hasRequestedOnce by rememberSaveable { mutableStateOf(false) }
     val activity = remember(context) { context.findActivityOrNull() }
     val isPermanentlyDenied = !hasCameraPermission &&
         hasRequestedOnce &&
@@ -245,7 +249,6 @@ internal fun QrCameraScannerStage(
                                 )
                             }
                         } else {
-                            hasRequestedOnce = true
                             permissionLauncher.launch(Manifest.permission.CAMERA)
                         }
                     },
@@ -302,6 +305,7 @@ internal fun QrCameraScannerStage(
             ) {
                 ScannerCircleAction(
                     glyph = "⚡",
+                    icon = BanReadIcons.Torch,
                     label = "手电筒",
                     active = torchEnabled,
                     activeColor = palette.cinnabar,
@@ -389,16 +393,21 @@ private fun ScannerCircleAction(
 
 @Composable
 private fun ScannerViewfinderOverlay(accentColor: Color) {
-    val infinite = rememberInfiniteTransition(label = "scanner_laser")
-    val laserProgress by infinite.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "laser_y",
-    )
+    val isEink = BanReadTheme.palette.isEink
+    val laserProgress = if (isEink) {
+        0.5f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "scanner_laser")
+        infinite.animateFloat(
+            initialValue = 0.08f,
+            targetValue = 0.92f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "laser_y",
+        ).value
+    }
 
     Canvas(
         modifier = Modifier

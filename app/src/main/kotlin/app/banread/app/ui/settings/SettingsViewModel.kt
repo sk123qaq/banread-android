@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -366,15 +367,17 @@ class SettingsViewModel(
         }
         viewModelScope.launch {
             appPreferences.state.collect { prefs ->
-                _uiState.value = _uiState.value.copy(
-                    theme = prefs.theme,
-                    volumeKeyPageTurn = prefs.volumeKeyPageTurn,
-                    deviceId = prefs.deviceId.raw,
-                    deviceName = prefs.deviceName,
-                    keepScreenOn = prefs.keepScreenOn,
-                    defaultAlignment = prefs.typography.textAlignment,
-                    defaultFontFamily = prefs.typography.fontFamily,
-                )
+                _uiState.update { state ->
+                    state.copy(
+                        theme = prefs.theme,
+                        volumeKeyPageTurn = prefs.volumeKeyPageTurn,
+                        deviceId = prefs.deviceId.raw,
+                        deviceName = prefs.deviceName,
+                        keepScreenOn = prefs.keepScreenOn,
+                        defaultAlignment = prefs.typography.textAlignment,
+                        defaultFontFamily = prefs.typography.fontFamily,
+                    )
+                }
             }
         }
         refresh()
@@ -387,36 +390,38 @@ class SettingsViewModel(
             val syncSnap = runCatching { syncCoordinator?.getSyncStatus() }.getOrNull()
             val pendingDetails = runCatching { syncCoordinator?.listPendingSyncDetails().orEmpty() }.getOrDefault(emptyList())
             val works = runCatching { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }.getOrDefault(emptyList())
-            val curDesktop = _uiState.value.desktopSync
-            val nextDesktop = if (syncSnap != null) {
-                curDesktop.copy(
-                    selectedCloudBackend = syncSnap.cloudBackend,
-                    webDavUrlInput = curDesktop.webDavUrlInput.ifBlank { syncSnap.webDavConfig?.baseUrl.orEmpty() },
-                    webDavUserInput = curDesktop.webDavUserInput.ifBlank { syncSnap.webDavConfig?.username.orEmpty() },
-                    webDavUseBearer = syncSnap.webDavConfig?.useBearerAuth ?: curDesktop.webDavUseBearer,
-                    s3EndpointInput = curDesktop.s3EndpointInput.ifBlank { syncSnap.s3R2Config?.endpointUrl.orEmpty() },
-                    s3BucketInput = curDesktop.s3BucketInput.ifBlank { syncSnap.s3R2Config?.bucket.orEmpty() },
-                    s3RegionInput = curDesktop.s3RegionInput.ifBlank { syncSnap.s3R2Config?.region ?: "auto" },
-                    s3AccessKeyInput = curDesktop.s3AccessKeyInput.ifBlank { syncSnap.s3R2Config?.accessKeyId.orEmpty() },
-                    pendingSyncDetails = pendingDetails,
-                )
-            } else {
-                curDesktop.copy(pendingSyncDetails = pendingDetails)
-            }
             val r2Url = syncSnap?.r2RelayConfig?.relayBaseUrl.orEmpty()
-            _uiState.value = _uiState.value.copy(
-                providers = list,
-                customFonts = fonts,
-                syncStatus = syncSnap,
-                desktopSync = nextDesktop,
-                shareWorks = works,
-                shareSend = _uiState.value.shareSend.copy(
-                    selectedWorkId = _uiState.value.shareSend.selectedWorkId
-                        ?.takeIf { sel -> works.any { it.workId == sel } }
-                        ?: works.firstOrNull()?.workId,
-                    r2RelayUrlInput = _uiState.value.shareSend.r2RelayUrlInput.ifBlank { r2Url },
-                ),
-            )
+            _uiState.update { state ->
+                val curDesktop = state.desktopSync
+                val nextDesktop = if (syncSnap != null) {
+                    curDesktop.copy(
+                        selectedCloudBackend = syncSnap.cloudBackend,
+                        webDavUrlInput = curDesktop.webDavUrlInput.ifBlank { syncSnap.webDavConfig?.baseUrl.orEmpty() },
+                        webDavUserInput = curDesktop.webDavUserInput.ifBlank { syncSnap.webDavConfig?.username.orEmpty() },
+                        webDavUseBearer = syncSnap.webDavConfig?.useBearerAuth ?: curDesktop.webDavUseBearer,
+                        s3EndpointInput = curDesktop.s3EndpointInput.ifBlank { syncSnap.s3R2Config?.endpointUrl.orEmpty() },
+                        s3BucketInput = curDesktop.s3BucketInput.ifBlank { syncSnap.s3R2Config?.bucket.orEmpty() },
+                        s3RegionInput = curDesktop.s3RegionInput.ifBlank { syncSnap.s3R2Config?.region ?: "auto" },
+                        s3AccessKeyInput = curDesktop.s3AccessKeyInput.ifBlank { syncSnap.s3R2Config?.accessKeyId.orEmpty() },
+                        pendingSyncDetails = pendingDetails,
+                    )
+                } else {
+                    curDesktop.copy(pendingSyncDetails = pendingDetails)
+                }
+                state.copy(
+                    providers = list,
+                    customFonts = fonts,
+                    syncStatus = syncSnap,
+                    desktopSync = nextDesktop,
+                    shareWorks = works,
+                    shareSend = state.shareSend.copy(
+                        selectedWorkId = state.shareSend.selectedWorkId
+                            ?.takeIf { sel -> works.any { it.workId == sel } }
+                            ?: works.firstOrNull()?.workId,
+                        r2RelayUrlInput = state.shareSend.r2RelayUrlInput.ifBlank { r2Url },
+                    ),
+                )
+            }
             refreshStorageStats()
         }
     }
@@ -832,6 +837,9 @@ class SettingsViewModel(
     fun selectDefaultFont(fontFamily: String, displayName: String) {
         val current = appPreferences.state.value.typography
         appPreferences.updateTypography(current.copy(fontFamily = fontFamily))
+        viewModelScope.launch {
+            readerEngine?.invalidateFontCache()
+        }
         _uiState.value = _uiState.value.copy(
             defaultFontFamily = fontFamily,
             fontFeedback = FontFeedbackBanner(
@@ -911,9 +919,9 @@ class SettingsViewModel(
 
     fun refreshStorageStats() {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                storageStats = _uiState.value.storageStats.copy(isLoading = true),
-            )
+            _uiState.update { state ->
+                state.copy(storageStats = state.storageStats.copy(isLoading = true))
+            }
             val booksCount = runCatching { libraryVault?.observeWorks()?.firstOrNull()?.size }.getOrNull()
                 ?: _uiState.value.shareWorks.size
             val l3Stats = runCatching { companionEngine?.getL3CacheStats() }.getOrNull()
@@ -931,27 +939,29 @@ class SettingsViewModel(
                     )
                 }
             }
-            _uiState.value = _uiState.value.copy(
-                storageStats = StorageStatsState(
-                    isLoading = false,
-                    booksCount = booksCount,
-                    originalBooksBytes = booksBytes,
-                    compiledCacheBytes = compiledBytes,
-                    l3PinnedCount = l3Stats?.pinnedCount ?: 0,
-                    l3PinnedBytes = l3Stats?.pinnedBytes ?: 0L,
-                    l3UnpinnedBytes = l3Stats?.unpinnedBytes ?: 0L,
-                    l3LimitBytes = l3Stats?.limitBytes ?: (200L * 1024L * 1024L),
-                    tempResidualBytes = tempBytes,
-                ),
-            )
+            _uiState.update { state ->
+                state.copy(
+                    storageStats = StorageStatsState(
+                        isLoading = false,
+                        booksCount = booksCount,
+                        originalBooksBytes = booksBytes,
+                        compiledCacheBytes = compiledBytes,
+                        l3PinnedCount = l3Stats?.pinnedCount ?: 0,
+                        l3PinnedBytes = l3Stats?.pinnedBytes ?: 0L,
+                        l3UnpinnedBytes = l3Stats?.unpinnedBytes ?: 0L,
+                        l3LimitBytes = l3Stats?.limitBytes ?: (200L * 1024L * 1024L),
+                        tempResidualBytes = tempBytes,
+                    ),
+                )
+            }
         }
     }
 
     fun cleanStorage(kind: StorageCleanKind) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                storageStats = _uiState.value.storageStats.copy(isCleaningKind = kind),
-            )
+            _uiState.update { state ->
+                state.copy(storageStats = state.storageStats.copy(isCleaningKind = kind))
+            }
             val resultMsg = withContext(ioDispatcher) {
                 when (kind) {
                     StorageCleanKind.COMPILED -> {
@@ -980,10 +990,12 @@ class SettingsViewModel(
                     }
                 }
             }
-            _uiState.value = _uiState.value.copy(
-                storageStats = _uiState.value.storageStats.copy(isCleaningKind = null),
-                snackbarMessage = resultMsg,
-            )
+            _uiState.update { state ->
+                state.copy(
+                    storageStats = state.storageStats.copy(isCleaningKind = null),
+                    snackbarMessage = resultMsg,
+                )
+            }
             refreshStorageStats()
         }
     }
@@ -1328,7 +1340,10 @@ class SettingsViewModel(
 
     fun updateCloudConfigFields(transform: (DesktopSyncPanelState) -> DesktopSyncPanelState) {
         _uiState.value = _uiState.value.copy(
-            desktopSync = transform(_uiState.value.desktopSync).copy(cloudConfigFieldErrors = emptyMap()),
+            desktopSync = transform(_uiState.value.desktopSync).copy(
+                cloudConfigFieldErrors = emptyMap(),
+                cloudTestState = CloudTestBannerState.Idle,
+            ),
         )
     }
 
@@ -1345,6 +1360,7 @@ class SettingsViewModel(
                 selectedCloudPresetId = firstPreset?.id ?: cur.selectedCloudPresetId,
                 selectedCloudBackend = nextBackend,
                 cloudConfigFieldErrors = emptyMap(),
+                cloudTestState = CloudTestBannerState.Idle,
                 webDavUrlInput = if (nextBackend == CloudSyncBackend.WEBDAV && cur.webDavUrlInput.isBlank()) {
                     firstPreset?.defaultEndpoint.orEmpty()
                 } else {
@@ -1368,6 +1384,7 @@ class SettingsViewModel(
                 selectedCloudPresetId = preset.id,
                 selectedCloudBackend = preset.backend,
                 cloudConfigFieldErrors = emptyMap(),
+                cloudTestState = CloudTestBannerState.Idle,
                 webDavUrlInput = if (preset.backend == CloudSyncBackend.WEBDAV) preset.defaultEndpoint else cur.webDavUrlInput,
                 s3EndpointInput = if (preset.backend == CloudSyncBackend.S3_R2) preset.defaultEndpoint else cur.s3EndpointInput,
                 s3RegionInput = if (preset.backend == CloudSyncBackend.S3_R2) preset.defaultRegion else cur.s3RegionInput,
@@ -1421,7 +1438,10 @@ class SettingsViewModel(
             runCatching { coord.disableCloudSync() }.onSuccess {
                 refresh()
                 _uiState.value = _uiState.value.copy(
-                    desktopSync = _uiState.value.desktopSync.copy(selectedCloudBackend = CloudSyncBackend.NONE),
+                    desktopSync = _uiState.value.desktopSync.copy(
+                        selectedCloudBackend = CloudSyncBackend.NONE,
+                        cloudTestState = CloudTestBannerState.Idle,
+                    ),
                     snackbarMessage = "已关闭云端同步",
                 )
             }
@@ -1699,9 +1719,13 @@ class SettingsViewModel(
                 if (res.isSuccess) synced++ else queued++
             }
             val snap = coord.getSyncStatus()
+            val pendingDetails = coord.listPendingSyncDetails()
             _uiState.value = _uiState.value.copy(
                 syncStatus = snap,
-                desktopSync = _uiState.value.desktopSync.copy(isSyncingAll = false),
+                desktopSync = _uiState.value.desktopSync.copy(
+                    isSyncingAll = false,
+                    pendingSyncDetails = pendingDetails,
+                ),
                 snackbarMessage = if (queued == 0) {
                     "已完成 $synced 本书分片同步"
                 } else {
@@ -1794,12 +1818,23 @@ class SettingsViewModel(
     fun updateShareSendOptions(transform: (ShareSendDialogState) -> ShareSendDialogState) {
         val previous = _uiState.value.shareSend
         val next = transform(previous).copy(errorMessage = null)
-        _uiState.value = _uiState.value.copy(shareSend = next)
-        refreshShareManifestPreview()
-        val scopeChanged = previous.includeMaps != next.includeMaps ||
+        val scopeChanged = previous.includeBody != next.includeBody ||
+            previous.includeMaps != next.includeMaps ||
             previous.includeNotes != next.includeNotes ||
             previous.includeQa != next.includeQa ||
             previous.includeProgress != next.includeProgress
+        val finalNext = if (scopeChanged) {
+            shareCoordinator?.stopLanShareServer()
+            next.copy(
+                activeLanSession = null,
+                r2ShareUrl = null,
+                exportedPackagePath = null,
+            )
+        } else {
+            next
+        }
+        _uiState.value = _uiState.value.copy(shareSend = finalNext)
+        refreshShareManifestPreview()
         if (scopeChanged) refreshAllBookManifests(_uiState.value.shareWorks)
     }
 
@@ -1852,6 +1887,7 @@ class SettingsViewModel(
     }
 
     fun toggleSendIncludeBody() {
+        shareCoordinator?.stopLanShareServer()
         val cur = _uiState.value.shareSend
         val nextIncludeBody = !cur.includeBody
         val targetMode = if (nextIncludeBody) BookShareMode.FULL_BOOK else BookShareMode.NOTE_ONLY
@@ -1865,6 +1901,8 @@ class SettingsViewModel(
                 r2IncludeBook = nextIncludeBody,
                 lanIncludeBook = nextIncludeBody,
                 exportAsBcShare = nextIncludeBody,
+                activeLanSession = null,
+                r2ShareUrl = null,
                 exportedPackagePath = null,
                 errorMessage = null,
             ),
@@ -2012,9 +2050,9 @@ class SettingsViewModel(
             }
             if (map.isNotEmpty()) {
                 if (map.size == works.size) bookManifestsScopeKey = scopeKey else bookManifestsScopeKey = null
-                _uiState.value = _uiState.value.copy(
-                    shareSend = _uiState.value.shareSend.copy(bookManifests = map),
-                )
+                _uiState.update { state ->
+                    state.copy(shareSend = state.shareSend.copy(bookManifests = map))
+                }
             }
         }
     }
@@ -2295,7 +2333,7 @@ class SettingsViewModel(
             ).fold(
                 onSuccess = { res ->
                     refresh()
-                    val progressNote = if (cur.importProgress && preview.manifest.includeProgress) {
+                    val progressNote = if (res.importedProgress) {
                         "（含阅读进度）"
                     } else {
                         ""

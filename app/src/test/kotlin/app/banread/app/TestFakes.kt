@@ -42,6 +42,9 @@ import app.banread.model.ReaderTheme
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.ReflowPrepProgress
+import app.banread.model.SharedCompanionArtifact
+import app.banread.model.SharedCompanionPayload
+import app.banread.model.SharedQaTurn
 import app.banread.model.TextQuote
 import app.banread.model.TokenEstimate
 import app.banread.model.ToolId
@@ -374,6 +377,11 @@ internal class FakeReaderEngine : ReaderEngine {
 
     var mergedRemoteProgressCalls = 0
     val mergedRemoteShards = mutableListOf<DeviceProgressShard>()
+    var invalidateFontCacheCalls = 0
+
+    override suspend fun invalidateFontCache() {
+        invalidateFontCacheCalls++
+    }
 
     override suspend fun mergeRemoteProgress(
         workId: WorkId,
@@ -680,6 +688,18 @@ internal class FakeCompanionEngine(
         TokenEstimate(100L, 100L, true)
 
     override suspend fun importDesktopPrecomputedCache(workId: WorkId, bundleCacheDir: String) = Unit
+
+    var shareArtifacts: List<SharedCompanionArtifact> = emptyList()
+    var shareQaTurns: List<SharedQaTurn> = emptyList()
+
+    override suspend fun exportShareCompanionData(
+        workId: WorkId,
+        includeMaps: Boolean,
+        includeQa: Boolean,
+    ): SharedCompanionPayload = SharedCompanionPayload(
+        artifacts = if (includeMaps) shareArtifacts else emptyList(),
+        qaTurns = if (includeQa) shareQaTurns else emptyList(),
+    )
 
     override suspend fun listPinnedBlocks(workId: WorkId, ordinal: ChapterOrdinal): List<CompanionBlockPin> =
         pinnedBlocksByChapter[ordinal.value].orEmpty()

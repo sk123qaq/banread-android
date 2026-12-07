@@ -578,7 +578,7 @@ internal class RoomLibraryVault private constructor(
     }
 
     override suspend fun listWorks(): List<WorkSummary> = withContext(Dispatchers.IO) {
-        dao.listAllWorks().map { ensureWorkCompiledUpToDate(it).toWorkSummary() }
+        dao.listAllWorks().map { ensureWorkCompiledUpToDate(it, requireCompiledOnDisk = false).toWorkSummary() }
     }
 
     override fun observeWorks(): Flow<List<WorkSummary>> =
@@ -587,7 +587,7 @@ internal class RoomLibraryVault private constructor(
             .flowOn(Dispatchers.IO)
 
     override suspend fun getWorkSummary(workId: WorkId): WorkSummary? = withContext(Dispatchers.IO) {
-        dao.findWorkById(workId.raw)?.let { ensureWorkCompiledUpToDate(it) }?.toWorkSummary()
+        dao.findWorkById(workId.raw)?.let { ensureWorkCompiledUpToDate(it, requireCompiledOnDisk = false) }?.toWorkSummary()
     }
 
     override suspend fun resolveCoverFile(workId: WorkId): File? = withContext(Dispatchers.IO) {
@@ -1172,14 +1172,15 @@ internal class RoomLibraryVault private constructor(
     private suspend fun ensureWorkCompiledUpToDate(
         work: WorkEntity,
         fallbackSourceFile: File? = null,
+        requireCompiledOnDisk: Boolean = true,
     ): WorkEntity {
-        if (!isRecompilableFormat(work.format) || !needsRecompile(work)) {
+        if (!isRecompilableFormat(work.format) || !needsRecompile(work, requireCompiledOnDisk)) {
             return work
         }
         val mutex = recompileLocks.computeIfAbsent(work.workId) { Mutex() }
         return mutex.withLock {
             val latest = dao.findWorkById(work.workId) ?: return@withLock work
-            if (!isRecompilableFormat(latest.format) || !needsRecompile(latest)) {
+            if (!isRecompilableFormat(latest.format) || !needsRecompile(latest, requireCompiledOnDisk)) {
                 return@withLock latest
             }
             when (latest.format) {
@@ -1307,8 +1308,9 @@ internal class RoomLibraryVault private constructor(
         }
     }
 
-    private fun needsRecompile(work: WorkEntity): Boolean {
+    private fun needsRecompile(work: WorkEntity, requireCompiledOnDisk: Boolean): Boolean {
         if (work.parserVersion < CURRENT_REFLOW_PARSER_VERSION) return true
+        if (!requireCompiledOnDisk) return false
         val opf = File(filesRoot, "compiled/${work.workId}/OEBPS/content.opf")
         return !opf.isFile
     }

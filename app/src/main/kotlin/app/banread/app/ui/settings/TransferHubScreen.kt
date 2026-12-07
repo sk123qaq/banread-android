@@ -1292,7 +1292,8 @@ private fun ManualReceiveOverlay(
         modifier = modifier.fillMaxWidth(),
         color = palette.paper,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        shadowElevation = 12.dp,
+        border = if (palette.isEink) BorderStroke(1.dp, palette.lineStrong) else null,
+        shadowElevation = if (palette.isEink) 0.dp else 12.dp,
     ) {
         Column(
             modifier = Modifier
@@ -1369,7 +1370,7 @@ private fun ScanImportConfirmCard(
         color = palette.surface,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, palette.pine),
-        shadowElevation = 10.dp,
+        shadowElevation = if (palette.isEink) 0.dp else 10.dp,
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

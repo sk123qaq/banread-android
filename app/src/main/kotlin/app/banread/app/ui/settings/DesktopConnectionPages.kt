@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -187,6 +188,7 @@ internal fun DesktopConnectionHomePage(
                         }
                         Surface(
                             modifier = Modifier
+                                .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -198,7 +200,7 @@ internal fun DesktopConnectionHomePage(
                             border = BorderStroke(palette.borderWidth, palette.line),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -251,7 +253,7 @@ internal fun DesktopConnectionHomePage(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "• 一键浏览桌面全库并无线拉取 .bcbook 与预计算伴读图谱\n• 伴读页按需跨书向量检索，引用关联书目原文段落\n• 增量推送待读列表并无损更新本地伴读缓存",
+                        text = "• 一键浏览桌面全库并无线拉取 .bcbook 与预计算伴读图谱\n• 拉取桌面端预生成的伴读档案、导图与书摘缓存，离线零消耗查阅\n• 增量推送待读列表并无损更新本地伴读缓存",
                         color = palette.ink3,
                         fontSize = 11.5.sp,
                         lineHeight = 18.sp,
@@ -388,6 +390,9 @@ internal fun DesktopConnectionHomePage(
     if (confirmUnpairOpen) {
         AlertDialog(
             onDismissRequest = { confirmUnpairOpen = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
             title = { Text("解除桌面配对") },
             text = { Text("解除后将停止与该桌面网关的通信并清除本机配对令牌，已导入本地的书籍、笔记与进度完整保留。") },
             confirmButton = {
@@ -1272,6 +1277,9 @@ internal fun DesktopHealthAndPairPage(
                         if (confirmHealthUnpair) {
                             AlertDialog(
                                 onDismissRequest = { confirmHealthUnpair = false },
+                                containerColor = palette.surface,
+                                titleContentColor = palette.ink,
+                                textContentColor = palette.ink2,
                                 title = { Text("解除桌面配对") },
                                 text = { Text("解除后将清除桌面配对令牌，本地书籍与笔记进度不受影响。") },
                                 confirmButton = {

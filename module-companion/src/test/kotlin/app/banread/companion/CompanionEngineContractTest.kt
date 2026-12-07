@@ -995,6 +995,75 @@ class CompanionEngineContractTest {
     }
 
     @Test
+    fun `getL3CacheStats counts pinned vs unpinned bytes and clearAllUnpinnedCache preserves pinned entries`() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, CompanionDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val engine = RoomCompanionEngine(
+            libraryVault = libraryVault,
+            aiRuntime = createRuntimeAndConfigure(),
+            profileRegistry = profileRegistry,
+            syncCoordinator = null,
+            db = db,
+            ownsDatabase = true,
+        )
+        try {
+            val dao = db.companionDao()
+            val pinnedJson = """{"blueprint":"relation_graph","caption":"固定项","reading_note":"导读","summary":"摘要","data":{"nodes":[],"edges":[]}}"""
+            val unpinnedJson = """{"blueprint":"relation_graph","caption":"未固定项","reading_note":"导读","summary":"摘要","data":{"nodes":[],"edges":[]}}"""
+            val pinnedBytes = pinnedJson.toByteArray(Charsets.UTF_8).size.toLong()
+            val unpinnedBytes = unpinnedJson.toByteArray(Charsets.UTF_8).size.toLong()
+            dao.upsertResult(
+                CompanionResultEntity(
+                    workId = "B_L3_1",
+                    scopeKey = "chapter:01",
+                    toolId = "relation_graph",
+                    promptVersion = PromptCatalog.PROMPT_VERSION,
+                    chapterContentSha256 = "sha_01",
+                    artifactJson = pinnedJson,
+                    tokenCost = 100L,
+                    byteSize = pinnedBytes,
+                    isPinned = true,
+                    createdAtMs = 1_000L,
+                    lastAccessedAtMs = 1_000L,
+                ),
+            )
+            dao.upsertResult(
+                CompanionResultEntity(
+                    workId = "B_L3_1",
+                    scopeKey = "chapter:02",
+                    toolId = "relation_graph",
+                    promptVersion = PromptCatalog.PROMPT_VERSION,
+                    chapterContentSha256 = "sha_02",
+                    artifactJson = unpinnedJson,
+                    tokenCost = 120L,
+                    byteSize = unpinnedBytes,
+                    isPinned = false,
+                    createdAtMs = 2_000L,
+                    lastAccessedAtMs = 2_000L,
+                ),
+            )
+
+            val before = engine.getL3CacheStats()
+            assertEquals(1, before.pinnedCount)
+            assertEquals(pinnedBytes, before.pinnedBytes)
+            assertEquals(unpinnedBytes, before.unpinnedBytes)
+
+            val clearedCount = engine.clearAllUnpinnedCache()
+            assertEquals(1, clearedCount)
+
+            val after = engine.getL3CacheStats()
+            assertEquals(1, after.pinnedCount)
+            assertEquals(before.pinnedBytes, after.pinnedBytes)
+            assertEquals(0L, after.unpinnedBytes)
+            assertNotNull(dao.getExactResult("B_L3_1", "chapter:01", "relation_graph", PromptCatalog.PROMPT_VERSION))
+            assertTrue(dao.getExactResult("B_L3_1", "chapter:02", "relation_graph", PromptCatalog.PROMPT_VERSION) == null)
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
     fun `cached tool listing pinning checklist updates desktop notes and chapter scoped qa threads`() = runTest {
         val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0060.bcbook"), uid = "B0060")
         val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
