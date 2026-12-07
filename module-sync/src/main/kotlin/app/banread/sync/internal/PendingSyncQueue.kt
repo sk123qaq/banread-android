@@ -9,10 +9,23 @@ import java.io.File
 import java.util.UUID
 
 @Serializable
+internal enum class PendingSyncErrorKind {
+    NONE,
+    AUTH_ERROR,
+    TIMEOUT,
+    NETWORK_ERROR,
+    OTHER,
+}
+
+@Serializable
 internal sealed interface PendingSyncOp {
     val id: String
     val workId: String
     val enqueuedAtMs: Long
+    val lastAttemptAtMs: Long?
+    val retryCount: Int
+    val lastErrorKind: PendingSyncErrorKind
+    val lastErrorMessage: String?
 
     @Serializable
     @SerialName("reconcile_work")
@@ -20,6 +33,10 @@ internal sealed interface PendingSyncOp {
         override val id: String,
         override val workId: String,
         override val enqueuedAtMs: Long,
+        override val lastAttemptAtMs: Long? = null,
+        override val retryCount: Int = 0,
+        override val lastErrorKind: PendingSyncErrorKind = PendingSyncErrorKind.NONE,
+        override val lastErrorMessage: String? = null,
     ) : PendingSyncOp
 
     @Serializable
@@ -29,6 +46,10 @@ internal sealed interface PendingSyncOp {
         override val workId: String,
         val includeCache: Boolean = true,
         override val enqueuedAtMs: Long,
+        override val lastAttemptAtMs: Long? = null,
+        override val retryCount: Int = 0,
+        override val lastErrorKind: PendingSyncErrorKind = PendingSyncErrorKind.NONE,
+        override val lastErrorMessage: String? = null,
     ) : PendingSyncOp
 }
 
@@ -76,6 +97,80 @@ internal class PendingSyncQueue(
                 workId = workId.raw,
                 includeCache = includeCache,
                 enqueuedAtMs = nowMs,
+            )
+            writeUnlocked(current)
+        }
+    }
+
+    fun recordFailureById(
+        opId: String,
+        errorKind: PendingSyncErrorKind,
+        errorMessage: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = synchronized(lock) {
+        val current = readUnlocked()
+        var changed = false
+        val next = current.map { op ->
+            if (op.id == opId) {
+                changed = true
+                when (op) {
+                    is PendingSyncOp.ReconcileWork -> op.copy(
+                        lastAttemptAtMs = nowMs,
+                        retryCount = op.retryCount + 1,
+                        lastErrorKind = errorKind,
+                        lastErrorMessage = errorMessage,
+                    )
+                    is PendingSyncOp.PullStudyPack -> op.copy(
+                        lastAttemptAtMs = nowMs,
+                        retryCount = op.retryCount + 1,
+                        lastErrorKind = errorKind,
+                        lastErrorMessage = errorMessage,
+                    )
+                }
+            } else {
+                op
+            }
+        }
+        if (changed) {
+            writeUnlocked(next)
+        }
+    }
+
+    fun recordReconcileFailure(
+        workId: WorkId,
+        errorKind: PendingSyncErrorKind,
+        errorMessage: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = synchronized(lock) {
+        val current = readUnlocked().toMutableList()
+        val idx = current.indexOfFirst { it is PendingSyncOp.ReconcileWork && it.workId == workId.raw }
+        if (idx >= 0) {
+            val existing = current[idx] as PendingSyncOp.ReconcileWork
+            current[idx] = existing.copy(
+                lastAttemptAtMs = nowMs,
+                retryCount = existing.retryCount + 1,
+                lastErrorKind = errorKind,
+                lastErrorMessage = errorMessage,
+            )
+            writeUnlocked(current)
+        }
+    }
+
+    fun recordPullFailure(
+        workId: WorkId,
+        errorKind: PendingSyncErrorKind,
+        errorMessage: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = synchronized(lock) {
+        val current = readUnlocked().toMutableList()
+        val idx = current.indexOfFirst { it is PendingSyncOp.PullStudyPack && it.workId == workId.raw }
+        if (idx >= 0) {
+            val existing = current[idx] as PendingSyncOp.PullStudyPack
+            current[idx] = existing.copy(
+                lastAttemptAtMs = nowMs,
+                retryCount = existing.retryCount + 1,
+                lastErrorKind = errorKind,
+                lastErrorMessage = errorMessage,
             )
             writeUnlocked(current)
         }

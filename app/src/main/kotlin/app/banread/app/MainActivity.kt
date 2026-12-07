@@ -548,6 +548,8 @@ private fun BanReadAppRoot(
                         shareCoordinator = container.shareCoordinator,
                         libraryVault = loadedDeps.first,
                         readerEngine = container.reflowReaderEngine,
+                        companionEngine = container.companionEngine,
+                        filesRoot = container.filesRoot,
                     ),
                 )
                 val sharePayload = when (incomingIntent) {

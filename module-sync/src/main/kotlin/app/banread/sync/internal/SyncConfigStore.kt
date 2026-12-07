@@ -19,6 +19,7 @@ import kotlin.concurrent.write
 @Serializable
 internal data class PersistedSyncConfig(
     val deviceId: String = "",
+    val deviceName: String? = null,
     val desktopBaseUrl: String? = null,
     val desktopPairedAtMs: Long? = null,
     val cloudBackend: CloudSyncBackend = CloudSyncBackend.NONE,

@@ -15,7 +15,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.xml.sax.InputSource
 import java.io.IOException
 import java.io.StringReader
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
@@ -23,6 +26,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.SSLException
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -39,6 +43,56 @@ class S3R2ShardAdapter(
 
     private val normalizedEndpoint: String = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.endpointUrl)
     private val cleanKeyPrefix: String = config.keyPrefix.trim().trim('/').let { if (it.isEmpty()) "" else "$it/" }
+
+    override suspend fun probeConnection(): Result<Unit> = runCatching {
+        val secretKey = requireSecretKey()
+        withContext(Dispatchers.IO) {
+            val queryParams = buildList {
+                add("list-type" to "2")
+                add("max-keys" to "1")
+                if (cleanKeyPrefix.isNotEmpty()) {
+                    add("prefix" to cleanKeyPrefix)
+                }
+            }
+            val signed = buildSignedRequest(
+                method = "GET",
+                objectKey = "",
+                queryParams = queryParams,
+                bodyBytes = EMPTY_BYTES,
+                contentType = null,
+                secretAccessKey = secretKey,
+            )
+            val req = Request.Builder()
+                .url(signed.url)
+                .apply {
+                    signed.headers.forEach { (k, v) -> header(k, v) }
+                }
+                .get()
+                .build()
+            val response = try {
+                client.newCall(req).execute()
+            } catch (ex: IOException) {
+                throw ioFailure("S3/R2 连接测试失败", ex)
+            }
+            response.use { resp ->
+                when (resp.code) {
+                    in 200..299 -> Unit
+                    401, 403 -> throw AppFailureException(
+                        AppFailure.NetworkOrSyncConflict("S3/R2 鉴权失败 (HTTP ${resp.code})：Access Key 或 Secret Key 无效"),
+                    )
+                    404 -> throw AppFailureException(
+                        AppFailure.NetworkOrSyncConflict("S3/R2 存储桶不存在 (HTTP 404)"),
+                    )
+                    429 -> throw AppFailureException(
+                        AppFailure.NetworkOrSyncConflict("S3/R2 请求限流 (HTTP 429)"),
+                    )
+                    else -> throw AppFailureException(
+                        AppFailure.NetworkOrSyncConflict("S3/R2 连接测试失败 (HTTP ${resp.code}): ${resp.message}"),
+                    )
+                }
+            }
+        }
+    }
 
     override suspend fun putShard(relativePath: String, contentBytes: ByteArray) {
         val cleanPath = ShardRedLineGuard.normalizeAndValidateShardPath(relativePath)
@@ -67,7 +121,7 @@ class S3R2ShardAdapter(
             val response = try {
                 client.newCall(req).execute()
             } catch (ex: IOException) {
-                throw AppFailureException(AppFailure.NetworkOrSyncConflict("S3/R2 上传失败：${ex.message ?: "IO error"}"))
+                throw ioFailure("S3/R2 上传失败", ex)
             }
             response.use { resp ->
                 when (resp.code) {
@@ -115,7 +169,7 @@ class S3R2ShardAdapter(
             val response = try {
                 client.newCall(req).execute()
             } catch (ex: IOException) {
-                throw AppFailureException(AppFailure.NetworkOrSyncConflict("S3/R2 ListObjectsV2 失败：${ex.message ?: "IO error"}"))
+                throw ioFailure("S3/R2 ListObjectsV2 失败", ex)
             }
             response.use { resp ->
                 when (resp.code) {
@@ -165,7 +219,7 @@ class S3R2ShardAdapter(
             val response = try {
                 client.newCall(req).execute()
             } catch (ex: IOException) {
-                throw AppFailureException(AppFailure.NetworkOrSyncConflict("S3/R2 下载失败：${ex.message ?: "IO error"}"))
+                throw ioFailure("S3/R2 下载失败", ex)
             }
             response.use { resp ->
                 when (resp.code) {
@@ -333,6 +387,17 @@ class S3R2ShardAdapter(
     private suspend fun requireSecretKey(): String =
         secretVault.getSecret(secretAlias)?.takeIf { it.isNotBlank() }
             ?: throw AppFailureException(AppFailure.NetworkOrSyncConflict("S3/R2 Secret Access Key 未配置"))
+
+    private fun ioFailure(prefix: String, ex: IOException): AppFailureException {
+        val detail = when (ex) {
+            is SocketTimeoutException -> "网络超时：目标服务未在规定时间内响应"
+            is UnknownHostException -> "无法解析服务器地址，请检查网络或地址拼写"
+            is ConnectException -> "无法连接到目标服务"
+            is SSLException -> "安全连接（HTTPS/TLS）建立失败"
+            else -> ex.message ?: "IO error"
+        }
+        return AppFailureException(AppFailure.NetworkOrSyncConflict("$prefix：$detail"))
+    }
 
     internal data class SignedRequest(
         val url: String,

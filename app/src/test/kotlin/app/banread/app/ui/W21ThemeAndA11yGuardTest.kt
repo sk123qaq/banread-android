@@ -142,6 +142,21 @@ class W21ThemeAndA11yGuardTest {
             "GraphNodes" to BanReadIcons.GraphNodes,
             "TrendChart" to BanReadIcons.TrendChart,
             "ShieldAudit" to BanReadIcons.ShieldAudit,
+            "Smartphone" to BanReadIcons.Smartphone,
+            "Sun" to BanReadIcons.Sun,
+            "AlignJustify" to BanReadIcons.AlignJustify,
+            "VolumeKeys" to BanReadIcons.VolumeKeys,
+            "Font" to BanReadIcons.Font,
+            "Storage" to BanReadIcons.Storage,
+            "Copy" to BanReadIcons.Copy,
+            "Edit" to BanReadIcons.Edit,
+            "Trash" to BanReadIcons.Trash,
+            "PackageBox" to BanReadIcons.PackageBox,
+            "Upload" to BanReadIcons.Upload,
+            "Lock" to BanReadIcons.Lock,
+            "Camera" to BanReadIcons.Camera,
+            "Torch" to BanReadIcons.Torch,
+            "Refresh" to BanReadIcons.Refresh,
         )
         for ((name, icon) in icons) {
             assertEquals(24f, icon.defaultWidth.value, 0.01f)

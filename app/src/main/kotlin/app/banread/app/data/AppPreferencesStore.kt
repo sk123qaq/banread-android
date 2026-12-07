@@ -25,6 +25,7 @@ data class AppPreferencesState(
         squeezeChinesePunctuation = true,
     ),
     val deviceId: DeviceId = DeviceId("local-android"),
+    val deviceName: String = "",
     val keepScreenOn: Boolean = false,
     val followSystemDark: Boolean = false,
 )
@@ -35,6 +36,7 @@ interface AppPreferencesPort {
     fun setVolumeKeyPageTurn(enabled: Boolean)
     fun setPaginationMode(mode: PaginationMode)
     fun updateTypography(profile: TypographyProfile)
+    fun setDeviceName(name: String) {}
     fun setKeepScreenOn(enabled: Boolean) {}
     fun setFollowSystemDark(enabled: Boolean) {}
 }
@@ -74,6 +76,10 @@ class InMemoryAppPreferencesStore(
 
     override fun updateTypography(profile: TypographyProfile) {
         _state.value = _state.value.copy(typography = profile)
+    }
+
+    override fun setDeviceName(name: String) {
+        _state.value = _state.value.copy(deviceName = name.trim())
     }
 
     override fun setKeepScreenOn(enabled: Boolean) {
@@ -128,6 +134,12 @@ class SharedPrefsAppPreferencesStore(
         _state.value = _state.value.copy(keepScreenOn = enabled)
     }
 
+    override fun setDeviceName(name: String) {
+        val clean = name.trim()
+        prefs.edit().putString(KEY_DEVICE_NAME, clean).apply()
+        _state.value = _state.value.copy(deviceName = clean)
+    }
+
     override fun setFollowSystemDark(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FOLLOW_SYSTEM_DARK, enabled).apply()
         _state.value = _state.value.copy(followSystemDark = enabled)
@@ -163,16 +175,22 @@ class SharedPrefsAppPreferencesStore(
             ?: "android-${UUID.randomUUID().toString().replace("-", "").take(10)}".also { generated ->
                 prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
             }
+        val storedDeviceName = prefs.getString(KEY_DEVICE_NAME, null)?.takeIf { it.isNotBlank() }
+            ?: defaultFriendlyDeviceName()
         return AppPreferencesState(
             theme = theme,
             volumeKeyPageTurn = prefs.getBoolean(KEY_VOLUME_TURN, defaults.volumeKeyPageTurn),
             paginationMode = pagination,
             typography = typography,
             deviceId = DeviceId(storedDeviceId),
+            deviceName = storedDeviceName,
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, defaults.keepScreenOn),
             followSystemDark = prefs.getBoolean(KEY_FOLLOW_SYSTEM_DARK, defaults.followSystemDark),
         )
     }
+
+    private fun defaultFriendlyDeviceName(): String =
+        android.os.Build.MODEL?.trim()?.takeIf { it.isNotBlank() } ?: "BanRead 设备"
 
     private companion object {
         const val PREFS_NAME = "banread_app_prefs"
@@ -180,6 +198,7 @@ class SharedPrefsAppPreferencesStore(
         const val KEY_VOLUME_TURN = "volume_key_turn"
         const val KEY_PAGINATION = "pagination_mode"
         const val KEY_DEVICE_ID = "device_id"
+        const val KEY_DEVICE_NAME = "device_name"
         const val KEY_FONT_FAMILY = "typo_font_family"
         const val KEY_FONT_SIZE = "typo_font_size"
         const val KEY_LINE_HEIGHT = "typo_line_height"

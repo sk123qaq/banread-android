@@ -377,6 +377,43 @@ internal class DefaultReaderEngine(
         )
     }
 
+    override suspend fun mergeRemoteProgress(
+        workId: WorkId,
+        remoteProgress: DeviceProgressShard,
+        force: Boolean,
+    ): Boolean = mutex.withLock {
+        val saved = withContext(ioDispatcher) { dao.findProgress(workId.raw) }
+        if (!force && saved != null && remoteProgress.updatedAtEpochMs <= saved.updatedAtMs) {
+            return@withLock false
+        }
+        val mode = when (remoteProgress.cursor) {
+            is ReadingAnchor.PdfPage -> ReadingSurfaceMode.PDF_FIXED
+            else -> ReadingSurfaceMode.REFLOWABLE
+        }
+        val effectiveTs = maxOf(remoteProgress.updatedAtEpochMs, System.currentTimeMillis())
+        val pendingJob = synchronized(pendingProgressLock) {
+            pendingProgressByWork.remove(workId.raw)
+            pendingDebounceJobs.remove(workId.raw)
+        }
+        pendingJob?.cancel()
+        withContext(ioDispatcher) {
+            dao.upsertProgress(
+                ReadingProgressEntity(
+                    workId = workId.raw,
+                    surfaceMode = mode.name,
+                    cursorJson = encodeAnchor(remoteProgress.cursor),
+                    updatedAtMs = effectiveTs,
+                ),
+            )
+        }
+        val current = _activeState.value
+        if (current.workId == workId) {
+            _activeState.value = current.copy(currentCursor = remoteProgress.cursor)
+            rendererPort.navigate(remoteProgress.cursor)
+        }
+        true
+    }
+
     override fun observeAllProgress(): Flow<List<DeviceProgressShard>> =
         dao.observeAllProgress()
             .map { rows -> mergeProgressRows(rows) }

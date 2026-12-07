@@ -17,8 +17,12 @@ import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.IOException
 import java.io.StringReader
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLDecoder
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -34,6 +38,37 @@ class WebDavShardAdapter(
 
     private val normalizedBaseUrl: String = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.baseUrl)
     private val basePathPrefix: String = URI(normalizedBaseUrl).path.orEmpty().trimEnd('/')
+
+    override suspend fun probeConnection(): Result<Unit> = runCatching {
+        val authHeader = resolveAuthHeader()
+        withContext(Dispatchers.IO) {
+            val targetUrl = "$normalizedBaseUrl/"
+            val req = Request.Builder()
+                .url(targetUrl)
+                .header("Authorization", authHeader)
+                .header("Depth", "0")
+                .method("PROPFIND", PROPFIND_BODY.toRequestBody(XML_MEDIA))
+                .build()
+            val response = try {
+                client.newCall(req).execute()
+            } catch (ex: IOException) {
+                throw ioFailure("WebDAV 连接测试失败", ex)
+            }
+            response.use { resp ->
+                when (resp.code) {
+                    in 200..299 -> Unit
+                    401, 403 -> throw authFailure(resp.code)
+                    404 -> throw AppFailureException(
+                        AppFailure.NetworkOrSyncConflict("WebDAV 目标目录不存在 (HTTP 404)，请检查地址或先在网盘创建目录"),
+                    )
+                    429 -> throw rateLimitFailure(resp.header("Retry-After"))
+                    else -> throw AppFailureException(
+                        AppFailure.NetworkOrSyncConflict("WebDAV 连接测试失败 (HTTP ${resp.code}): ${resp.message}"),
+                    )
+                }
+            }
+        }
+    }
 
     override suspend fun putShard(relativePath: String, contentBytes: ByteArray) {
         val cleanPath = ShardRedLineGuard.normalizeAndValidateShardPath(relativePath)
@@ -55,7 +90,7 @@ class WebDavShardAdapter(
                 val response = try {
                     client.newCall(req).execute()
                 } catch (ex: IOException) {
-                    throw AppFailureException(AppFailure.NetworkOrSyncConflict("WebDAV 上传失败：${ex.message ?: "IO error"}"))
+                    throw ioFailure("WebDAV 上传失败", ex)
                 }
                 response.use { resp ->
                     when (resp.code) {
@@ -98,7 +133,7 @@ class WebDavShardAdapter(
             val response = try {
                 client.newCall(req).execute()
             } catch (ex: IOException) {
-                throw AppFailureException(AppFailure.NetworkOrSyncConflict("WebDAV PROPFIND 失败：${ex.message ?: "IO error"}"))
+                throw ioFailure("WebDAV PROPFIND 失败", ex)
             }
             response.use { resp ->
                 when (resp.code) {
@@ -132,7 +167,7 @@ class WebDavShardAdapter(
             val response = try {
                 client.newCall(req).execute()
             } catch (ex: IOException) {
-                throw AppFailureException(AppFailure.NetworkOrSyncConflict("WebDAV 下载失败：${ex.message ?: "IO error"}"))
+                throw ioFailure("WebDAV 下载失败", ex)
             }
             response.use { resp ->
                 when (resp.code) {
@@ -229,7 +264,18 @@ class WebDavShardAdapter(
     }
 
     private fun authFailure(code: Int): AppFailureException =
-        AppFailureException(AppFailure.NetworkOrSyncConflict("WebDAV 鉴权失败 (HTTP $code)"))
+        AppFailureException(AppFailure.NetworkOrSyncConflict("WebDAV 鉴权失败 (HTTP $code)：账号或应用专用密码无效"))
+
+    private fun ioFailure(prefix: String, ex: IOException): AppFailureException {
+        val detail = when (ex) {
+            is SocketTimeoutException -> "网络超时：目标服务未在规定时间内响应"
+            is UnknownHostException -> "无法解析服务器地址，请检查网络或地址拼写"
+            is ConnectException -> "无法连接到目标服务"
+            is SSLException -> "安全连接（HTTPS/TLS）建立失败"
+            else -> ex.message ?: "IO error"
+        }
+        return AppFailureException(AppFailure.NetworkOrSyncConflict("$prefix：$detail"))
+    }
 
     private fun rateLimitFailure(retryAfter: String?): AppFailureException {
         val hint = retryAfter?.takeIf { it.isNotBlank() }?.let { "，请 ${it}s 后重试" }.orEmpty()

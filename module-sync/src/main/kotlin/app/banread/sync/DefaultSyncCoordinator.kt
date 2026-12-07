@@ -24,6 +24,7 @@ import app.banread.model.SyncCoordinator
 import app.banread.model.SyncMergeOutcome
 import app.banread.model.WorkId
 import app.banread.sync.internal.NoOpSyncWorkScheduler
+import app.banread.sync.internal.PendingSyncErrorKind
 import app.banread.sync.internal.PendingSyncOp
 import app.banread.sync.internal.PendingSyncQueue
 import app.banread.sync.internal.SyncConfigStore
@@ -69,6 +70,11 @@ class DefaultSyncCoordinator internal constructor(
 
     fun currentDeviceId(): DeviceId = configStore.currentDeviceId()
 
+    fun updateDeviceName(name: String) {
+        val clean = name.trim().ifBlank { null }
+        configStore.update { it.copy(deviceName = clean) }
+    }
+
     suspend fun getSyncStatus(): SyncStatusSnapshot {
         val cfg = configStore.read()
         val hasDesktopToken = !secretVault.getSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN).isNullOrBlank()
@@ -80,6 +86,7 @@ class DefaultSyncCoordinator internal constructor(
         val hasR2RelayToken = !secretVault.getSecret(SyncConfigStore.ALIAS_R2_RELAY_TOKEN).isNullOrBlank()
         return SyncStatusSnapshot(
             deviceId = DeviceId(cfg.deviceId),
+            deviceName = cfg.deviceName,
             desktop = DesktopPairState(
                 isPaired = !cfg.desktopBaseUrl.isNullOrBlank() && hasDesktopToken,
                 baseUrl = cfg.desktopBaseUrl,
@@ -217,7 +224,9 @@ class DefaultSyncCoordinator internal constructor(
                 val failure = (ex as? AppFailureException)?.failure
                     ?: AppFailure.NetworkOrSyncConflict(ex.message ?: "拉取失败")
                 if (failure is AppFailure.NetworkOrSyncConflict || failure is AppFailure.DesktopConnectionRequired) {
+                    val (errKind, errMsg) = classifyPendingError(ex)
                     pendingQueue.enqueuePullStudyPack(workId, includeCache = includeCache)
+                    pendingQueue.recordPullFailure(workId, errKind, errMsg)
                     workScheduler.schedulePendingFlush()
                 }
                 emit(BundleTransferState.Failed(workId, failure))
@@ -227,11 +236,16 @@ class DefaultSyncCoordinator internal constructor(
 
     override suspend fun reconcileWork(workId: WorkId): Result<SyncMergeOutcome> = reconcileMutex.withLock {
         runCatching {
-            val localDevice = currentDeviceId()
+            val cfg = configStore.read()
+            val localDevice = DeviceId(cfg.deviceId)
             val cloudPort = resolveStateSyncPort()
             val pairedDesktop = getPairedDesktopOrNull()
 
-            val localProgress = readerEngine.snapshotProgress(workId)
+            val rawLocalProgress = readerEngine.snapshotProgress(workId)
+            val localProgress = rawLocalProgress?.let { shard ->
+                val friendlyName = cfg.deviceName?.takeIf { it.isNotBlank() }
+                if (friendlyName != null) shard.copy(deviceName = friendlyName) else shard
+            }
             val localNotes = readerEngine.listNoteLogEntries(workId, includeDeleted = true)
 
             if (cloudPort == null && pairedDesktop == null) {
@@ -318,10 +332,11 @@ class DefaultSyncCoordinator internal constructor(
                     is ReadingAnchor.ReflowCfi -> c.blockId?.let { " ${it.value}" }.orEmpty()
                     is ReadingAnchor.PdfPage -> " 第 ${c.pageIndex + 1} 页"
                 }
+                val senderLabel = newestOther.deviceName?.takeIf { it.isNotBlank() } ?: newestOther.deviceId.raw
                 RemoteCursorBanner(
                     sourceDeviceId = newestOther.deviceId,
                     remoteCursor = newestOther.cursor,
-                    message = "${newestOther.deviceId.raw} 刚读至第 ${newestOther.cursor.ordinal.value} 章$detailSuffix",
+                    message = "$senderLabel 刚读至第 ${newestOther.cursor.ordinal.value} 章$detailSuffix",
                 )
             } else {
                 null
@@ -339,7 +354,9 @@ class DefaultSyncCoordinator internal constructor(
         }.onFailure { err ->
             val failure = (err as? AppFailureException)?.failure
             if (failure is AppFailure.NetworkOrSyncConflict || failure is AppFailure.DesktopConnectionRequired) {
+                val (errKind, errMsg) = classifyPendingError(err)
                 pendingQueue.enqueueReconcile(workId)
+                pendingQueue.recordReconcileFailure(workId, errKind, errMsg)
                 workScheduler.schedulePendingFlush()
             }
         }
@@ -414,6 +431,140 @@ class DefaultSyncCoordinator internal constructor(
         workScheduler.schedulePendingFlush()
     }
 
+    fun listPendingSyncDetails(): List<PendingSyncOpDetail> =
+        pendingQueue.list().map { op ->
+            PendingSyncOpDetail(
+                id = op.id,
+                workId = WorkId(op.workId),
+                opKind = when (op) {
+                    is PendingSyncOp.ReconcileWork -> SyncOpKind.RECONCILE_WORK
+                    is PendingSyncOp.PullStudyPack -> SyncOpKind.PULL_STUDY_PACK
+                },
+                enqueuedAtMs = op.enqueuedAtMs,
+                lastAttemptAtMs = op.lastAttemptAtMs,
+                retryCount = op.retryCount,
+                errorCategory = op.lastErrorKind.toPublicCategory(),
+                errorMessage = op.lastErrorMessage,
+            )
+        }
+
+    fun clearPendingQueue() {
+        pendingQueue.clear()
+    }
+
+    suspend fun retryPendingOp(opId: String): Result<Unit> {
+        val op = pendingQueue.list().firstOrNull { it.id == opId }
+            ?: return Result.failure(NoSuchElementException("待同步任务不存在或已处理"))
+        return when (op) {
+            is PendingSyncOp.ReconcileWork -> {
+                val res = reconcileWork(WorkId(op.workId))
+                if (res.isSuccess) {
+                    pendingQueue.remove(op.id)
+                    Result.success(Unit)
+                } else {
+                    val err = res.exceptionOrNull()!!
+                    val (kind, msg) = classifyPendingError(err)
+                    pendingQueue.recordFailureById(op.id, kind, msg)
+                    Result.failure(err)
+                }
+            }
+            is PendingSyncOp.PullStudyPack -> {
+                var ingested = false
+                var failure: AppFailure? = null
+                pullStudyPacks(listOf(WorkId(op.workId))).collect { state ->
+                    when (state) {
+                        is BundleTransferState.Ingested -> ingested = true
+                        is BundleTransferState.Failed -> failure = state.failure
+                        is BundleTransferState.Downloading -> Unit
+                    }
+                }
+                if (ingested) {
+                    pendingQueue.remove(op.id)
+                    Result.success(Unit)
+                } else {
+                    val ex = AppFailureException(failure ?: AppFailure.NetworkOrSyncConflict("重试拉取失败"))
+                    val (kind, msg) = classifyPendingError(ex)
+                    pendingQueue.recordFailureById(op.id, kind, msg)
+                    Result.failure(ex)
+                }
+            }
+        }
+    }
+
+    suspend fun testWebDavConnection(
+        config: WebDavConfig,
+        rawSecret: String?,
+    ): CloudConnectionTestResult = testCloudPort {
+        val cleanUrl = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.baseUrl)
+        val effectiveSecret = rawSecret?.trim()?.takeIf { it.isNotEmpty() }
+            ?: secretVault.getSecret(SyncConfigStore.ALIAS_WEBDAV_SECRET)?.takeIf { it.isNotBlank() }
+        if (customStateSyncPort != null) {
+            customStateSyncPort
+        } else {
+            if (effectiveSecret == null) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("请填写密码或令牌"))
+            }
+            val ephemeralVault = EphemeralSecretVault(effectiveSecret)
+            WebDavShardAdapter(
+                config = config.copy(baseUrl = cleanUrl),
+                secretVault = ephemeralVault,
+                secretAlias = "ephemeral",
+                client = httpClient,
+            )
+        }
+    }
+
+    suspend fun testS3R2Connection(
+        config: S3R2Config,
+        rawSecretAccessKey: String?,
+    ): CloudConnectionTestResult = testCloudPort {
+        require(config.bucket.isNotBlank()) { "Bucket 不能为空" }
+        require(config.accessKeyId.isNotBlank()) { "Access Key ID 不能为空" }
+        val cleanUrl = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.endpointUrl)
+        val effectiveSecret = rawSecretAccessKey?.trim()?.takeIf { it.isNotEmpty() }
+            ?: secretVault.getSecret(SyncConfigStore.ALIAS_S3R2_SECRET)?.takeIf { it.isNotBlank() }
+        if (customStateSyncPort != null) {
+            customStateSyncPort
+        } else {
+            if (effectiveSecret == null) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("请填写 Secret Key"))
+            }
+            val ephemeralVault = EphemeralSecretVault(effectiveSecret)
+            S3R2ShardAdapter(
+                config = config.copy(endpointUrl = cleanUrl, bucket = config.bucket.trim()),
+                secretVault = ephemeralVault,
+                secretAlias = "ephemeral",
+                client = httpClient,
+            )
+        }
+    }
+
+    private suspend fun testCloudPort(buildPort: suspend () -> StateSyncPort): CloudConnectionTestResult {
+        val startedMs = System.currentTimeMillis()
+        return try {
+            val port = buildPort()
+            port.probeConnection().getOrThrow()
+            val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+            CloudConnectionTestResult(
+                ok = true,
+                latencyMs = elapsedMs,
+                message = "连接测试成功 (${elapsedMs}ms) · 鉴权与目录探测通过",
+                errorCategory = SyncErrorCategory.NONE,
+            )
+        } catch (err: Throwable) {
+            val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+            val (kind, msg) = classifyPendingError(err)
+            val code = extractHttpCode(err.message.orEmpty())
+            CloudConnectionTestResult(
+                ok = false,
+                latencyMs = elapsedMs,
+                message = msg,
+                errorCategory = kind.toPublicCategory(),
+                httpCode = code,
+            )
+        }
+    }
+
     suspend fun flushPendingQueue(): Boolean {
         val snapshot = pendingQueue.list()
         if (snapshot.isEmpty()) return true
@@ -426,22 +577,74 @@ class DefaultSyncCoordinator internal constructor(
                         pendingQueue.remove(op.id)
                     } else {
                         allSucceeded = false
+                        val (kind, msg) = classifyPendingError(res.exceptionOrNull())
+                        pendingQueue.recordFailureById(op.id, kind, msg)
                     }
                 }
                 is PendingSyncOp.PullStudyPack -> {
                     var ingested = false
+                    var failure: AppFailure? = null
                     pullStudyPacks(listOf(WorkId(op.workId))).collect { state ->
-                        if (state is BundleTransferState.Ingested) ingested = true
+                        when (state) {
+                            is BundleTransferState.Ingested -> ingested = true
+                            is BundleTransferState.Failed -> failure = state.failure
+                            is BundleTransferState.Downloading -> Unit
+                        }
                     }
                     if (ingested) {
                         pendingQueue.remove(op.id)
                     } else {
                         allSucceeded = false
+                        val ex = failure?.let { AppFailureException(it) }
+                        val (kind, msg) = classifyPendingError(ex)
+                        pendingQueue.recordFailureById(op.id, kind, msg)
                     }
                 }
             }
         }
         return allSucceeded
+    }
+
+    private fun classifyPendingError(err: Throwable?): Pair<PendingSyncErrorKind, String> {
+        val failure = (err as? AppFailureException)?.failure
+        val raw = when (failure) {
+            is AppFailure.NetworkOrSyncConflict -> failure.message
+            is AppFailure.ProviderAuthOrQuota -> failure.message
+            is AppFailure.DesktopConnectionRequired -> "需要先配对桌面网关 (${failure.featureName})"
+            is AppFailure.UnsupportedDrmOrFormat -> failure.reason
+            is AppFailure.CapacityPreflightBlocked -> failure.reason
+            is AppFailure.ScannedPdfNeedsOcr -> "扫描版 PDF 需要 OCR"
+            null -> err?.message.orEmpty()
+        }.trim()
+        val lower = raw.lowercase()
+        return when {
+            "401" in lower || "403" in lower || "鉴权失败" in raw ->
+                PendingSyncErrorKind.AUTH_ERROR to (raw.ifBlank { "401/403 账号或密码失效" })
+            "timeout" in lower || "timed out" in lower || "超时" in raw ->
+                PendingSyncErrorKind.TIMEOUT to (raw.ifBlank { "网络超时，请检查网络或服务状态" })
+            "ssl" in lower || "tls" in lower || "unknownhost" in lower || "无法解析" in raw ||
+                "无法连接" in raw || "failed to connect" in lower || "connect" in lower ->
+                PendingSyncErrorKind.NETWORK_ERROR to (raw.ifBlank { "网络连接失败" })
+            else ->
+                PendingSyncErrorKind.OTHER to (raw.ifBlank { "同步失败，请稍后重试" })
+        }
+    }
+
+    private fun extractHttpCode(text: String): Int? =
+        Regex("""HTTP\s*(\d{3})""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun PendingSyncErrorKind.toPublicCategory(): SyncErrorCategory = when (this) {
+        PendingSyncErrorKind.NONE -> SyncErrorCategory.NONE
+        PendingSyncErrorKind.AUTH_ERROR -> SyncErrorCategory.AUTH_ERROR
+        PendingSyncErrorKind.TIMEOUT -> SyncErrorCategory.TIMEOUT
+        PendingSyncErrorKind.NETWORK_ERROR -> SyncErrorCategory.NETWORK_ERROR
+        PendingSyncErrorKind.OTHER -> SyncErrorCategory.OTHER
+    }
+
+    private class EphemeralSecretVault(private val secret: String) : SecretVaultPort {
+        override suspend fun putSecret(alias: String, plaintext: String) = Unit
+        override suspend fun getSecret(alias: String): String = secret
+        override suspend fun deleteSecret(alias: String) = Unit
     }
 
     suspend fun deleteAnnotationAndQueueSync(workId: WorkId, noteId: String) {

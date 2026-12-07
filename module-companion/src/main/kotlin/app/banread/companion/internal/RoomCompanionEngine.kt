@@ -8,6 +8,7 @@ import app.banread.model.BlockId
 import app.banread.model.CachedToolSummary
 import app.banread.model.ChapterOrdinal
 import app.banread.model.CompanionArchiveItem
+import app.banread.model.CompanionCacheStats
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
 import app.banread.model.CompanionQaThreadSummary
@@ -544,6 +545,19 @@ internal class RoomCompanionEngine(
 
     override suspend fun clearUnpinnedWorkCache(workId: WorkId): Int = withContext(Dispatchers.IO) {
         dao.deleteUnpinnedResultsForWork(workId.raw)
+    }
+
+    override suspend fun getL3CacheStats(): CompanionCacheStats = withContext(Dispatchers.IO) {
+        CompanionCacheStats(
+            pinnedCount = dao.pinnedResultCount(),
+            pinnedBytes = dao.pinnedCacheBytes(),
+            unpinnedBytes = dao.unpinnedCacheBytes(),
+            limitBytes = CompanionDao.MAX_L3_CACHE_BYTES,
+        )
+    }
+
+    override suspend fun clearAllUnpinnedCache(): Int = withContext(Dispatchers.IO) {
+        dao.deleteAllUnpinnedResults()
     }
 
     private fun ordinalFromScopeKey(scopeKey: String): ChapterOrdinal? {
