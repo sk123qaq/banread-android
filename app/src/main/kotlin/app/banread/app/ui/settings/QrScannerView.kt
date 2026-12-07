@@ -1,9 +1,18 @@
 package app.banread.app.ui.settings
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -41,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,8 +83,8 @@ internal fun QrCameraScannerStage(
     paused: Boolean,
     torchEnabled: Boolean,
     onToggleTorch: () -> Unit,
-    onPickAlbumQr: () -> Unit,
-    onPickOfflinePackage: () -> Unit,
+    onPickAlbumQr: (() -> Unit)? = null,
+    onPickOfflinePackage: (() -> Unit)? = null,
     onOpenManualPaste: () -> Unit,
     onQrDetected: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -98,13 +108,35 @@ internal fun QrCameraScannerStage(
     val latestPaused by rememberUpdatedState(paused)
     val latestOnQrDetected by rememberUpdatedState(onQrDetected)
 
+    var hasRequestedOnce by rememberSaveable { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasCameraPermission = granted
+        if (!granted) {
+            hasRequestedOnce = true
+        }
     }
 
-    // 不自动请求：进入扫码 tab 只是展示授权 gate，用户点「授权相机」才弹系统权限。
+    val activity = remember(context) { context.findActivityOrNull() }
+    val isPermanentlyDenied = !hasCameraPermission &&
+        hasRequestedOnce &&
+        activity != null &&
+        !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(cameraRef, torchEnabled) {
         runCatching {
@@ -196,24 +228,52 @@ internal fun QrCameraScannerStage(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "需要相机权限以扫描伴读二维码",
+                    text = if (isPermanentlyDenied) {
+                        "相机权限已被拒绝，请在系统设置中允许伴读使用相机"
+                    } else {
+                        "需要相机权限以扫描伴读二维码"
+                    },
                     color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Surface(
                     modifier = Modifier.clickable {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                        if (isPermanentlyDenied) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.fromParts("package", context.packageName, null)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                            }
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
                     },
                     color = palette.cinnabar,
                     shape = RoundedCornerShape(999.dp),
                 ) {
                     Text(
-                        text = "授权相机",
+                        text = if (isPermanentlyDenied) "前往系统设置开启相机权限" else "授权相机",
                         color = palette.onAccent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+                    )
+                }
+                Surface(
+                    modifier = Modifier.clickable(onClick = onOpenManualPaste),
+                    color = Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = "手动输入配对链接",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
             }
@@ -245,27 +305,32 @@ internal fun QrCameraScannerStage(
             ) {
                 ScannerCircleAction(
                     glyph = "⚡",
+                    icon = BanReadIcons.Torch,
                     label = "手电筒",
                     active = torchEnabled,
                     activeColor = palette.cinnabar,
                     onClick = onToggleTorch,
                 )
-                ScannerCircleAction(
-                    glyph = "▣",
-                    icon = BanReadIcons.QrCode,
-                    label = "相册",
-                    active = false,
-                    activeColor = palette.cinnabar,
-                    onClick = onPickAlbumQr,
-                )
-                ScannerCircleAction(
-                    glyph = "↓",
-                    icon = BanReadIcons.Download,
-                    label = "离线包",
-                    active = false,
-                    activeColor = palette.cinnabar,
-                    onClick = onPickOfflinePackage,
-                )
+                if (onPickAlbumQr != null) {
+                    ScannerCircleAction(
+                        glyph = "▣",
+                        icon = BanReadIcons.QrCode,
+                        label = "相册",
+                        active = false,
+                        activeColor = palette.cinnabar,
+                        onClick = onPickAlbumQr,
+                    )
+                }
+                if (onPickOfflinePackage != null) {
+                    ScannerCircleAction(
+                        glyph = "↓",
+                        icon = BanReadIcons.Download,
+                        label = "离线包",
+                        active = false,
+                        activeColor = palette.cinnabar,
+                        onClick = onPickOfflinePackage,
+                    )
+                }
                 ScannerCircleAction(
                     glyph = "⧉",
                     icon = BanReadIcons.LinkArrow,
@@ -328,16 +393,21 @@ private fun ScannerCircleAction(
 
 @Composable
 private fun ScannerViewfinderOverlay(accentColor: Color) {
-    val infinite = rememberInfiniteTransition(label = "scanner_laser")
-    val laserProgress by infinite.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "laser_y",
-    )
+    val isEink = BanReadTheme.palette.isEink
+    val laserProgress = if (isEink) {
+        0.5f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "scanner_laser")
+        infinite.animateFloat(
+            initialValue = 0.08f,
+            targetValue = 0.92f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "laser_y",
+        ).value
+    }
 
     Canvas(
         modifier = Modifier
@@ -404,4 +474,10 @@ private fun decodeQrFromImageProxy(imageProxy: ImageProxy): String? {
         }
     }
     return QrCodeGenerator.decodeFromYuv(bytes, width, height)
+}
+
+private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityOrNull()
+    else -> null
 }

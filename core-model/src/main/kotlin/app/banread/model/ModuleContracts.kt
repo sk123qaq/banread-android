@@ -125,6 +125,11 @@ interface ReaderEngine {
     suspend fun invalidateFontCache() {}
     suspend fun saveAnnotation(workId: WorkId, anchor: ReadingAnchor, colorToken: String, comment: String)
     suspend fun snapshotProgress(workId: WorkId): DeviceProgressShard? = null
+    suspend fun mergeRemoteProgress(
+        workId: WorkId,
+        remoteProgress: DeviceProgressShard,
+        force: Boolean = false,
+    ): Boolean = false
     suspend fun listNoteLogEntries(workId: WorkId, includeDeleted: Boolean = true): List<NoteLogEntry> = emptyList()
     suspend fun mergeRemoteAnnotations(workId: WorkId, entries: List<NoteLogEntry>): Int = 0
     suspend fun deleteAnnotation(workId: WorkId, noteId: String) {}
@@ -317,6 +322,19 @@ interface CompanionEngine {
     suspend fun deleteCachedArtifact(workId: WorkId, scopeKey: String, toolId: ToolId): Boolean = false
 
     suspend fun clearUnpinnedWorkCache(workId: WorkId): Int = 0
+
+    suspend fun getL3CacheStats(): CompanionCacheStats = CompanionCacheStats()
+
+    suspend fun clearAllUnpinnedCache(): Int = 0
+}
+
+data class CompanionCacheStats(
+    val pinnedCount: Int = 0,
+    val pinnedBytes: Long = 0L,
+    val unpinnedBytes: Long = 0L,
+    val limitBytes: Long = 200L * 1024L * 1024L,
+) {
+    val totalBytes: Long get() = pinnedBytes + unpinnedBytes
 }
 
 data class CompanionArchiveItem(
@@ -664,6 +682,10 @@ interface StateSyncPort {
     suspend fun putShard(relativePath: String, contentBytes: ByteArray)
     suspend fun listShards(prefix: String): List<String>
     suspend fun getShard(relativePath: String): ByteArray?
+    suspend fun probeConnection(): Result<Unit> = runCatching {
+        listShards("progress/")
+        Unit
+    }
 }
 
 data class DesktopEndpointInfo(

@@ -39,7 +39,7 @@ internal class EphemeralLanHttpServer(
 
     private val running = AtomicBoolean(true)
 
-    val isActive: Boolean get() = running.get() && !serverSocket.isClosed
+    val isActive: Boolean get() = running.get() && !locked.get() && !serverSocket.isClosed
     private val serverSocket: ServerSocket = try {
         ServerSocket(preferredPort, 16, InetAddress.getByName(bindHost))
     } catch (_: Exception) {

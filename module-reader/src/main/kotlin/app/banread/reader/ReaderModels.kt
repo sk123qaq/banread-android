@@ -92,6 +92,9 @@ data class RegisteredFont(
     val displayName: String,
     val cssFontFamily: String,
     val assetUrl: String,
+    val filePath: String = "",
+    val fileSizeBytes: Long = 0L,
+    val sha256: String = "",
 )
 
 data class FootnoteClickEvent(

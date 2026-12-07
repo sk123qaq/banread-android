@@ -18,6 +18,7 @@ import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterRole
 import app.banread.model.CompanionEngine
 import app.banread.model.DeviceId
+import app.banread.model.DeviceProgressShard
 import app.banread.model.LibraryVault
 import app.banread.model.LogicalChapterEntry
 import app.banread.model.NoteLogEntry
@@ -40,6 +41,7 @@ import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -286,6 +288,99 @@ class ThreeChannelShareTest {
         assertFalse(shareImport.skippedBookBinary)
         assertEquals("时间简史", newReceiver.vault.getWorkSummary(shareImport.targetWorkId)?.title)
         assertEquals(listOf("微信 .bcnote 批注"), newReceiver.reader.listNoteLogEntries(shareImport.targetWorkId).map { it.comment })
+    }
+
+    @Test
+    fun `same-SHA share receive applies non-regressing progress merge with force = false`() = runTest {
+        val sender = createPeer("prog_tx", DeviceId("prog-tx"))
+        val newerReceiver = createPeer("prog_rx_newer", DeviceId("prog-rx-newer"))
+        val olderReceiver = createPeer("prog_rx_older", DeviceId("prog-rx-older"))
+        val unreadReceiver = createPeer("prog_rx_unread", DeviceId("prog-rx-unread"))
+
+        val workId = WorkId("B0091")
+        val bcBook = writeBcBook(tempFolder.newFile("B0091.bcbook"), workId.raw, "进度非回退验证", "e".repeat(64))
+        sender.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+        newerReceiver.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+        olderReceiver.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+        unreadReceiver.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+
+        val ch1Anchor = sender.vault.resolveAnchor(workId, ChapterOrdinal(1), BlockId("B01"))
+        val ch2Anchor = sender.vault.resolveAnchor(workId, ChapterOrdinal(2), BlockId("B01"))
+        val ch3Anchor = sender.vault.resolveAnchor(workId, ChapterOrdinal(3), BlockId("B01"))
+
+        assertTrue(
+            sender.reader.mergeRemoteProgress(
+                workId = workId,
+                remoteProgress = DeviceProgressShard(
+                    workId = workId,
+                    deviceId = DeviceId("prog-tx"),
+                    cursor = ch2Anchor,
+                    updatedAtEpochMs = 5_000L,
+                ),
+                force = false,
+            ),
+        )
+        assertTrue(
+            newerReceiver.reader.mergeRemoteProgress(
+                workId = workId,
+                remoteProgress = DeviceProgressShard(
+                    workId = workId,
+                    deviceId = DeviceId("prog-rx-newer"),
+                    cursor = ch3Anchor,
+                    updatedAtEpochMs = 9_000L,
+                ),
+                force = false,
+            ),
+        )
+        assertTrue(
+            olderReceiver.reader.mergeRemoteProgress(
+                workId = workId,
+                remoteProgress = DeviceProgressShard(
+                    workId = workId,
+                    deviceId = DeviceId("prog-rx-older"),
+                    cursor = ch1Anchor,
+                    updatedAtEpochMs = 1_000L,
+                ),
+                force = false,
+            ),
+        )
+        assertNull(unreadReceiver.reader.snapshotProgress(workId))
+
+        val bcnoteRes = sender.share.exportOfflinePackage(
+            workId = workId,
+            selection = ShareScopeSelection(
+                includeMaps = false,
+                includeNotes = false,
+                includeQa = false,
+                includeProgress = true,
+            ),
+            exportAsBcShare = false,
+        ).getOrThrow()
+        val bcnotePath = bcnoteRes.packageFilePath!!
+
+        val previewA = newerReceiver.share.previewIncomingShare(bcnotePath).getOrThrow()
+        assertTrue(previewA.willSkipBookDownload)
+        val resA = newerReceiver.share.confirmReceiveShare(previewA, importProgress = true).getOrThrow()
+        assertFalse(resA.importedProgress)
+        val persistedA = newerReceiver.reader.snapshotProgress(workId)!!
+        assertEquals(ch3Anchor, persistedA.cursor)
+        assertEquals(9_000L, persistedA.updatedAtEpochMs)
+
+        val previewB = olderReceiver.share.previewIncomingShare(bcnotePath).getOrThrow()
+        assertTrue(previewB.willSkipBookDownload)
+        val resB = olderReceiver.share.confirmReceiveShare(previewB, importProgress = true).getOrThrow()
+        assertTrue(resB.importedProgress)
+        val persistedB = olderReceiver.reader.snapshotProgress(workId)!!
+        assertEquals(ch2Anchor, persistedB.cursor)
+        assertEquals(5_000L, persistedB.updatedAtEpochMs)
+
+        val previewC = unreadReceiver.share.previewIncomingShare(bcnotePath).getOrThrow()
+        assertTrue(previewC.willSkipBookDownload)
+        val resC = unreadReceiver.share.confirmReceiveShare(previewC, importProgress = true).getOrThrow()
+        assertTrue(resC.importedProgress)
+        val persistedC = unreadReceiver.reader.snapshotProgress(workId)!!
+        assertEquals(ch2Anchor, persistedC.cursor)
+        assertEquals(5_000L, persistedC.updatedAtEpochMs)
     }
 
     private fun createPeer(dirName: String, deviceId: DeviceId): PeerHarness {

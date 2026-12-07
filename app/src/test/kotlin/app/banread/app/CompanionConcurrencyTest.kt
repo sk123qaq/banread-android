@@ -22,6 +22,7 @@ import app.banread.model.ToolScope
 import app.banread.model.VizHostEvent
 import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
+import app.banread.model.CompanionCacheStats
 import app.banread.model.CompanionEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -643,4 +644,7 @@ internal class GatedCompanionEngine(
         includeQa: Boolean,
     ): SharedCompanionPayload = SharedCompanionPayload()
 
+    override suspend fun getL3CacheStats(): CompanionCacheStats = CompanionCacheStats()
+
+    override suspend fun clearAllUnpinnedCache(): Int = 0
 }

@@ -363,6 +363,7 @@ class ShareCoordinator internal constructor(
     suspend fun confirmReceiveShare(
         preview: SharePreview,
         lanCodeOverride: String? = null,
+        importProgress: Boolean = true,
     ): Result<ShareReceiveResult> = withContext(ioDispatcher) {
         runCatching {
             val manifest = preview.manifest
@@ -420,6 +421,16 @@ class ShareCoordinator internal constructor(
                 val normalizedNotes = bundle.notes.map { it.copy(workId = targetWorkId) }
                 readerEngine.mergeRemoteAnnotations(targetWorkId, normalizedNotes)
 
+                val importedProgress = if (importProgress && bundle.progress != null) {
+                    readerEngine.mergeRemoteProgress(
+                        workId = targetWorkId,
+                        remoteProgress = bundle.progress.copy(workId = targetWorkId),
+                        force = false,
+                    )
+                } else {
+                    false
+                }
+
                 configStore.update {
                     val modeText = if (preview.willSkipBookDownload) "同 SHA 跳过原书" else "新书入库"
                     it.copy(lastSyncSummary = "已接收《${manifest.title}》($modeText)")
@@ -433,6 +444,7 @@ class ShareCoordinator internal constructor(
                     importedArtifacts = companionResult.importedArtifacts,
                     importedNotes = normalizedNotes.count { it.deletedAtEpochMs == null },
                     importedQaTurns = companionResult.importedQaTurns,
+                    importedProgress = importedProgress,
                 )
             } finally {
                 tempDir.deleteRecursively()

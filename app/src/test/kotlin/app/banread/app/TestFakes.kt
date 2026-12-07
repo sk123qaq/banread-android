@@ -18,6 +18,7 @@ import app.banread.model.ChapterOutlineItem
 import app.banread.model.ChapterRole
 import app.banread.model.CompanionBlockPin
 import app.banread.model.CompanionArchiveItem
+import app.banread.model.CompanionCacheStats
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
 import app.banread.model.CompanionQaThreadSummary
@@ -41,6 +42,9 @@ import app.banread.model.ReaderTheme
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.ReflowPrepProgress
+import app.banread.model.SharedCompanionArtifact
+import app.banread.model.SharedCompanionPayload
+import app.banread.model.SharedQaTurn
 import app.banread.model.TextQuote
 import app.banread.model.TokenEstimate
 import app.banread.model.ToolId
@@ -370,6 +374,34 @@ internal class FakeReaderEngine : ReaderEngine {
         mergedRemoteNotes += entries
         return mergedRemoteNotes.count { it.workId == workId && it.deletedAtEpochMs == null }
     }
+
+    var mergedRemoteProgressCalls = 0
+    val mergedRemoteShards = mutableListOf<DeviceProgressShard>()
+    var invalidateFontCacheCalls = 0
+
+    override suspend fun invalidateFontCache() {
+        invalidateFontCacheCalls++
+    }
+
+    override suspend fun mergeRemoteProgress(
+        workId: WorkId,
+        remoteProgress: DeviceProgressShard,
+        force: Boolean,
+    ): Boolean {
+        mergedRemoteProgressCalls++
+        val cur = persistedProgressByWork[workId.raw]
+        return if (force || cur == null || remoteProgress.updatedAtEpochMs > cur.updatedAtEpochMs) {
+            persistedProgressByWork[workId.raw] = remoteProgress
+            mergedRemoteShards += remoteProgress
+            val existingList = allProgress.value.toMutableList()
+            existingList.removeAll { it.workId == workId && it.deviceId == remoteProgress.deviceId }
+            existingList.add(remoteProgress)
+            allProgress.value = existingList
+            true
+        } else {
+            false
+        }
+    }
 }
 
 internal class FakeReflowSurfaceController : ReflowSurfaceController {
@@ -553,7 +585,24 @@ internal class FakeCompanionEngine(
         return true
     }
 
+    var l3Stats = CompanionCacheStats(
+        pinnedCount = 1,
+        pinnedBytes = 1024L,
+        unpinnedBytes = 2048L,
+        limitBytes = 200L * 1024L * 1024L,
+    )
+    var clearAllUnpinnedCalls = 0
+
     override suspend fun clearUnpinnedWorkCache(workId: WorkId): Int = clearedUnpinnedCache
+
+    override suspend fun getL3CacheStats(): CompanionCacheStats = l3Stats
+
+    override suspend fun clearAllUnpinnedCache(): Int {
+        clearAllUnpinnedCalls++
+        val cleared = clearedUnpinnedCache
+        l3Stats = l3Stats.copy(unpinnedBytes = 0L)
+        return cleared
+    }
     var runToolHandler: ((CompanionRequest) -> List<CompanionEvent>)? = null
     var askHandler: ((String) -> Flow<CompanionEvent>)? = null
     var scannedRegionHandler: (WorkId, Int, ByteArray, String) -> Flow<CompanionEvent> = { _, pageIdx, _, _ ->
@@ -639,6 +688,18 @@ internal class FakeCompanionEngine(
         TokenEstimate(100L, 100L, true)
 
     override suspend fun importDesktopPrecomputedCache(workId: WorkId, bundleCacheDir: String) = Unit
+
+    var shareArtifacts: List<SharedCompanionArtifact> = emptyList()
+    var shareQaTurns: List<SharedQaTurn> = emptyList()
+
+    override suspend fun exportShareCompanionData(
+        workId: WorkId,
+        includeMaps: Boolean,
+        includeQa: Boolean,
+    ): SharedCompanionPayload = SharedCompanionPayload(
+        artifacts = if (includeMaps) shareArtifacts else emptyList(),
+        qaTurns = if (includeQa) shareQaTurns else emptyList(),
+    )
 
     override suspend fun listPinnedBlocks(workId: WorkId, ordinal: ChapterOrdinal): List<CompanionBlockPin> =
         pinnedBlocksByChapter[ordinal.value].orEmpty()

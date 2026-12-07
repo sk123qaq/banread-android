@@ -24,11 +24,23 @@ internal fun userFacingErrorText(error: Throwable, fallback: String): String {
 internal fun userFacingFailureText(failure: AppFailure, fallback: String): String = when (failure) {
     is AppFailure.ProviderAuthOrQuota -> providerAuthText(failure)
     is AppFailure.DesktopConnectionRequired -> "需要先配对桌面网关：${failure.featureName}"
-    is AppFailure.UnsupportedDrmOrFormat -> failure.reason
+    is AppFailure.UnsupportedDrmOrFormat -> friendlyFormatErrorText(failure.reason)
     is AppFailure.CapacityPreflightBlocked -> failure.reason
     is AppFailure.ScannedPdfNeedsOcr -> "这本扫描版 PDF 需要先 OCR"
     is AppFailure.NetworkOrSyncConflict -> friendlyConflictText(failure.message)
 }.ifBlank { fallback }
+
+private fun friendlyFormatErrorText(reason: String): String {
+    val clean = reason.trim()
+    val isSfntError = clean.contains("SFNT", ignoreCase = true) ||
+        clean.contains("font magic", ignoreCase = true) ||
+        clean.contains("TTC font", ignoreCase = true) ||
+        clean.contains("Font file is missing", ignoreCase = true)
+    if (isSfntError) {
+        return "文件头校验未通过，仅支持有效的 .ttf / .otf / .ttc 字体文件"
+    }
+    return clean
+}
 
 private fun providerAuthText(failure: AppFailure.ProviderAuthOrQuota): String {
     val detail = failure.message.trim()

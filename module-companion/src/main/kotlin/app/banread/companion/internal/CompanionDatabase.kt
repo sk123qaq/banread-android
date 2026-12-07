@@ -98,6 +98,18 @@ internal interface CompanionDao {
     @Query("SELECT COALESCE(SUM(byteSize), 0) FROM companion_results")
     suspend fun totalCacheBytes(): Long
 
+    @Query("SELECT COUNT(*) FROM companion_results WHERE isPinned = 1")
+    suspend fun pinnedResultCount(): Int
+
+    @Query("SELECT COALESCE(SUM(byteSize), 0) FROM companion_results WHERE isPinned = 1")
+    suspend fun pinnedCacheBytes(): Long
+
+    @Query("SELECT COALESCE(SUM(byteSize), 0) FROM companion_results WHERE isPinned = 0")
+    suspend fun unpinnedCacheBytes(): Long
+
+    @Query("DELETE FROM companion_results WHERE isPinned = 0")
+    suspend fun deleteAllUnpinnedResults(): Int
+
     @Query("SELECT * FROM companion_results WHERE isPinned = 0 ORDER BY lastAccessedAtMs ASC LIMIT :limit")
     suspend fun oldestUnpinned(limit: Int): List<CompanionResultEntity>
 

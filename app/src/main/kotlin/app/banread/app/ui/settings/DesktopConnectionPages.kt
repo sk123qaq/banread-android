@@ -1,6 +1,12 @@
 package app.banread.app.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
 import app.banread.app.ui.theme.contrastOnColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -78,8 +85,10 @@ internal fun DesktopConnectionHomePage(
     onOpenCatalogPage: () -> Unit,
     onOpenHealthPage: (startInScanMode: Boolean) -> Unit,
     onUnpair: () -> Unit,
+    onNotify: (String) -> Unit,
 ) {
     val palette = BanReadTheme.palette
+    val context = LocalContext.current
     val desktop = state.syncStatus?.desktop
     val panel = state.desktopSync
     val isPaired = desktop?.isPaired == true
@@ -87,6 +96,7 @@ internal fun DesktopConnectionHomePage(
     val outboxCount = panel.outboxTickets.size
     val catalogCount = panel.catalogBooks.size
     val cachedCount = panel.catalogBooks.count { it.hasCompanionCache }
+    var confirmUnpairOpen by remember { mutableStateOf(false) }
 
     BanReadCenteredLazyColumn(
         modifier = Modifier
@@ -152,6 +162,102 @@ internal fun DesktopConnectionHomePage(
                             onClick = onPairDesktop,
                         )
                     }
+                }
+            }
+
+            item(key = "desktop_bind_command") {
+                val bindCmd = "python -m bookcorpus.mobile_gateway --mobile-bind"
+                BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "在桌面端生成配对二维码",
+                                color = palette.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "与手机处于同一局域网下运行以下命令后扫码或粘贴链接",
+                                color = palette.ink3,
+                                fontSize = 11.5.sp,
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("banread_bind_cmd", bindCmd))
+                                    onNotify("已复制桌面端启动命令")
+                                },
+                            color = palette.surfaceSubtle,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(palette.borderWidth, palette.line),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(BanReadIcons.Copy, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(13.dp))
+                                Text("复制", color = palette.ink2, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = palette.surfaceSubtle,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(palette.borderWidth, palette.line),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = bindCmd,
+                            color = palette.ink,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            softWrap = true,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+
+            item(key = "desktop_mode_comparison") {
+                BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
+                    Text(
+                        text = "独立阅读 vs 桌面协同说明",
+                        color = palette.ink,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "不连接桌面端亦可完整使用本地导入 EPUB/PDF/TXT、离线 L3 缓存、BYOK AI 伴读问答与云端分片同步。",
+                        color = palette.ink2,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "配对桌面网关后额外解锁：",
+                        color = palette.cinnabar,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "• 一键浏览桌面全库并无线拉取 .bcbook 与预计算伴读图谱\n• 拉取桌面端预生成的伴读档案、导图与书摘缓存，离线零消耗查阅\n• 增量推送待读列表并无损更新本地伴读缓存",
+                        color = palette.ink3,
+                        fontSize = 11.5.sp,
+                        lineHeight = 18.sp,
+                    )
                 }
             }
         } else {
@@ -266,7 +372,7 @@ internal fun DesktopConnectionHomePage(
             item(key = "desktop_unpair_card") {
                 BanReadSurfaceCard(
                     padding = PaddingValues(vertical = 12.dp),
-                    onClick = onUnpair,
+                    onClick = { confirmUnpairOpen = true },
                 ) {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text(
@@ -279,6 +385,32 @@ internal fun DesktopConnectionHomePage(
                 }
             }
         }
+    }
+
+    if (confirmUnpairOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpairOpen = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink2,
+            title = { Text("解除桌面配对") },
+            text = { Text("解除后将停止与该桌面网关的通信并清除本机配对令牌，已导入本地的书籍、笔记与进度完整保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmUnpairOpen = false
+                        onUnpair()
+                    },
+                ) {
+                    Text("确认解除", color = palette.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnpairOpen = false }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 }
 
@@ -404,6 +536,7 @@ internal fun DesktopCatalogPage(
     onSelectAllVisible: (List<WorkId>) -> Unit,
     onDeselectAllVisible: (List<WorkId>) -> Unit,
     onPullSingleBook: (WorkId) -> Unit,
+    onUpdateCompanionCache: (WorkId) -> Unit,
     onPullSelectedBooks: (List<WorkId>) -> Unit,
 ) {
     val palette = BanReadTheme.palette
@@ -605,8 +738,10 @@ internal fun DesktopCatalogPage(
                         selected = book.uid in panel.selectedCatalogWorkIds,
                         alreadyInLibrary = book.uid in localWorkIds,
                         isPulling = panel.isPullingBundles,
+                        isUpdatingCache = book.uid in panel.updatingCacheWorkIds,
                         onToggleSelect = { onToggleSelectBook(book.uid) },
                         onPullSingle = { onPullSingleBook(book.uid) },
+                        onUpdateCache = { onUpdateCompanionCache(book.uid) },
                     )
                 }
             }
@@ -663,8 +798,10 @@ private fun CatalogBookRow(
     selected: Boolean,
     alreadyInLibrary: Boolean,
     isPulling: Boolean,
+    isUpdatingCache: Boolean,
     onToggleSelect: () -> Unit,
     onPullSingle: () -> Unit,
+    onUpdateCache: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
     Surface(
@@ -741,12 +878,24 @@ private fun CatalogBookRow(
             }
 
             if (alreadyInLibrary) {
-                SingleLinePill(
-                    text = "已入库",
-                    containerColor = palette.pineSoft,
-                    contentColor = palette.pine,
-                    borderColor = palette.pine,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SingleLinePill(
+                        text = if (isUpdatingCache) "更新中…" else "更新伴读缓存",
+                        containerColor = palette.surfaceSubtle,
+                        contentColor = if (isUpdatingCache || isPulling) palette.ink3 else palette.cinnabar,
+                        borderColor = palette.lineStrong,
+                        onClick = if (!isUpdatingCache && !isPulling) onUpdateCache else null,
+                    )
+                    SingleLinePill(
+                        text = "已入库",
+                        containerColor = palette.pineSoft,
+                        contentColor = palette.pine,
+                        borderColor = palette.pine,
+                    )
+                }
             } else {
                 Surface(
                     modifier = Modifier
@@ -939,7 +1088,7 @@ internal fun DesktopPullOutboxPage(
                     CompactActionButton(
                         label = if (panel.isPullingBundles) "入架中…" else "一键入架 (${panel.outboxTickets.size})",
                         primary = true,
-                        enabled = !panel.isPullingBundles,
+                        enabled = panel.outboxTickets.isNotEmpty() && !panel.isPullingBundles,
                         onClick = onPullOutboxAll,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1036,8 +1185,8 @@ internal fun DesktopHealthAndPairPage(
                     paused = panel.isPairing,
                     torchEnabled = torchEnabled,
                     onToggleTorch = { torchEnabled = !torchEnabled },
-                    onPickAlbumQr = { onNotify("请切换「链接 / 诊断」粘贴配对链接") },
-                    onPickOfflinePackage = { onNotify("配对二维码请直接对准桌面端屏幕") },
+                    onPickAlbumQr = null,
+                    onPickOfflinePackage = null,
                     onOpenManualPaste = { scanMode = false },
                     onQrDetected = { raw ->
                         onPairUriChange(raw)
@@ -1108,6 +1257,7 @@ internal fun DesktopHealthAndPairPage(
                             Text(status, color = if (isReachable) palette.pine else palette.ink2, fontSize = 11.5.sp)
                         }
                         Spacer(Modifier.height(10.dp))
+                        var confirmHealthUnpair by remember { mutableStateOf(false) }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1120,8 +1270,33 @@ internal fun DesktopHealthAndPairPage(
                             )
                             CompactActionButton(
                                 label = "解除配对",
-                                onClick = onUnpair,
+                                onClick = { confirmHealthUnpair = true },
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (confirmHealthUnpair) {
+                            AlertDialog(
+                                onDismissRequest = { confirmHealthUnpair = false },
+                                containerColor = palette.surface,
+                                titleContentColor = palette.ink,
+                                textContentColor = palette.ink2,
+                                title = { Text("解除桌面配对") },
+                                text = { Text("解除后将清除桌面配对令牌，本地书籍与笔记进度不受影响。") },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            confirmHealthUnpair = false
+                                            onUnpair()
+                                        },
+                                    ) {
+                                        Text("确认解除", color = palette.danger)
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirmHealthUnpair = false }) {
+                                        Text("取消")
+                                    }
+                                },
                             )
                         }
                     }

@@ -578,7 +578,7 @@ internal class RoomLibraryVault private constructor(
     }
 
     override suspend fun listWorks(): List<WorkSummary> = withContext(Dispatchers.IO) {
-        dao.listAllWorks().map { ensureWorkCompiledUpToDate(it).toWorkSummary() }
+        dao.listAllWorks().map { ensureWorkCompiledUpToDate(it, requireCompiledOnDisk = false).toWorkSummary() }
     }
 
     override fun observeWorks(): Flow<List<WorkSummary>> =
@@ -587,7 +587,7 @@ internal class RoomLibraryVault private constructor(
             .flowOn(Dispatchers.IO)
 
     override suspend fun getWorkSummary(workId: WorkId): WorkSummary? = withContext(Dispatchers.IO) {
-        dao.findWorkById(workId.raw)?.let { ensureWorkCompiledUpToDate(it) }?.toWorkSummary()
+        dao.findWorkById(workId.raw)?.let { ensureWorkCompiledUpToDate(it, requireCompiledOnDisk = false) }?.toWorkSummary()
     }
 
     override suspend fun resolveCoverFile(workId: WorkId): File? = withContext(Dispatchers.IO) {
@@ -1172,14 +1172,15 @@ internal class RoomLibraryVault private constructor(
     private suspend fun ensureWorkCompiledUpToDate(
         work: WorkEntity,
         fallbackSourceFile: File? = null,
+        requireCompiledOnDisk: Boolean = true,
     ): WorkEntity {
-        if (!isRecompilableFormat(work.format) || work.parserVersion >= CURRENT_REFLOW_PARSER_VERSION) {
+        if (!isRecompilableFormat(work.format) || !needsRecompile(work, requireCompiledOnDisk)) {
             return work
         }
         val mutex = recompileLocks.computeIfAbsent(work.workId) { Mutex() }
         return mutex.withLock {
             val latest = dao.findWorkById(work.workId) ?: return@withLock work
-            if (!isRecompilableFormat(latest.format) || latest.parserVersion >= CURRENT_REFLOW_PARSER_VERSION) {
+            if (!isRecompilableFormat(latest.format) || !needsRecompile(latest, requireCompiledOnDisk)) {
                 return@withLock latest
             }
             when (latest.format) {
@@ -1271,15 +1272,55 @@ internal class RoomLibraryVault private constructor(
                         tempDir.deleteRecursively()
                     }
                 }
+                WorkFormat.TXT, WorkFormat.MD -> {
+                    val ext = if (latest.format == WorkFormat.MD) "md" else "txt"
+                    val detected = if (latest.format == WorkFormat.MD) DetectedFormat.MD else DetectedFormat.TXT
+                    val origFile = resolveSafeExistingFile(latest.originalFilePath)
+                        ?: resolveSafeExistingFile(File(filesRoot, "books/${latest.workId}.$ext").absolutePath)
+                        ?: fallbackSourceFile?.takeIf { it.isFile && it.canRead() }
+                        ?: return@withLock latest
+                    val destFile = File(filesRoot, "books/${latest.workId}.$ext").apply { parentFile?.mkdirs() }
+                    try {
+                        if (!destFile.isFile) {
+                            origFile.copyTo(destFile, overwrite = true)
+                        }
+                        val parsed = LocalBookInspector.inspectAndParseTextOrMarkdown(
+                            file = destFile,
+                            format = detected,
+                            displayName = latest.title.ifBlank { destFile.name },
+                        )
+                        persistParsedTextWork(
+                            workIdRaw = latest.workId,
+                            sourceSha256Hex = latest.bookSourceSha256,
+                            destFile = destFile,
+                            parsed = parsed,
+                            textFormat = latest.format,
+                            existingWork = latest,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        latest
+                    }
+                }
                 else -> latest
             }
         }
     }
 
+    private fun needsRecompile(work: WorkEntity, requireCompiledOnDisk: Boolean): Boolean {
+        if (work.parserVersion < CURRENT_REFLOW_PARSER_VERSION) return true
+        if (!requireCompiledOnDisk) return false
+        val opf = File(filesRoot, "compiled/${work.workId}/OEBPS/content.opf")
+        return !opf.isFile
+    }
+
     private fun isRecompilableFormat(format: WorkFormat): Boolean = format == WorkFormat.EPUB ||
         format == WorkFormat.BCBOOK ||
         format == WorkFormat.MOBI ||
-        format == WorkFormat.AZW3
+        format == WorkFormat.AZW3 ||
+        format == WorkFormat.TXT ||
+        format == WorkFormat.MD
 
     private suspend fun persistParsedMobiWork(
         workIdRaw: String,

@@ -165,7 +165,11 @@ class BanReadAppContainer(context: Context) : Closeable {
             companionEngineProvider = { companionEngine },
             secretVault = secretVault,
             deviceId = deviceId,
-        )
+        ).also { coord ->
+            appPreferences.state.value.deviceName.takeIf { it.isNotBlank() }?.let {
+                coord.updateDeviceName(it)
+            }
+        }
     }
 
     val companionEngine: CompanionEngine by lazy {

@@ -44,6 +44,7 @@ data class DesktopPairState(
 
 data class SyncStatusSnapshot(
     val deviceId: DeviceId,
+    val deviceName: String? = null,
     val desktop: DesktopPairState = DesktopPairState(),
     val cloudBackend: CloudSyncBackend = CloudSyncBackend.NONE,
     val webDavConfig: WebDavConfig? = null,
@@ -52,6 +53,38 @@ data class SyncStatusSnapshot(
     val r2RelayConfig: R2RelayConfig? = null,
     val pendingOpCount: Int = 0,
     val lastSyncSummary: String? = null,
+)
+
+enum class SyncOpKind {
+    RECONCILE_WORK,
+    PULL_STUDY_PACK,
+}
+
+enum class SyncErrorCategory {
+    NONE,
+    AUTH_ERROR,
+    TIMEOUT,
+    NETWORK_ERROR,
+    OTHER,
+}
+
+data class PendingSyncOpDetail(
+    val id: String,
+    val workId: WorkId,
+    val opKind: SyncOpKind,
+    val enqueuedAtMs: Long,
+    val lastAttemptAtMs: Long? = null,
+    val retryCount: Int = 0,
+    val errorCategory: SyncErrorCategory = SyncErrorCategory.NONE,
+    val errorMessage: String? = null,
+)
+
+data class CloudConnectionTestResult(
+    val ok: Boolean,
+    val latencyMs: Long,
+    val message: String,
+    val errorCategory: SyncErrorCategory = SyncErrorCategory.NONE,
+    val httpCode: Int? = null,
 )
 
 enum class ShareChannel {
@@ -121,6 +154,7 @@ data class ShareReceiveResult(
     val importedArtifacts: Int,
     val importedNotes: Int,
     val importedQaTurns: Int,
+    val importedProgress: Boolean = false,
 )
 
 data class LanShareSession(
