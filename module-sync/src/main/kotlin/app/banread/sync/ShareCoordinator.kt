@@ -425,7 +425,7 @@ class ShareCoordinator internal constructor(
                     readerEngine.mergeRemoteProgress(
                         workId = targetWorkId,
                         remoteProgress = bundle.progress.copy(workId = targetWorkId),
-                        force = true,
+                        force = false,
                     )
                 } else {
                     false

@@ -1430,7 +1430,7 @@ private fun ScanImportConfirmCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = if (m.includeProgress) "来源包含阅读位置，将合并更新至本机书签进度" else "发送方未携带阅读进度（开启后若含进度将一并导入）",
+                        text = if (m.includeProgress) "来源包含阅读位置，仅当来源较新或本机未读时合并更新" else "发送方未携带阅读进度（开启后若含进度将一并导入）",
                         color = palette.ink3,
                         fontSize = 11.sp,
                     )

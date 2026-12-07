@@ -698,12 +698,40 @@ class W31SettingsSyncTransferTest {
         assertEquals(0, reader.mergedRemoteProgressCalls)
         assertFalse(vm.uiState.value.lastShareLog.contains("含阅读进度"))
 
+        val newerAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(5), BlockId("B05"), 0, 10, "较新进度")
+        reader.persistedProgressByWork[workId.raw] = DeviceProgressShard(
+            workId = workId,
+            deviceId = DeviceId("local-phone"),
+            deviceName = "本机",
+            cursor = newerAnchor,
+            updatedAtEpochMs = 9_000L,
+        )
         vm.openShareReceiveDialog(fullZip.absolutePath)
         advanceUntilIdle()
         vm.updateReceiveImportProgress(true)
         vm.confirmIncomingShareImport()
         advanceUntilIdle()
         assertEquals(1, reader.mergedRemoteProgressCalls)
+        assertEquals(9_000L, reader.persistedProgressByWork[workId.raw]?.updatedAtEpochMs)
+        assertEquals(ChapterOrdinal(5), reader.persistedProgressByWork[workId.raw]?.cursor?.ordinal)
+        assertFalse(vm.uiState.value.lastShareLog.contains("含阅读进度"))
+
+        val olderAnchor = ReadingAnchor.BlockOffset(ChapterOrdinal(2), BlockId("B02"), 0, 10, "较旧进度")
+        reader.persistedProgressByWork[workId.raw] = DeviceProgressShard(
+            workId = workId,
+            deviceId = DeviceId("local-phone"),
+            deviceName = "本机",
+            cursor = olderAnchor,
+            updatedAtEpochMs = 5_000L,
+        )
+        vm.openShareReceiveDialog(fullZip.absolutePath)
+        advanceUntilIdle()
+        vm.updateReceiveImportProgress(true)
+        vm.confirmIncomingShareImport()
+        advanceUntilIdle()
+        assertEquals(2, reader.mergedRemoteProgressCalls)
+        assertEquals(8_000L, reader.persistedProgressByWork[workId.raw]?.updatedAtEpochMs)
+        assertEquals(anchor, reader.persistedProgressByWork[workId.raw]?.cursor)
         assertTrue(vm.uiState.value.lastShareLog.contains("含阅读进度"))
     }
 }
