@@ -113,11 +113,6 @@ data class ByokEditorState(
         }
 }
 
-enum class SharePresentationMode {
-    QR,
-    LINK,
-}
-
 enum class BookShareMode {
     NOTE_ONLY,
     FULL_BOOK,
@@ -276,7 +271,6 @@ internal fun hasStoredSecretFor(category: CloudSyncCategory, status: SyncStatusS
 data class ShareSendDialogState(
     val isOpen: Boolean = false,
     val channel: ShareChannel = ShareChannel.LAN_DIRECT,
-    val presentationMode: SharePresentationMode = SharePresentationMode.QR,
     val selectedWorkId: WorkId? = null,
     val bookSelections: Map<WorkId, BookShareSelection> = emptyMap(),
     val bookManifests: Map<WorkId, ShareManifest> = emptyMap(),
@@ -1738,7 +1732,6 @@ class SettingsViewModel(
 
     fun openShareSendDialog(
         channel: ShareChannel = ShareChannel.LAN_DIRECT,
-        mode: SharePresentationMode = SharePresentationMode.QR,
         preselectedWorkIds: List<WorkId> = emptyList(),
     ) {
         viewModelScope.launch {
@@ -1785,7 +1778,6 @@ class SettingsViewModel(
                 shareSend = _uiState.value.shareSend.copy(
                     isOpen = true,
                     channel = effectiveChannel,
-                    presentationMode = mode,
                     selectedWorkId = chosenWork,
                     bookSelections = mergedSelections,
                     includeBody = anyFull,

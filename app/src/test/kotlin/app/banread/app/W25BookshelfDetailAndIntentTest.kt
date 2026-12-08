@@ -14,7 +14,6 @@ import app.banread.app.ui.detail.BookDetailTab
 import app.banread.app.ui.detail.BookDetailViewModel
 import app.banread.app.ui.pdf.PdfReaderViewModel
 import app.banread.app.ui.reader.formatAnnotationsAsMarkdown
-import app.banread.app.ui.settings.SharePresentationMode
 import app.banread.app.ui.settings.SettingsViewModel
 import app.banread.model.AnnotationTokens
 import app.banread.model.AppFailure
@@ -781,7 +780,6 @@ class W25BookshelfDetailAndIntentTest {
 
         vm.openShareSendDialog(
             channel = ShareChannel.OFFLINE_PACKAGE,
-            mode = SharePresentationMode.LINK,
             preselectedWorkIds = listOf(WorkId("w2")),
         )
         assertTrue(vm.uiState.value.shareSend.isOpen)
