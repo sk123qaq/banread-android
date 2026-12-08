@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -187,6 +188,27 @@ class PdfReaderViewModel(
                 _uiState.value = _uiState.value.copy(currentTheme = prefs.theme)
             }
         }
+        viewModelScope.launch {
+            pdfSurfaceController.overlayRevision.drop(1).collect {
+                refreshVisiblePageOverlaysAndBookmarks()
+            }
+        }
+    }
+
+    private suspend fun refreshVisiblePageOverlaysAndBookmarks() {
+        val bookmarks = loadBookmarkNoteIds()
+        bookmarkNoteIds.clear()
+        bookmarkNoteIds.putAll(bookmarks)
+        val rendered = _uiState.value.renderedPage
+        val pageIndex = rendered?.pageIndex ?: pdfSurfaceController.viewportState.value.pageIndex
+        val updatedRendered = rendered?.copy(
+            overlays = pdfSurfaceController.annotationsForPage(rendered.pageIndex),
+        )
+        _uiState.value = _uiState.value.copy(
+            renderedPage = updatedRendered,
+            bookmarkedPages = bookmarks.keys.toSet(),
+            isCurrentPageBookmarked = bookmarks.containsKey(pageIndex),
+        )
     }
 
     private fun openSession() {

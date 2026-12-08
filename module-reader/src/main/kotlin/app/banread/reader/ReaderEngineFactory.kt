@@ -41,6 +41,26 @@ object ReaderEngineFactory {
         deviceId: DeviceId = DeviceId("local-android"),
         allowInMemory: Boolean = false,
         fontManager: FontManager? = null,
+    ): ReaderEngine = create(
+        context = context,
+        filesRoot = filesRoot,
+        libraryVault = libraryVault,
+        reflowRendererPort = rendererPort,
+        pdfRendererPort = rendererPort,
+        deviceId = deviceId,
+        allowInMemory = allowInMemory,
+        fontManager = fontManager,
+    )
+
+    fun create(
+        context: Context,
+        filesRoot: File,
+        libraryVault: LibraryVault,
+        reflowRendererPort: BookRendererPort,
+        pdfRendererPort: BookRendererPort,
+        deviceId: DeviceId = DeviceId("local-android"),
+        allowInMemory: Boolean = false,
+        fontManager: FontManager? = null,
     ): ReaderEngine {
         val appContext = context.applicationContext ?: context
         val db = fontManager?.db ?: ReaderDatabase.getOrBuild(appContext, allowInMemory = allowInMemory)
@@ -49,7 +69,8 @@ object ReaderEngineFactory {
         return DefaultReaderEngine(
             filesRoot = filesRoot,
             libraryVault = libraryVault,
-            rendererPort = rendererPort,
+            reflowRendererPort = reflowRendererPort,
+            pdfRendererPort = pdfRendererPort,
             db = db,
             deviceId = deviceId,
             ioDispatcher = ioDispatcher,

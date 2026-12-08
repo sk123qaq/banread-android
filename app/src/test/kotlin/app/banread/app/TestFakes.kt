@@ -227,6 +227,7 @@ internal class FakeReaderEngine : ReaderEngine {
     var initialOrdinalByWork = mutableMapOf<String, ChapterOrdinal>()
     val allProgress = MutableStateFlow<List<DeviceProgressShard>>(emptyList())
     var openCalls = 0
+    val openModes = mutableListOf<ReadingSurfaceMode>()
     var openError: Throwable? = null
     var applyAppearanceCalls = 0
     val appliedThemes = mutableListOf<ReaderTheme>()
@@ -239,6 +240,7 @@ internal class FakeReaderEngine : ReaderEngine {
 
     override suspend fun open(workId: WorkId, modePreference: ReadingSurfaceMode): ReaderSessionHandle {
         openCalls++
+        openModes += modePreference
         openError?.let { throw it }
         val startOrd = initialOrdinalByWork.getOrPut(workId.raw) { ChapterOrdinal(2) }
         val anchor = ReadingAnchor.ReflowCfi(
@@ -466,12 +468,19 @@ internal class FakePdfSurfaceController : PdfSurfaceController {
     private val _viewport = MutableStateFlow(PdfViewportState(pageIndex = 0, pageCount = 5))
     override val viewportState: StateFlow<PdfViewportState> = _viewport.asStateFlow()
 
+    private val _overlayRevision = MutableStateFlow(0L)
+    override val overlayRevision: StateFlow<Long> = _overlayRevision.asStateFlow()
+
     var renderCalls = 0
     var lastGoToPage: Int? = null
     var lastInvertColors: Boolean? = null
     var lastRenderTargetWidthPx: Int? = null
     var renderHandler: suspend (Int) -> RenderedPdfPage? = { null }
     val overlaysByPage = mutableMapOf<Int, List<PdfAnnotationOverlay>>()
+
+    fun bumpOverlayRevision() {
+        _overlayRevision.value = _overlayRevision.value + 1L
+    }
 
     fun setPageCount(count: Int) {
         _viewport.value = _viewport.value.copy(pageCount = count)

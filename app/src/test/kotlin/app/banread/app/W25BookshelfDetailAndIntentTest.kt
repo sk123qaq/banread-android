@@ -546,10 +546,9 @@ class W25BookshelfDetailAndIntentTest {
     }
 
     @Test
-    fun `jumping to an annotation flushes progress and routes pdf anchors to the pdf engine`() = runTest {
+    fun `jumping to an annotation flushes progress and opens pdf anchors in PDF_FIXED mode`() = runTest {
         val vault = FakeLibraryVault()
-        val reader = FakeReaderEngine()
-        val pdf = FakeReaderEngine()
+        val engine = FakeReaderEngine()
         val work = sampleWorkSummary("p1", "扫描书", format = "PDF", isScannedPdf = true)
         vault.worksFlow.value = listOf(work)
         vault.outlines["p1"] = WorkOutline(
@@ -572,23 +571,21 @@ class W25BookshelfDetailAndIntentTest {
             comment = "第 5 页",
             updatedAtEpochMs = 5L,
         )
-        reader.mergedRemoteNotes += entry
-        pdf.mergedRemoteNotes += entry
+        engine.mergedRemoteNotes += entry
 
         val vm = BookDetailViewModel(
             workId = WorkId("p1"),
             libraryVault = vault,
-            readerEngine = reader,
+            readerEngine = engine,
             profileRegistry = loadTestProfileRegistry(),
-            pdfReaderEngine = pdf,
             pdfPageCountResolver = { 10 },
         )
 
         vm.jumpToAnnotation(entry)
 
-        assertEquals(0, reader.goToCalls.size)
-        assertEquals(2_000L, pdf.goToCalls.single().second)
-        assertTrue(pdf.flushCalls >= 1)
+        assertEquals(listOf(ReadingSurfaceMode.PDF_FIXED), engine.openModes)
+        assertEquals(2_000L, engine.goToCalls.single().second)
+        assertTrue(engine.flushCalls >= 1)
         assertEquals(ReadingSurfaceMode.PDF_FIXED, vm.uiState.value.pendingNavigationMode)
     }
 
@@ -835,10 +832,9 @@ class W25BookshelfDetailAndIntentTest {
     }
 
     @Test
-    fun `detail vm routes pdf annotation crud to pdf engine and protects ui state on engine error`() = runTest {
+    fun `detail vm routes pdf annotation crud through unified engine and protects ui state on engine error`() = runTest {
         val workId = WorkId("pdf_crud")
-        val reflow = FakeReaderEngine()
-        val pdf = FakeReaderEngine()
+        val engine = FakeReaderEngine()
         val vault = FakeLibraryVault().apply {
             worksFlow.value = listOf(sampleWorkSummary(workId.raw, "PDF 批注书", format = "PDF"))
             outlines[workId.raw] = WorkOutline(workId, "PDF 批注书", emptyList(), emptyList(), emptyList())
@@ -852,44 +848,41 @@ class W25BookshelfDetailAndIntentTest {
             comment = "初始",
             updatedAtEpochMs = 1L,
         )
-        pdf.mergedRemoteNotes += entry
+        engine.mergedRemoteNotes += entry
 
         val vm = BookDetailViewModel(
             workId = workId,
             libraryVault = vault,
-            readerEngine = reflow,
+            readerEngine = engine,
             profileRegistry = loadTestProfileRegistry(),
-            pdfReaderEngine = pdf,
             pdfPageCountResolver = { 20 },
         )
         vm.selectTab(BookDetailTab.ANNOTATIONS)
         assertEquals(1, vm.uiState.value.notes.size)
 
         vm.cycleHighlightColor(entry)
-        assertEquals(1, pdf.updatedAnnotations.size)
-        assertEquals(0, reflow.updatedAnnotations.size)
+        assertEquals(1, engine.updatedAnnotations.size)
 
         vm.openNoteEditor(vm.uiState.value.notes.single())
         vm.saveNote("新批注")
         assertEquals("新批注", vm.uiState.value.notes.single().comment)
 
         vm.deleteAnnotation(vm.uiState.value.notes.single())
-        assertEquals(listOf("pdf_n1"), pdf.deletedNoteIds)
+        assertEquals(listOf("pdf_n1"), engine.deletedNoteIds)
         assertTrue(vm.uiState.value.notes.isEmpty())
 
         // Engine throwing on delete must NOT drop note or emit success message
-        val failingPdf = object : app.banread.model.ReaderEngine by pdf {
+        val failingEngine = object : app.banread.model.ReaderEngine by engine {
             override suspend fun deleteAnnotation(workId: WorkId, noteId: String) {
                 throw IllegalStateException("disk full")
             }
         }
-        pdf.mergedRemoteNotes += entry.copy(noteId = "pdf_n2", deletedAtEpochMs = null)
+        engine.mergedRemoteNotes += entry.copy(noteId = "pdf_n2", deletedAtEpochMs = null)
         val vmErr = BookDetailViewModel(
             workId = workId,
             libraryVault = vault,
-            readerEngine = reflow,
+            readerEngine = failingEngine,
             profileRegistry = loadTestProfileRegistry(),
-            pdfReaderEngine = failingPdf,
         )
         val target = vmErr.uiState.value.notes.single { it.noteId == "pdf_n2" }
         vmErr.deleteAnnotation(target)

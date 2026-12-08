@@ -51,7 +51,8 @@ import java.util.UUID
 internal class DefaultReaderEngine(
     private val filesRoot: File,
     private val libraryVault: LibraryVault,
-    private val rendererPort: BookRendererPort,
+    private val reflowRendererPort: BookRendererPort,
+    private val pdfRendererPort: BookRendererPort,
     private val db: ReaderDatabase,
     private val deviceId: DeviceId,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -59,6 +60,29 @@ internal class DefaultReaderEngine(
     private val ownsDatabase: Boolean = false,
     private val progressDebounceMs: Long = DEFAULT_PROGRESS_DEBOUNCE_MS,
 ) : ReaderEngine, Closeable {
+
+    constructor(
+        filesRoot: File,
+        libraryVault: LibraryVault,
+        rendererPort: BookRendererPort,
+        db: ReaderDatabase,
+        deviceId: DeviceId,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        collectorDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+        ownsDatabase: Boolean = false,
+        progressDebounceMs: Long = DEFAULT_PROGRESS_DEBOUNCE_MS,
+    ) : this(
+        filesRoot = filesRoot,
+        libraryVault = libraryVault,
+        reflowRendererPort = rendererPort,
+        pdfRendererPort = rendererPort,
+        db = db,
+        deviceId = deviceId,
+        ioDispatcher = ioDispatcher,
+        collectorDispatcher = collectorDispatcher,
+        ownsDatabase = ownsDatabase,
+        progressDebounceMs = progressDebounceMs,
+    )
 
     private val dao = db.readerDao()
     private val mutex = Mutex()
@@ -148,9 +172,10 @@ internal class DefaultReaderEngine(
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
             val assetRoot = assetRootForMode(workId, effectiveMode, availability)
+            val targetRenderer = rendererFor(effectiveMode)
 
             // Load before mutating _activeState or replacing locationCollectorJob so cancellation/failure leaves no torn state.
-            rendererPort.load(assetRoot, resolvedInitial)
+            targetRenderer.load(assetRoot, resolvedInitial)
             if (saved == null) {
                 withContext(ioDispatcher) {
                     dao.upsertProgress(
@@ -168,10 +193,10 @@ internal class DefaultReaderEngine(
                 mode = effectiveMode,
                 currentCursor = resolvedInitial,
             )
-            startCollectingLocationEvents(workId)
-            pushStylesToRendererLocked()
+            startCollectingLocationEvents(workId, effectiveMode, targetRenderer)
+            pushStylesToRendererLocked(effectiveMode)
             if (existingNotes.isNotEmpty()) {
-                rendererPort.renderDecorations(existingNotes.filterNotBookmarks())
+                targetRenderer.renderDecorations(existingNotes.filterNotBookmarks())
             }
 
             ReaderSessionHandle(
@@ -214,14 +239,16 @@ internal class DefaultReaderEngine(
             val newAnchor = adaptAnchorForMode(workId, currentOrd, targetMode)
             if (isActive) {
                 val assetRoot = assetRootForMode(workId, targetMode, availability)
+                val targetRenderer = rendererFor(targetMode)
                 val activeNotes = withContext(ioDispatcher) {
                     dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
                 }
-                rendererPort.load(assetRoot, newAnchor)
+                targetRenderer.load(assetRoot, newAnchor)
                 _activeState.value = _activeState.value.copy(
                     mode = targetMode,
                     currentCursor = newAnchor,
                 )
+                startCollectingLocationEvents(workId, targetMode, targetRenderer)
                 withContext(ioDispatcher) {
                     dao.upsertProgress(
                         ReadingProgressEntity(
@@ -232,9 +259,9 @@ internal class DefaultReaderEngine(
                         ),
                     )
                 }
-                pushStylesToRendererLocked()
+                pushStylesToRendererLocked(targetMode)
                 if (activeNotes.isNotEmpty()) {
-                    rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+                    targetRenderer.renderDecorations(activeNotes.filterNotBookmarks())
                 }
             } else {
                 withContext(ioDispatcher) {
@@ -254,13 +281,15 @@ internal class DefaultReaderEngine(
 
     override suspend fun goTo(anchor: ReadingAnchor, highlightPulseMs: Long) {
         mutex.withLock {
-            val activeWorkId = _activeState.value.workId ?: return@withLock
-            if (highlightPulseMs > 0L && rendererPort is app.banread.reader.FoliateWebAdapter) {
-                rendererPort.navigateWithPulse(anchor, highlightPulseMs)
+            val current = _activeState.value
+            val activeWorkId = current.workId ?: return@withLock
+            val targetRenderer = rendererFor(current.mode)
+            if (highlightPulseMs > 0L && targetRenderer is FoliateWebAdapter) {
+                targetRenderer.navigateWithPulse(anchor, highlightPulseMs)
             } else {
-                rendererPort.navigate(anchor)
+                targetRenderer.navigate(anchor)
             }
-            applyCursorObservationLocked(activeWorkId, anchor)
+            applyCursorObservationLocked(activeWorkId, current.mode, anchor)
         }
     }
 
@@ -268,7 +297,7 @@ internal class DefaultReaderEngine(
         mutex.withLock {
             if (hasPushedInitialStyles && currentTypography == profile) return@withLock
             currentTypography = profile
-            pushStylesToRendererLocked()
+            pushStylesToRendererLocked(_activeState.value.mode)
         }
     }
 
@@ -276,7 +305,7 @@ internal class DefaultReaderEngine(
         mutex.withLock {
             if (hasPushedInitialStyles && currentTheme == theme) return@withLock
             currentTheme = theme
-            pushStylesToRendererLocked()
+            pushStylesToRendererLocked(_activeState.value.mode)
         }
     }
 
@@ -295,7 +324,7 @@ internal class DefaultReaderEngine(
             currentTheme = theme
             currentTypography = profile
             currentPaginationMode = effectiveMode
-            pushStylesToRendererLocked()
+            pushStylesToRendererLocked(_activeState.value.mode)
         }
     }
 
@@ -304,7 +333,9 @@ internal class DefaultReaderEngine(
             val normalized = if (fontScale.isFinite()) fontScale.coerceIn(0.8f, 2.0f) else 1f
             if (kotlin.math.abs(normalized - currentSystemFontScale) <= 0.005f) return@withLock
             currentSystemFontScale = normalized
-            if (hasPushedInitialStyles) pushStylesToRendererLocked()
+            if (hasPushedInitialStyles && _activeState.value.mode == ReadingSurfaceMode.REFLOWABLE) {
+                pushStylesToRendererLocked(ReadingSurfaceMode.REFLOWABLE)
+            }
         }
     }
 
@@ -340,8 +371,9 @@ internal class DefaultReaderEngine(
                 dao.upsertAnnotation(entity)
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
-            if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(loaded.filterNotBookmarks())
+            val current = _activeState.value
+            if (current.workId == workId) {
+                rendererFor(current.mode).renderDecorations(loaded.filterNotBookmarks())
             }
         }
     }
@@ -409,7 +441,7 @@ internal class DefaultReaderEngine(
         val current = _activeState.value
         if (current.workId == workId) {
             _activeState.value = current.copy(currentCursor = remoteProgress.cursor)
-            rendererPort.navigate(remoteProgress.cursor)
+            rendererFor(current.mode).navigate(remoteProgress.cursor)
         }
         true
     }
@@ -494,8 +526,9 @@ internal class DefaultReaderEngine(
                 }
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
-            if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+            val current = _activeState.value
+            if (current.workId == workId) {
+                rendererFor(current.mode).renderDecorations(activeNotes.filterNotBookmarks())
             }
             activeNotes.size
         }
@@ -517,8 +550,9 @@ internal class DefaultReaderEngine(
                 }
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
-            if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+            val current = _activeState.value
+            if (current.workId == workId) {
+                rendererFor(current.mode).renderDecorations(activeNotes.filterNotBookmarks())
             }
         }
     }
@@ -546,8 +580,9 @@ internal class DefaultReaderEngine(
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
         } ?: return@withLock false
-        if (_activeState.value.workId == workId) {
-            rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+        val current = _activeState.value
+        if (current.workId == workId) {
+            rendererFor(current.mode).renderDecorations(activeNotes.filterNotBookmarks())
         }
         true
     }
@@ -555,8 +590,9 @@ internal class DefaultReaderEngine(
     override suspend fun searchInBook(workId: WorkId, query: String, limit: Int): List<BookSearchHit> {
         val needle = query.trim()
         if (needle.isEmpty() || limit <= 0) return emptyList()
-        val renderer = rendererPort
-        if (renderer is FoliateWebAdapter && _activeState.value.workId == workId) {
+        val active = _activeState.value
+        val renderer = rendererFor(active.mode)
+        if (renderer is FoliateWebAdapter && active.workId == workId) {
             val foliateHits = renderer.searchInBook(needle, limit)
             if (!foliateHits.isNullOrEmpty()) {
                 val titles = runCatching { libraryVault.getWorkOutline(workId) }.getOrNull()
@@ -644,29 +680,46 @@ internal class DefaultReaderEngine(
         }
     }
 
-    private fun startCollectingLocationEvents(workId: WorkId) {
+    private fun rendererFor(mode: ReadingSurfaceMode): BookRendererPort = when (mode) {
+        ReadingSurfaceMode.PDF_FIXED -> pdfRendererPort
+        ReadingSurfaceMode.REFLOWABLE -> reflowRendererPort
+    }
+
+    private fun startCollectingLocationEvents(
+        workId: WorkId,
+        mode: ReadingSurfaceMode,
+        renderer: BookRendererPort,
+    ) {
         locationCollectorJob?.cancel()
         locationCollectorJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            rendererPort.locationEvents.collect { observedAnchor ->
-                applyCursorObservation(workId, observedAnchor)
+            renderer.locationEvents.collect { observedAnchor ->
+                applyCursorObservation(workId, mode, observedAnchor)
             }
         }
     }
 
-    private suspend fun applyCursorObservation(workId: WorkId, anchor: ReadingAnchor) {
+    private suspend fun applyCursorObservation(
+        workId: WorkId,
+        mode: ReadingSurfaceMode,
+        anchor: ReadingAnchor,
+    ) {
         mutex.withLock {
-            applyCursorObservationLocked(workId, anchor)
+            applyCursorObservationLocked(workId, mode, anchor)
         }
     }
 
-    private fun applyCursorObservationLocked(workId: WorkId, anchor: ReadingAnchor) {
+    private fun applyCursorObservationLocked(
+        workId: WorkId,
+        mode: ReadingSurfaceMode,
+        anchor: ReadingAnchor,
+    ) {
         val current = _activeState.value
-        if (current.workId != workId) return
+        if (current.workId != workId || current.mode != mode) return
 
         _activeState.value = current.copy(
             currentCursor = anchor,
         )
-        scheduleDebouncedProgressPersist(workId, current.mode, anchor)
+        scheduleDebouncedProgressPersist(workId, mode, anchor)
     }
 
     private fun scheduleDebouncedProgressPersist(
@@ -761,7 +814,7 @@ internal class DefaultReaderEngine(
         return loaded
     }
 
-    private suspend fun pushStylesToRendererLocked() {
+    private suspend fun pushStylesToRendererLocked(mode: ReadingSurfaceMode) {
         val registeredFonts = loadRegisteredFontsCached()
         val css = ReaderCssGenerator.generate(
             typography = currentTypography,
@@ -770,17 +823,19 @@ internal class DefaultReaderEngine(
             registeredFonts = registeredFonts,
             systemFontScale = currentSystemFontScale,
         )
-        if (rendererPort is app.banread.reader.FoliateWebAdapter) {
-            rendererPort.setThemeContext(currentTheme)
-            rendererPort.setHorizontalMarginDp(currentTypography.horizontalMarginDp)
-            currentPaginationMode?.let { rendererPort.setPaginationModeContext(it) }
+        val targetRenderer = rendererFor(mode)
+        if (targetRenderer is FoliateWebAdapter) {
+            targetRenderer.setThemeContext(currentTheme)
+            targetRenderer.setHorizontalMarginDp(currentTypography.horizontalMarginDp)
+            currentPaginationMode?.let { targetRenderer.setPaginationModeContext(it) }
         }
         hasPushedInitialStyles = true
-        rendererPort.updateStyles(css)
+        targetRenderer.updateStyles(css)
     }
 
     override fun close() {
         locationCollectorJob?.cancel()
+        locationCollectorJob = null
         val remaining = synchronized(pendingProgressLock) {
             pendingDebounceJobs.values.forEach { it.cancel() }
             pendingDebounceJobs.clear()
@@ -806,6 +861,7 @@ internal class DefaultReaderEngine(
                 }
             }
         }
+        _activeState.value = ReaderSessionState()
         engineScope.cancel()
         if (ownsDatabase) {
             db.close()

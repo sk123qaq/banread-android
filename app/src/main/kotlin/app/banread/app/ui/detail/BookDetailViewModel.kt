@@ -105,7 +105,6 @@ class BookDetailViewModel(
     private val libraryVault: LibraryVault,
     private val readerEngine: ReaderEngine,
     private val profileRegistry: ProfileRegistry,
-    private val pdfReaderEngine: ReaderEngine? = null,
     private val companionEngine: CompanionEngine? = null,
     private val onPurgeWorkState: suspend (WorkId) -> Unit = {},
     private val pdfPageCountResolver: suspend (WorkId) -> Int = { 0 },
@@ -146,9 +145,8 @@ class BookDetailViewModel(
                     return@launch
                 }
                 val mode = resolveReaderMode(summary)
-                val progressEngine = activeEngineFor(mode)
                 val snapshot = try {
-                    progressEngine.snapshotProgress(workId)
+                    readerEngine.snapshotProgress(workId)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -170,7 +168,7 @@ class BookDetailViewModel(
                 val totalMinutes = outline.bodyChapters.sumOf { it.estimatedMinutes }.coerceAtLeast(1)
                 val remaining = ((100 - progress.percent) / 100.0 * totalMinutes).roundToInt()
                 val notes = try {
-                    progressEngine.listNoteLogEntries(workId, includeDeleted = false)
+                    readerEngine.listNoteLogEntries(workId, includeDeleted = false)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -185,7 +183,7 @@ class BookDetailViewModel(
                         emptyList()
                     }
                 }.orEmpty()
-                val currentOrdinal = progressEngine.activeState.value
+                val currentOrdinal = readerEngine.activeState.value
                     .takeIf { it.workId == workId }
                     ?.currentCursor
                     ?.ordinal
@@ -253,8 +251,7 @@ class BookDetailViewModel(
     private fun refreshAnnotations() {
         viewModelScope.launch {
             try {
-                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
-                val notes = engine.listNoteLogEntries(workId, includeDeleted = false)
+                val notes = readerEngine.listNoteLogEntries(workId, includeDeleted = false)
                 _uiState.value = _uiState.value.copy(notes = notes)
             } catch (ce: CancellationException) {
                 throw ce
@@ -312,7 +309,7 @@ class BookDetailViewModel(
         if (navigationJob?.isActive == true) return
         navigationJob = viewModelScope.launch {
             try {
-                activeEngineFor(mode).open(workId, mode)
+                readerEngine.open(workId, mode)
                 _uiState.value = _uiState.value.copy(pendingNavigationMode = mode)
             } catch (failure: CancellationException) {
                 throw failure
@@ -336,10 +333,9 @@ class BookDetailViewModel(
         if (navigationJob?.isActive == true) return
         navigationJob = viewModelScope.launch {
             try {
-                val engine = activeEngineFor(mode)
-                engine.open(workId, mode)
-                engine.goTo(resolveAnchorFor(mode, ordinal))
-                engine.flushPendingProgress()
+                readerEngine.open(workId, mode)
+                readerEngine.goTo(resolveAnchorFor(mode, ordinal))
+                readerEngine.flushPendingProgress()
                 _uiState.value = _uiState.value.copy(
                     currentOrdinal = ordinal,
                     pendingNavigationMode = mode,
@@ -362,10 +358,9 @@ class BookDetailViewModel(
         if (navigationJob?.isActive == true) return
         navigationJob = viewModelScope.launch {
             try {
-                val engine = activeEngineFor(mode)
-                engine.open(workId, mode)
-                engine.goTo(entry.anchor, highlightPulseMs = 2_000L)
-                engine.flushPendingProgress()
+                readerEngine.open(workId, mode)
+                readerEngine.goTo(entry.anchor, highlightPulseMs = 2_000L)
+                readerEngine.flushPendingProgress()
                 _uiState.value = _uiState.value.copy(pendingNavigationMode = mode)
             } catch (failure: CancellationException) {
                 throw failure
@@ -414,13 +409,12 @@ class BookDetailViewModel(
         if (AnnotationTokens.isBookmark(entry.colorToken)) return
         viewModelScope.launch {
             try {
-                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
                 val keys = listOf("YELLOW", "GREEN", "BLUE", "PINK", "PURPLE")
                 val style = AnnotationTokens.parseStyle(entry.colorToken)
                 val current = keys.indexOf(AnnotationTokens.parseColorKey(entry.colorToken))
                 val next = keys[(current + 1).coerceAtLeast(0) % keys.size]
                 val token = AnnotationTokens.encode(style, next)
-                val updated = engine.updateAnnotation(workId, entry.noteId, token, entry.comment)
+                val updated = readerEngine.updateAnnotation(workId, entry.noteId, token, entry.comment)
                 _uiState.value = _uiState.value.copy(
                     snackbarMessage = if (updated) "已换为${colorLabel(next)}高亮" else "换色失败",
                     notes = if (updated) {
@@ -453,8 +447,7 @@ class BookDetailViewModel(
         val entry = _uiState.value.editingNote ?: return
         viewModelScope.launch {
             try {
-                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
-                val updated = engine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment)
+                val updated = readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment)
                 _uiState.value = _uiState.value.copy(
                     editingNote = null,
                     snackbarMessage = if (updated) "笔记已保存" else "保存笔记失败",
@@ -480,8 +473,7 @@ class BookDetailViewModel(
     fun deleteAnnotation(entry: NoteLogEntry) {
         viewModelScope.launch {
             try {
-                val engine = activeEngineFor(resolveReaderMode(_uiState.value.summary))
-                engine.deleteAnnotation(workId, entry.noteId)
+                readerEngine.deleteAnnotation(workId, entry.noteId)
                 _uiState.value = _uiState.value.copy(
                     notes = _uiState.value.notes.filterNot { it.noteId == entry.noteId },
                     snackbarMessage = "已删除批注",
@@ -701,9 +693,6 @@ class BookDetailViewModel(
         _uiState.value = _uiState.value.copy(snackbarMessage = null)
     }
 
-    private fun activeEngineFor(mode: ReadingSurfaceMode): ReaderEngine =
-        if (mode == ReadingSurfaceMode.PDF_FIXED) (pdfReaderEngine ?: readerEngine) else readerEngine
-
     private suspend fun resolveAnchorFor(mode: ReadingSurfaceMode, ordinal: ChapterOrdinal): ReadingAnchor =
         try {
             libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
@@ -753,7 +742,6 @@ class BookDetailViewModel(
             libraryVault: LibraryVault,
             readerEngine: ReaderEngine,
             profileRegistry: ProfileRegistry,
-            pdfReaderEngine: ReaderEngine? = null,
             companionEngine: CompanionEngine? = null,
             onPurgeWorkState: suspend (WorkId) -> Unit = {},
             pdfPageCountResolver: suspend (WorkId) -> Int = { 0 },
@@ -765,7 +753,6 @@ class BookDetailViewModel(
                     libraryVault,
                     readerEngine,
                     profileRegistry,
-                    pdfReaderEngine,
                     companionEngine,
                     onPurgeWorkState,
                     pdfPageCountResolver,

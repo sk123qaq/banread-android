@@ -415,7 +415,7 @@ private fun BanReadAppRoot(
             factory = CompanionViewModel.factory(
                 companionEngine = container.companionEngine,
                 libraryVault = container.libraryVault,
-                readerEngine = container.reflowReaderEngine,
+                readerEngine = container.readerEngine,
                 profileRegistry = container.profileRegistry,
                 vizHostController = container.vizHostController,
             ),
@@ -503,7 +503,7 @@ private fun BanReadAppRoot(
                         libraryVault = vault,
                         profileRegistry = registry,
                         onPurgeWorkState = container::purgeDeletedWorkState,
-                        readerEngine = container.reflowReaderEngine,
+                        readerEngine = container.readerEngine,
                         pdfPageCountResolver = pdfPageCountResolver,
                     ),
                 )
@@ -546,7 +546,7 @@ private fun BanReadAppRoot(
                         syncCoordinator = container.syncCoordinator,
                         shareCoordinator = container.shareCoordinator,
                         libraryVault = loadedDeps.first,
-                        readerEngine = container.reflowReaderEngine,
+                        readerEngine = container.readerEngine,
                         companionEngine = container.companionEngine,
                         filesRoot = container.filesRoot,
                     ),
@@ -590,9 +590,8 @@ private fun BanReadAppRoot(
                     factory = BookDetailViewModel.factory(
                         workId = route.workId,
                         libraryVault = vault,
-                        readerEngine = container.reflowReaderEngine,
+                        readerEngine = container.readerEngine,
                         profileRegistry = registry,
-                        pdfReaderEngine = container.pdfReaderEngine,
                         companionEngine = container.companionEngine,
                         onPurgeWorkState = container::purgeDeletedWorkState,
                         pdfPageCountResolver = pdfPageCountResolver,
@@ -637,7 +636,7 @@ private fun BanReadAppRoot(
                 factory = ReflowReaderViewModel.factory(
                     workId = route.workId,
                     libraryVault = container.libraryVault,
-                    readerEngine = container.reflowReaderEngine,
+                    readerEngine = container.readerEngine,
                     surfaceController = container.reflowSurfaceController,
                     fontManager = container.fontManager,
                     appPreferences = container.appPreferences,
@@ -824,7 +823,7 @@ private fun BanReadAppRoot(
                 factory = PdfReaderViewModel.factory(
                     workId = route.workId,
                     libraryVault = container.libraryVault,
-                    readerEngine = container.pdfReaderEngine,
+                    readerEngine = container.readerEngine,
                     pdfSurfaceController = container.pdfSurfaceController,
                     companionEngine = container.companionEngine,
                     appPreferences = container.appPreferences,
