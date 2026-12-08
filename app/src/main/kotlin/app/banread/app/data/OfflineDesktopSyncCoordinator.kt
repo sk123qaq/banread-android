@@ -45,6 +45,8 @@ class OfflineDesktopSyncCoordinator : SyncCoordinator {
         sourcePassage: String?,
     ): Result<List<CrossBookHit>> = offlineFailure("cross_book_search")
 
+    override fun scheduleWorkSync(workId: WorkId) = Unit
+
     private fun <T> offlineFailure(featureName: String): Result<T> =
         Result.failure(AppFailureException(AppFailure.DesktopConnectionRequired(featureName)))
 }

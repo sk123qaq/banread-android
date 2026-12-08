@@ -114,6 +114,9 @@ class DefaultSyncCoordinator internal constructor(
                 lastSyncSummary = "已配对桌面网关：${parsed.baseUrl}",
             )
         }
+        if (pendingQueue.clearAuthErrors() > 0) {
+            workScheduler.schedulePendingFlush()
+        }
         DesktopEndpointInfo(
             baseUrl = parsed.baseUrl,
             pairedDeviceId = devId,
@@ -149,7 +152,13 @@ class DefaultSyncCoordinator internal constructor(
         desktopBridge.fetchOutbox(token, baseUrl)
     }
 
-    override fun pullStudyPacks(workIds: List<WorkId>): Flow<BundleTransferState> = flow {
+    override fun pullStudyPacks(workIds: List<WorkId>): Flow<BundleTransferState> =
+        pullStudyPacksInternal(workIds, enqueueOnFailure = true)
+
+    private fun pullStudyPacksInternal(
+        workIds: List<WorkId>,
+        enqueueOnFailure: Boolean,
+    ): Flow<BundleTransferState> = flow {
         if (workIds.isEmpty()) return@flow
         val pair = runCatching { requirePairedDesktop("pull_study_packs") }
         if (pair.isFailure) {
@@ -223,18 +232,28 @@ class DefaultSyncCoordinator internal constructor(
             } catch (ex: Throwable) {
                 val failure = (ex as? AppFailureException)?.failure
                     ?: AppFailure.NetworkOrSyncConflict(ex.message ?: "拉取失败")
-                if (failure is AppFailure.NetworkOrSyncConflict || failure is AppFailure.DesktopConnectionRequired) {
+                if (enqueueOnFailure &&
+                    (failure is AppFailure.NetworkOrSyncConflict || failure is AppFailure.DesktopConnectionRequired)
+                ) {
                     val (errKind, errMsg) = classifyPendingError(ex)
                     pendingQueue.enqueuePullStudyPack(workId, includeCache = includeCache)
                     pendingQueue.recordPullFailure(workId, errKind, errMsg)
-                    workScheduler.schedulePendingFlush()
+                    if (errKind != PendingSyncErrorKind.AUTH_ERROR) {
+                        workScheduler.schedulePendingFlush()
+                    }
                 }
                 emit(BundleTransferState.Failed(workId, failure))
             }
         }
     }.flowOn(ioDispatcher)
 
-    override suspend fun reconcileWork(workId: WorkId): Result<SyncMergeOutcome> = reconcileMutex.withLock {
+    override suspend fun reconcileWork(workId: WorkId): Result<SyncMergeOutcome> =
+        reconcileWorkInternal(workId, enqueueOnFailure = true)
+
+    private suspend fun reconcileWorkInternal(
+        workId: WorkId,
+        enqueueOnFailure: Boolean,
+    ): Result<SyncMergeOutcome> = reconcileMutex.withLock {
         runCatching {
             val cfg = configStore.read()
             val localDevice = DeviceId(cfg.deviceId)
@@ -277,8 +296,10 @@ class DefaultSyncCoordinator internal constructor(
                     desktopBridge.pushProgressShard(pairedDesktop.second, pairedDesktop.first, localProgress)
                 }.onFailure { err ->
                     if (cloudPort == null) throw err
-                    pendingQueue.enqueueReconcile(workId)
-                    workScheduler.schedulePendingFlush()
+                    if (enqueueOnFailure) {
+                        pendingQueue.enqueueReconcile(workId)
+                        workScheduler.schedulePendingFlush()
+                    }
                 }
             }
 
@@ -353,11 +374,15 @@ class DefaultSyncCoordinator internal constructor(
             )
         }.onFailure { err ->
             val failure = (err as? AppFailureException)?.failure
-            if (failure is AppFailure.NetworkOrSyncConflict || failure is AppFailure.DesktopConnectionRequired) {
+            if (enqueueOnFailure &&
+                (failure is AppFailure.NetworkOrSyncConflict || failure is AppFailure.DesktopConnectionRequired)
+            ) {
                 val (errKind, errMsg) = classifyPendingError(err)
                 pendingQueue.enqueueReconcile(workId)
                 pendingQueue.recordReconcileFailure(workId, errKind, errMsg)
-                workScheduler.schedulePendingFlush()
+                if (errKind != PendingSyncErrorKind.AUTH_ERROR) {
+                    workScheduler.schedulePendingFlush()
+                }
             }
         }
     }
@@ -398,6 +423,9 @@ class DefaultSyncCoordinator internal constructor(
                 lastSyncSummary = "已启用 WebDAV 分片同步",
             )
         }
+        if (pendingQueue.clearAuthErrors() > 0) {
+            workScheduler.schedulePendingFlush()
+        }
     }
 
     suspend fun configureS3R2(config: S3R2Config, rawSecretAccessKey: String?) {
@@ -415,6 +443,9 @@ class DefaultSyncCoordinator internal constructor(
                 lastSyncSummary = "已启用 S3 / R2 分片同步",
             )
         }
+        if (pendingQueue.clearAuthErrors() > 0) {
+            workScheduler.schedulePendingFlush()
+        }
     }
 
     suspend fun disableCloudSync() {
@@ -426,9 +457,23 @@ class DefaultSyncCoordinator internal constructor(
         }
     }
 
-    fun scheduleWorkSync(workId: WorkId) {
+    private fun isCloudSyncEnabled(): Boolean {
+        if (customStateSyncPort != null) return true
+        val cfg = configStore.read()
+        return when (cfg.cloudBackend) {
+            CloudSyncBackend.NONE -> false
+            CloudSyncBackend.WEBDAV -> cfg.webDavConfig != null
+            CloudSyncBackend.S3_R2 -> cfg.s3R2Config != null
+        }
+    }
+
+    override fun scheduleWorkSync(workId: WorkId) {
+        if (!isCloudSyncEnabled()) return
         pendingQueue.enqueueReconcile(workId)
-        workScheduler.schedulePendingFlush()
+        val hasRunnable = pendingQueue.list().any { it.lastErrorKind != PendingSyncErrorKind.AUTH_ERROR }
+        if (hasRunnable) {
+            workScheduler.schedulePendingFlush()
+        }
     }
 
     fun listPendingSyncDetails(): List<PendingSyncOpDetail> =
@@ -457,7 +502,7 @@ class DefaultSyncCoordinator internal constructor(
             ?: return Result.failure(NoSuchElementException("待同步任务不存在或已处理"))
         return when (op) {
             is PendingSyncOp.ReconcileWork -> {
-                val res = reconcileWork(WorkId(op.workId))
+                val res = reconcileWorkInternal(WorkId(op.workId), enqueueOnFailure = false)
                 if (res.isSuccess) {
                     pendingQueue.remove(op.id)
                     Result.success(Unit)
@@ -471,7 +516,7 @@ class DefaultSyncCoordinator internal constructor(
             is PendingSyncOp.PullStudyPack -> {
                 var ingested = false
                 var failure: AppFailure? = null
-                pullStudyPacks(listOf(WorkId(op.workId))).collect { state ->
+                pullStudyPacksInternal(listOf(WorkId(op.workId)), enqueueOnFailure = false).collect { state ->
                     when (state) {
                         is BundleTransferState.Ingested -> ingested = true
                         is BundleTransferState.Failed -> failure = state.failure
@@ -565,26 +610,43 @@ class DefaultSyncCoordinator internal constructor(
         }
     }
 
-    suspend fun flushPendingQueue(): Boolean {
+    suspend fun flushPendingQueue(): Boolean =
+        flushPendingQueueDetailed(includeAuthBlocked = true).allDrained
+
+    internal suspend fun flushPendingQueueDetailed(
+        includeAuthBlocked: Boolean = false,
+    ): FlushPendingOutcome {
         val snapshot = pendingQueue.list()
-        if (snapshot.isEmpty()) return true
-        var allSucceeded = true
+        if (snapshot.isEmpty()) return FlushPendingOutcome()
+        var drainedCount = 0
+        var transientFailureCount = 0
+        var authFailureCount = 0
+        var skippedAuthBlockedCount = 0
         for (op in snapshot) {
+            if (!includeAuthBlocked && op.lastErrorKind == PendingSyncErrorKind.AUTH_ERROR) {
+                skippedAuthBlockedCount++
+                continue
+            }
             when (op) {
                 is PendingSyncOp.ReconcileWork -> {
-                    val res = reconcileWork(WorkId(op.workId))
+                    val res = reconcileWorkInternal(WorkId(op.workId), enqueueOnFailure = false)
                     if (res.isSuccess) {
                         pendingQueue.remove(op.id)
+                        drainedCount++
                     } else {
-                        allSucceeded = false
                         val (kind, msg) = classifyPendingError(res.exceptionOrNull())
                         pendingQueue.recordFailureById(op.id, kind, msg)
+                        if (kind == PendingSyncErrorKind.AUTH_ERROR) {
+                            authFailureCount++
+                        } else {
+                            transientFailureCount++
+                        }
                     }
                 }
                 is PendingSyncOp.PullStudyPack -> {
                     var ingested = false
                     var failure: AppFailure? = null
-                    pullStudyPacks(listOf(WorkId(op.workId))).collect { state ->
+                    pullStudyPacksInternal(listOf(WorkId(op.workId)), enqueueOnFailure = false).collect { state ->
                         when (state) {
                             is BundleTransferState.Ingested -> ingested = true
                             is BundleTransferState.Failed -> failure = state.failure
@@ -593,16 +655,26 @@ class DefaultSyncCoordinator internal constructor(
                     }
                     if (ingested) {
                         pendingQueue.remove(op.id)
+                        drainedCount++
                     } else {
-                        allSucceeded = false
                         val ex = failure?.let { AppFailureException(it) }
                         val (kind, msg) = classifyPendingError(ex)
                         pendingQueue.recordFailureById(op.id, kind, msg)
+                        if (kind == PendingSyncErrorKind.AUTH_ERROR) {
+                            authFailureCount++
+                        } else {
+                            transientFailureCount++
+                        }
                     }
                 }
             }
         }
-        return allSucceeded
+        return FlushPendingOutcome(
+            drainedCount = drainedCount,
+            transientFailureCount = transientFailureCount,
+            authFailureCount = authFailureCount,
+            skippedAuthBlockedCount = skippedAuthBlockedCount,
+        )
     }
 
     private fun classifyPendingError(err: Throwable?): Pair<PendingSyncErrorKind, String> {
@@ -618,7 +690,8 @@ class DefaultSyncCoordinator internal constructor(
         }.trim()
         val lower = raw.lowercase()
         return when {
-            "401" in lower || "403" in lower || "鉴权失败" in raw ->
+            "401" in lower || "403" in lower || "鉴权失败" in raw ||
+                "unauthorized" in lower || "forbidden" in lower ->
                 PendingSyncErrorKind.AUTH_ERROR to (raw.ifBlank { "401/403 账号或密码失效" })
             "timeout" in lower || "timed out" in lower || "超时" in raw ->
                 PendingSyncErrorKind.TIMEOUT to (raw.ifBlank { "网络超时，请检查网络或服务状态" })
@@ -727,4 +800,20 @@ class DefaultSyncCoordinator internal constructor(
             src.delete()
         }
     }
+}
+
+internal data class FlushPendingOutcome(
+    val drainedCount: Int = 0,
+    val transientFailureCount: Int = 0,
+    val authFailureCount: Int = 0,
+    val skippedAuthBlockedCount: Int = 0,
+) {
+    val allDrained: Boolean
+        get() = transientFailureCount == 0 && authFailureCount == 0 && skippedAuthBlockedCount == 0
+
+    val hasRetryableFailures: Boolean
+        get() = transientFailureCount > 0
+
+    val hasOnlyAuthFailures: Boolean
+        get() = !allDrained && !hasRetryableFailures
 }

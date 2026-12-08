@@ -25,12 +25,15 @@ import app.banread.reader.PdfViewportState
 import app.banread.reader.RenderedPdfPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 data class PdfVlmMessage(
@@ -150,6 +153,7 @@ class PdfReaderViewModel(
     private val companionEngine: CompanionEngine,
     private val appPreferences: AppPreferencesPort,
     private val syncCoordinator: SyncCoordinator? = null,
+    private val onExitSync: ((WorkId) -> Unit)? = null,
 ) : ViewModel() {
 
     private var lastTargetWidthPx: Int = 1080
@@ -552,7 +556,10 @@ class PdfReaderViewModel(
         val existingNoteId = bookmarkNoteIds[pageIndex]
         bookmarkJob = viewModelScope.launch {
             if (existingNoteId != null) {
-                runCatching { readerEngine.deleteAnnotation(workId, existingNoteId) }
+                val deleted = runCatching { readerEngine.deleteAnnotation(workId, existingNoteId) }
+                if (deleted.isSuccess) {
+                    syncCoordinator?.scheduleWorkSync(workId)
+                }
                 bookmarkNoteIds.remove(pageIndex)
                 _uiState.value = _uiState.value.copy(
                     bookmarkedPages = bookmarkNoteIds.keys.toSet(),
@@ -570,6 +577,7 @@ class PdfReaderViewModel(
                     )
                 }
                 if (result.isSuccess) {
+                    syncCoordinator?.scheduleWorkSync(workId)
                     val reloaded = loadBookmarkNoteIds()
                     bookmarkNoteIds.clear()
                     bookmarkNoteIds.putAll(reloaded)
@@ -863,6 +871,7 @@ class PdfReaderViewModel(
                 readerEngine.saveAnnotation(workId, anchor, "YELLOW", formattedNote)
             }
             if (result.isSuccess) {
+                syncCoordinator?.scheduleWorkSync(workId)
                 val overlays = pdfSurfaceController.annotationsForPage(pageIndex)
                 val rendered = _uiState.value.renderedPage
                 _uiState.value = _uiState.value.copy(
@@ -891,6 +900,21 @@ class PdfReaderViewModel(
         _uiState.value = _uiState.value.copy(statusBanner = null)
     }
 
+    fun onExitReader() {
+        if (viewModelScope.isActive) {
+            viewModelScope.launch {
+                withContext(NonCancellable) {
+                    runCatching { readerEngine.flushPendingProgress() }
+                    syncCoordinator?.scheduleWorkSync(workId)
+                    onExitSync?.invoke(workId)
+                }
+            }
+        } else {
+            syncCoordinator?.scheduleWorkSync(workId)
+            onExitSync?.invoke(workId)
+        }
+    }
+
     companion object {
         private const val BOOKMARK_COLOR_TOKEN = "BOOKMARK"
         private const val MAX_VLM_CONTEXT_TURNS = 6
@@ -903,6 +927,7 @@ class PdfReaderViewModel(
             companionEngine: CompanionEngine,
             appPreferences: AppPreferencesPort,
             syncCoordinator: SyncCoordinator? = null,
+            onExitSync: ((WorkId) -> Unit)? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -914,6 +939,7 @@ class PdfReaderViewModel(
                     companionEngine = companionEngine,
                     appPreferences = appPreferences,
                     syncCoordinator = syncCoordinator,
+                    onExitSync = onExitSync,
                 ) as T
         }
     }

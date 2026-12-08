@@ -36,11 +36,14 @@ import app.banread.reader.TextSelectionEvent
 import app.banread.app.ui.common.userFacingErrorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ReaderLoadState {
     LOADING,
@@ -112,6 +115,7 @@ class ReflowReaderViewModel(
     private val appPreferences: AppPreferencesPort,
     private val syncCoordinator: SyncCoordinator? = null,
     private val typoThrottleMs: Long = DEFAULT_TYPO_THROTTLE_MS,
+    private val onExitSync: ((WorkId) -> Unit)? = null,
 ) : ViewModel() {
 
     private var cachedOutline: WorkOutline? = null
@@ -404,6 +408,7 @@ class ReflowReaderViewModel(
             val existing = findBookmarkAt(cursor)
             if (existing != null) {
                 readerEngine.deleteAnnotation(workId, existing.noteId)
+                syncCoordinator?.scheduleWorkSync(workId)
                 _uiState.value = _uiState.value.copy(statusBanner = "已取消书签")
             } else {
                 readerEngine.saveAnnotation(
@@ -412,6 +417,7 @@ class ReflowReaderViewModel(
                     AnnotationTokens.BOOKMARK,
                     resolveChapterTitle(cursor.ordinal),
                 )
+                syncCoordinator?.scheduleWorkSync(workId)
                 _uiState.value = _uiState.value.copy(statusBanner = "已添加书签")
             }
             refreshAnnotations()
@@ -460,7 +466,9 @@ class ReflowReaderViewModel(
     private fun applyEditingAnnotation(colorToken: String) {
         val entry = _uiState.value.editingAnnotation ?: return
         viewModelScope.launch {
-            readerEngine.updateAnnotation(workId, entry.noteId, colorToken, entry.comment)
+            if (readerEngine.updateAnnotation(workId, entry.noteId, colorToken, entry.comment)) {
+                syncCoordinator?.scheduleWorkSync(workId)
+            }
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 editingAnnotation = _uiState.value.annotations.firstOrNull { it.noteId == entry.noteId },
@@ -471,7 +479,9 @@ class ReflowReaderViewModel(
     fun saveEditingAnnotationComment(comment: String) {
         val entry = _uiState.value.editingAnnotation ?: return
         viewModelScope.launch {
-            readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment.trim())
+            if (readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment.trim())) {
+                syncCoordinator?.scheduleWorkSync(workId)
+            }
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 editingAnnotation = _uiState.value.annotations.firstOrNull { it.noteId == entry.noteId },
@@ -493,6 +503,7 @@ class ReflowReaderViewModel(
     fun deleteAnnotationById(noteId: String) {
         viewModelScope.launch {
             readerEngine.deleteAnnotation(workId, noteId)
+            syncCoordinator?.scheduleWorkSync(workId)
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 editingAnnotation = null,
@@ -948,6 +959,7 @@ class ReflowReaderViewModel(
         val sel = _uiState.value.activeSelection ?: return
         viewModelScope.launch {
             readerEngine.saveAnnotation(workId, sel.anchor, colorToken, "")
+            syncCoordinator?.scheduleWorkSync(workId)
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 activeSelection = null,
@@ -972,6 +984,7 @@ class ReflowReaderViewModel(
         val colorToken = AnnotationTokens.encode(_uiState.value.selectedHighlightStyle, "YELLOW")
         viewModelScope.launch {
             readerEngine.saveAnnotation(workId, sel.anchor, colorToken, comment.trim())
+            syncCoordinator?.scheduleWorkSync(workId)
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 activeSelection = null,
@@ -1033,6 +1046,21 @@ class ReflowReaderViewModel(
         _uiState.value = _uiState.value.copy(statusBanner = null)
     }
 
+    fun onExitReader() {
+        if (viewModelScope.isActive) {
+            viewModelScope.launch {
+                withContext(NonCancellable) {
+                    runCatching { readerEngine.flushPendingProgress() }
+                    syncCoordinator?.scheduleWorkSync(workId)
+                    onExitSync?.invoke(workId)
+                }
+            }
+        } else {
+            syncCoordinator?.scheduleWorkSync(workId)
+            onExitSync?.invoke(workId)
+        }
+    }
+
     companion object {
         const val DEFAULT_TYPO_THROTTLE_MS = 60L
         const val SEARCH_DEBOUNCE_MS = 250L
@@ -1045,6 +1073,7 @@ class ReflowReaderViewModel(
             fontManager: FontManager?,
             appPreferences: AppPreferencesPort,
             syncCoordinator: SyncCoordinator? = null,
+            onExitSync: ((WorkId) -> Unit)? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1056,6 +1085,7 @@ class ReflowReaderViewModel(
                     fontManager = fontManager,
                     appPreferences = appPreferences,
                     syncCoordinator = syncCoordinator,
+                    onExitSync = onExitSync,
                 ) as T
         }
     }

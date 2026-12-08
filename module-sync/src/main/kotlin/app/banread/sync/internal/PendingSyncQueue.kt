@@ -192,6 +192,32 @@ internal class PendingSyncQueue(
         }
     }
 
+    fun clearAuthErrors(): Int = synchronized(lock) {
+        val current = readUnlocked()
+        var cleared = 0
+        val next = current.map { op ->
+            if (op.lastErrorKind == PendingSyncErrorKind.AUTH_ERROR) {
+                cleared++
+                when (op) {
+                    is PendingSyncOp.ReconcileWork -> op.copy(
+                        lastErrorKind = PendingSyncErrorKind.NONE,
+                        lastErrorMessage = null,
+                    )
+                    is PendingSyncOp.PullStudyPack -> op.copy(
+                        lastErrorKind = PendingSyncErrorKind.NONE,
+                        lastErrorMessage = null,
+                    )
+                }
+            } else {
+                op
+            }
+        }
+        if (cleared > 0) {
+            writeUnlocked(next)
+        }
+        cleared
+    }
+
     fun clear() = synchronized(lock) {
         writeUnlocked(emptyList())
     }

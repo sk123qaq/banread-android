@@ -432,6 +432,11 @@ private fun BanReadAppRoot(
             return
         }
         if (route == BanReadRoute.Bookshelf) {
+            when (val top = backStack.lastOrNull()) {
+                is BanReadRoute.ReflowReader -> container.scheduleExitSync(top.workId)
+                is BanReadRoute.PdfReader -> container.scheduleExitSync(top.workId)
+                else -> Unit
+            }
             backStack.clear()
             backStack.add(BanReadRoute.Bookshelf)
             navigationDedupe.reset()
@@ -442,7 +447,12 @@ private fun BanReadAppRoot(
 
     fun popBack() {
         if (backStack.size > 1) {
-            backStack.removeAt(backStack.lastIndex)
+            val popped = backStack.removeAt(backStack.lastIndex)
+            when (popped) {
+                is BanReadRoute.ReflowReader -> container.scheduleExitSync(popped.workId)
+                is BanReadRoute.PdfReader -> container.scheduleExitSync(popped.workId)
+                else -> Unit
+            }
             navigationDedupe.reset()
         }
     }
@@ -722,6 +732,7 @@ private fun BanReadAppRoot(
                 viewModel = readerVm,
                 foliateWebAdapter = container.foliateWebAdapter,
                 onBackToDetail = {
+                    readerVm.onExitReader()
                     companionVm?.setDetent(CompanionDetent.CLOSED)
                     popBack()
                 },
@@ -849,7 +860,10 @@ private fun BanReadAppRoot(
 
             PdfReaderScreen(
                 viewModel = pdfVm,
-                onBack = { popBack() },
+                onBack = {
+                    pdfVm.onExitReader()
+                    popBack()
+                },
                 onSwitchedToReflow = {
                     backStack[backStack.lastIndex] = BanReadRoute.ReflowReader(route.workId, forceReopen = true)
                 },

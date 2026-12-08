@@ -5,6 +5,7 @@ import app.banread.model.BookRendererPort
 import app.banread.model.DeviceId
 import app.banread.model.LibraryVault
 import app.banread.model.ReaderEngine
+import app.banread.model.WorkId
 import app.banread.reader.internal.DefaultReaderEngine
 import app.banread.reader.internal.ReaderDatabase
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,7 @@ object ReaderEngineFactory {
         deviceId: DeviceId = DeviceId("local-android"),
         allowInMemory: Boolean = false,
         fontManager: FontManager? = null,
+        onLocalWorkStatePersisted: (WorkId) -> Unit = {},
     ): ReaderEngine = create(
         context = context,
         filesRoot = filesRoot,
@@ -50,6 +52,7 @@ object ReaderEngineFactory {
         deviceId = deviceId,
         allowInMemory = allowInMemory,
         fontManager = fontManager,
+        onLocalWorkStatePersisted = onLocalWorkStatePersisted,
     )
 
     fun create(
@@ -61,6 +64,7 @@ object ReaderEngineFactory {
         deviceId: DeviceId = DeviceId("local-android"),
         allowInMemory: Boolean = false,
         fontManager: FontManager? = null,
+        onLocalWorkStatePersisted: (WorkId) -> Unit = {},
     ): ReaderEngine {
         val appContext = context.applicationContext ?: context
         val db = fontManager?.db ?: ReaderDatabase.getOrBuild(appContext, allowInMemory = allowInMemory)
@@ -76,6 +80,7 @@ object ReaderEngineFactory {
             ioDispatcher = ioDispatcher,
             collectorDispatcher = collectorDispatcher,
             ownsDatabase = allowInMemory && fontManager == null,
+            onLocalWorkStatePersisted = onLocalWorkStatePersisted,
         )
     }
 }

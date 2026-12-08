@@ -642,6 +642,7 @@ interface SyncCoordinator {
         queryText: String,
         sourcePassage: String?,
     ): Result<List<CrossBookHit>>
+    fun scheduleWorkSync(workId: WorkId) {}
     suspend fun purgeWorkSyncState(workId: WorkId) {}
 }
 

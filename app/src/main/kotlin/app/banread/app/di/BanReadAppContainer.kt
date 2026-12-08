@@ -130,6 +130,7 @@ class BanReadAppContainer(context: Context) : Closeable {
             deviceId = deviceId,
             allowInMemory = false,
             fontManager = fontManager,
+            onLocalWorkStatePersisted = { workId -> syncCoordinator.scheduleWorkSync(workId) },
         ).also {
             readerEngineInitialized.set(true)
         }
@@ -226,6 +227,13 @@ class BanReadAppContainer(context: Context) : Closeable {
     suspend fun flushPendingProgressIfInitialized() {
         if (readerEngineInitialized.get()) {
             runCatching { readerEngine.flushPendingProgress() }
+        }
+    }
+
+    fun scheduleExitSync(workId: WorkId) {
+        warmupScope.launch {
+            runCatching { readerEngine.flushPendingProgress() }
+            runCatching { syncCoordinator.scheduleWorkSync(workId) }
         }
     }
 
