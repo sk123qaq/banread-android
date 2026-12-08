@@ -24,6 +24,7 @@ import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.RemoteCursorBanner
 import app.banread.model.SyncCoordinator
+import app.banread.sync.DefaultSyncCoordinator
 import app.banread.model.TypographyProfile
 import app.banread.model.WorkId
 import app.banread.model.WorkOutline
@@ -36,11 +37,14 @@ import app.banread.reader.TextSelectionEvent
 import app.banread.app.ui.common.userFacingErrorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ReaderLoadState {
     LOADING,
@@ -112,6 +116,7 @@ class ReflowReaderViewModel(
     private val appPreferences: AppPreferencesPort,
     private val syncCoordinator: SyncCoordinator? = null,
     private val typoThrottleMs: Long = DEFAULT_TYPO_THROTTLE_MS,
+    private val onExitSync: ((WorkId) -> Unit)? = null,
 ) : ViewModel() {
 
     private var cachedOutline: WorkOutline? = null
@@ -1033,6 +1038,31 @@ class ReflowReaderViewModel(
         _uiState.value = _uiState.value.copy(statusBanner = null)
     }
 
+    fun onExitReader() {
+        if (viewModelScope.isActive) {
+            viewModelScope.launch {
+                withContext(NonCancellable) {
+                    val seqBefore = (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId)
+                    runCatching { readerEngine.flushPendingProgress() }
+                    val alreadyScheduledByFlush = seqBefore != null &&
+                        (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId) != seqBefore
+                    dispatchExitSync(alreadyScheduledByFlush)
+                }
+            }
+        } else {
+            dispatchExitSync(alreadyScheduledByFlush = false)
+        }
+    }
+
+    private fun dispatchExitSync(alreadyScheduledByFlush: Boolean) {
+        if (alreadyScheduledByFlush) return
+        if (onExitSync != null) {
+            onExitSync.invoke(workId)
+        } else {
+            syncCoordinator?.scheduleWorkSync(workId)
+        }
+    }
+
     companion object {
         const val DEFAULT_TYPO_THROTTLE_MS = 60L
         const val SEARCH_DEBOUNCE_MS = 250L
@@ -1045,6 +1075,7 @@ class ReflowReaderViewModel(
             fontManager: FontManager?,
             appPreferences: AppPreferencesPort,
             syncCoordinator: SyncCoordinator? = null,
+            onExitSync: ((WorkId) -> Unit)? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -1056,6 +1087,7 @@ class ReflowReaderViewModel(
                     fontManager = fontManager,
                     appPreferences = appPreferences,
                     syncCoordinator = syncCoordinator,
+                    onExitSync = onExitSync,
                 ) as T
         }
     }

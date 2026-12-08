@@ -42,7 +42,7 @@ internal class WorkManagerSyncScheduler(
         runCatching {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 UNIQUE_WORK_NAME,
-                ExistingWorkPolicy.KEEP,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request,
             )
         }
@@ -65,7 +65,16 @@ internal class SyncPendingWorker(
     override suspend fun doWork(): Result {
         val coordinator = SyncCoordinatorRuntimeRegistry.resolve(applicationContext)
             ?: return Result.success()
-        val allDrained = coordinator.flushPendingQueue()
-        return if (allDrained) Result.success() else Result.retry()
+        val outcome = coordinator.flushPendingQueueDetailed(includeAuthBlocked = false)
+        return when {
+            outcome.allDrained -> Result.success()
+            !outcome.hasRetryableFailures -> Result.failure()
+            runAttemptCount >= MAX_RETRY_ATTEMPTS -> Result.failure()
+            else -> Result.retry()
+        }
+    }
+
+    companion object {
+        internal const val MAX_RETRY_ATTEMPTS = 5
     }
 }

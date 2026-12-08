@@ -37,7 +37,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class BanReadAppContainer(context: Context) : Closeable {
     private val appContext: Context = context.applicationContext ?: context
@@ -48,11 +50,11 @@ class BanReadAppContainer(context: Context) : Closeable {
     private val fontManagerInitialized = AtomicBoolean(false)
     private val foliateAdapterInitialized = AtomicBoolean(false)
     private val pdfiumAdapterInitialized = AtomicBoolean(false)
-    private val reflowEngineInitialized = AtomicBoolean(false)
-    private val pdfEngineInitialized = AtomicBoolean(false)
+    private val readerEngineInitialized = AtomicBoolean(false)
     private val companionEngineInitialized = AtomicBoolean(false)
     private val shareCoordinatorInitialized = AtomicBoolean(false)
     private val webViewVizHostInitialized = AtomicBoolean(false)
+    private val persistedWorkSeq = ConcurrentHashMap<String, AtomicLong>()
 
     val filesRoot: File by lazy {
         File(appContext.filesDir, "banread").apply { mkdirs() }
@@ -121,31 +123,22 @@ class BanReadAppContainer(context: Context) : Closeable {
         PdfiumSurfaceController(pdfiumPageAdapter)
     }
 
-    val reflowReaderEngine: ReaderEngine by lazy {
+    val readerEngine: ReaderEngine by lazy {
         ReaderEngineFactory.create(
             context = appContext,
             filesRoot = filesRoot,
             libraryVault = libraryVault,
-            rendererPort = foliateWebAdapter,
+            reflowRendererPort = foliateWebAdapter,
+            pdfRendererPort = pdfiumPageAdapter,
             deviceId = deviceId,
             allowInMemory = false,
             fontManager = fontManager,
+            onLocalWorkStatePersisted = { workId ->
+                persistedWorkSeq.computeIfAbsent(workId.raw) { AtomicLong(0L) }.incrementAndGet()
+                syncCoordinator.scheduleWorkSync(workId)
+            },
         ).also {
-            reflowEngineInitialized.set(true)
-        }
-    }
-
-    val pdfReaderEngine: ReaderEngine by lazy {
-        ReaderEngineFactory.create(
-            context = appContext,
-            filesRoot = filesRoot,
-            libraryVault = libraryVault,
-            rendererPort = pdfiumPageAdapter,
-            deviceId = deviceId,
-            allowInMemory = false,
-            fontManager = fontManager,
-        ).also {
-            pdfEngineInitialized.set(true)
+            readerEngineInitialized.set(true)
         }
     }
 
@@ -161,7 +154,7 @@ class BanReadAppContainer(context: Context) : Closeable {
             context = appContext,
             filesRoot = filesRoot,
             libraryVault = libraryVault,
-            readerEngine = reflowReaderEngine,
+            readerEngine = readerEngine,
             companionEngineProvider = { companionEngine },
             secretVault = secretVault,
             deviceId = deviceId,
@@ -191,7 +184,7 @@ class BanReadAppContainer(context: Context) : Closeable {
             context = appContext,
             filesRoot = filesRoot,
             libraryVault = libraryVault,
-            readerEngine = reflowReaderEngine,
+            readerEngine = readerEngine,
             companionEngine = companionEngine,
             secretVault = secretVault,
             deviceId = deviceId,
@@ -221,10 +214,7 @@ class BanReadAppContainer(context: Context) : Closeable {
     }
 
     suspend fun purgeDeletedWorkState(workId: WorkId) {
-        runCatching { reflowReaderEngine.deleteWorkState(workId) }
-        if (pdfEngineInitialized.get()) {
-            runCatching { pdfReaderEngine.deleteWorkState(workId) }
-        }
+        runCatching { readerEngine.deleteWorkState(workId) }
         runCatching { companionEngine.deleteWorkData(workId) }
         runCatching { syncCoordinator.purgeWorkSyncState(workId) }
     }
@@ -241,11 +231,19 @@ class BanReadAppContainer(context: Context) : Closeable {
     }
 
     suspend fun flushPendingProgressIfInitialized() {
-        if (reflowEngineInitialized.get()) {
-            runCatching { reflowReaderEngine.flushPendingProgress() }
+        if (readerEngineInitialized.get()) {
+            runCatching { readerEngine.flushPendingProgress() }
         }
-        if (pdfEngineInitialized.get()) {
-            runCatching { pdfReaderEngine.flushPendingProgress() }
+    }
+
+    fun scheduleExitSync(workId: WorkId) {
+        warmupScope.launch {
+            val counter = persistedWorkSeq.computeIfAbsent(workId.raw) { AtomicLong(0L) }
+            val seqBefore = counter.get()
+            runCatching { readerEngine.flushPendingProgress() }
+            if (counter.get() == seqBefore) {
+                runCatching { syncCoordinator.scheduleWorkSync(workId) }
+            }
         }
     }
 
@@ -264,8 +262,7 @@ class BanReadAppContainer(context: Context) : Closeable {
         if (webViewVizHostInitialized.get()) runCatching { webViewVizHost.release() }
         if (foliateAdapterInitialized.get()) runCatching { foliateWebAdapter.destroyPooledWebView() }
         if (pdfiumAdapterInitialized.get()) runCatching { pdfiumPageAdapter.close() }
-        if (reflowEngineInitialized.get()) runCatching { (reflowReaderEngine as? Closeable)?.close() }
-        if (pdfEngineInitialized.get()) runCatching { (pdfReaderEngine as? Closeable)?.close() }
+        if (readerEngineInitialized.get()) runCatching { (readerEngine as? Closeable)?.close() }
         if (fontManagerInitialized.get()) runCatching { fontManager.close() }
         if (companionEngineInitialized.get()) runCatching { (companionEngine as? Closeable)?.close() }
         if (libraryVaultInitialized.get()) runCatching { (libraryVault as? Closeable)?.close() }

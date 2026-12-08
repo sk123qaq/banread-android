@@ -56,6 +56,7 @@ class FoliateReflowSurfaceController(
 
 interface PdfSurfaceController {
     val viewportState: StateFlow<PdfViewportState>
+    val overlayRevision: StateFlow<Long>
     fun setZoomAndPan(scale: Float, panX: Float, panY: Float)
     fun setAutoCrop(enabled: Boolean)
     fun setInvertColors(enabled: Boolean)
@@ -70,6 +71,7 @@ class PdfiumSurfaceController(
     private val adapter: PdfiumPageAdapter,
 ) : PdfSurfaceController {
     override val viewportState: StateFlow<PdfViewportState> = adapter.viewportState
+    override val overlayRevision: StateFlow<Long> = adapter.overlayRevision
     override fun setZoomAndPan(scale: Float, panX: Float, panY: Float) =
         adapter.setZoomAndPan(scale, panX, panY)
     override fun setAutoCrop(enabled: Boolean) = adapter.setAutoCrop(enabled)

@@ -121,4 +121,29 @@ class PdfiumPageAdapterTest {
             adapter.close()
         }
     }
+
+    @Test
+    fun `renderDecorations updates overlaysByPage and increments overlayRevision`() = runBlocking {
+        val adapter = PdfiumPageAdapter()
+        assertEquals(0L, adapter.overlayRevision.value)
+
+        val entry = app.banread.model.NoteLogEntry(
+            noteId = "pdf_overlay_1",
+            workId = app.banread.model.WorkId("W1"),
+            deviceId = app.banread.model.DeviceId("dev1"),
+            anchor = ReadingAnchor.PdfPage(ChapterOrdinal(2), pageIndex = 1, normalizedBoxes = listOf(NormalizedRect(0.1f, 0.2f, 0.5f, 0.4f))),
+            colorToken = "YELLOW",
+            comment = "PDF 高亮",
+            updatedAtEpochMs = 1_000L,
+        )
+        adapter.renderDecorations(listOf(entry))
+
+        assertEquals(1L, adapter.overlayRevision.value)
+        assertEquals(1, adapter.annotationsForPage(1).size)
+        assertEquals("PDF 高亮", adapter.annotationsForPage(1).single().comment)
+
+        adapter.renderDecorations(emptyList())
+        assertEquals(2L, adapter.overlayRevision.value)
+        assertTrue(adapter.annotationsForPage(1).isEmpty())
+    }
 }

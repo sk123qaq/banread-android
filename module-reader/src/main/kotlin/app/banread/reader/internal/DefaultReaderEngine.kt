@@ -24,6 +24,7 @@ import app.banread.model.WorkId
 import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.PaginationMode
 import app.banread.reader.RegisteredFont
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -51,14 +52,41 @@ import java.util.UUID
 internal class DefaultReaderEngine(
     private val filesRoot: File,
     private val libraryVault: LibraryVault,
-    private val rendererPort: BookRendererPort,
+    private val reflowRendererPort: BookRendererPort,
+    private val pdfRendererPort: BookRendererPort,
     private val db: ReaderDatabase,
     private val deviceId: DeviceId,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     collectorDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val ownsDatabase: Boolean = false,
     private val progressDebounceMs: Long = DEFAULT_PROGRESS_DEBOUNCE_MS,
+    private val onLocalWorkStatePersisted: (WorkId) -> Unit = {},
 ) : ReaderEngine, Closeable {
+
+    constructor(
+        filesRoot: File,
+        libraryVault: LibraryVault,
+        rendererPort: BookRendererPort,
+        db: ReaderDatabase,
+        deviceId: DeviceId,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        collectorDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+        ownsDatabase: Boolean = false,
+        progressDebounceMs: Long = DEFAULT_PROGRESS_DEBOUNCE_MS,
+        onLocalWorkStatePersisted: (WorkId) -> Unit = {},
+    ) : this(
+        filesRoot = filesRoot,
+        libraryVault = libraryVault,
+        reflowRendererPort = rendererPort,
+        pdfRendererPort = rendererPort,
+        db = db,
+        deviceId = deviceId,
+        ioDispatcher = ioDispatcher,
+        collectorDispatcher = collectorDispatcher,
+        ownsDatabase = ownsDatabase,
+        progressDebounceMs = progressDebounceMs,
+        onLocalWorkStatePersisted = onLocalWorkStatePersisted,
+    )
 
     private val dao = db.readerDao()
     private val mutex = Mutex()
@@ -112,73 +140,79 @@ internal class DefaultReaderEngine(
             )
         }
 
-        return mutex.withLock {
-            flushPendingProgressInternal()
-            cachedFonts = null
-            val saved = withContext(ioDispatcher) { dao.findProgress(workId.raw) }
-            val resolvedInitial: ReadingAnchor
+        var flushedWorks: List<WorkId> = emptyList()
+        return try {
+            mutex.withLock {
+                flushedWorks = flushPendingProgressInternal()
+                cachedFonts = null
+                val saved = withContext(ioDispatcher) { dao.findProgress(workId.raw) }
+                val resolvedInitial: ReadingAnchor
 
-            if (saved != null) {
-                val savedCursor = decodeAnchor(saved.cursorJson)
-                val savedMode = runCatching { ReadingSurfaceMode.valueOf(saved.surfaceMode) }
-                    .getOrDefault(effectiveMode)
-                val allOrdinals = (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
-                    .map { it.ordinal }
-                    .toSet()
-                val firstChapterOrd = outline.bodyChapters.firstOrNull()?.ordinal
-                    ?: (outline.frontBackChapters + outline.notesChapters)
-                        .minByOrNull { it.ordinal }?.ordinal
-                    ?: ChapterOrdinal(1)
-                val cursorOrdValid = allOrdinals.isEmpty() || savedCursor.ordinal in allOrdinals
-                resolvedInitial = if (savedMode == effectiveMode && cursorOrdValid) {
-                    savedCursor
+                if (saved != null) {
+                    val savedCursor = decodeAnchor(saved.cursorJson)
+                    val savedMode = runCatching { ReadingSurfaceMode.valueOf(saved.surfaceMode) }
+                        .getOrDefault(effectiveMode)
+                    val allOrdinals = (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
+                        .map { it.ordinal }
+                        .toSet()
+                    val firstChapterOrd = outline.bodyChapters.firstOrNull()?.ordinal
+                        ?: (outline.frontBackChapters + outline.notesChapters)
+                            .minByOrNull { it.ordinal }?.ordinal
+                        ?: ChapterOrdinal(1)
+                    val cursorOrdValid = allOrdinals.isEmpty() || savedCursor.ordinal in allOrdinals
+                    resolvedInitial = if (savedMode == effectiveMode && cursorOrdValid) {
+                        savedCursor
+                    } else {
+                        val targetOrd = if (cursorOrdValid) savedCursor.ordinal else firstChapterOrd
+                        adaptAnchorForMode(workId, targetOrd, effectiveMode)
+                    }
                 } else {
-                    val targetOrd = if (cursorOrdValid) savedCursor.ordinal else firstChapterOrd
-                    adaptAnchorForMode(workId, targetOrd, effectiveMode)
+                    val firstChapterOrd = outline.bodyChapters.firstOrNull()?.ordinal
+                        ?: (outline.frontBackChapters + outline.notesChapters)
+                            .minByOrNull { it.ordinal }?.ordinal
+                        ?: ChapterOrdinal(1)
+                    resolvedInitial = adaptAnchorForMode(workId, firstChapterOrd, effectiveMode)
                 }
-            } else {
-                val firstChapterOrd = outline.bodyChapters.firstOrNull()?.ordinal
-                    ?: (outline.frontBackChapters + outline.notesChapters)
-                        .minByOrNull { it.ordinal }?.ordinal
-                    ?: ChapterOrdinal(1)
-                resolvedInitial = adaptAnchorForMode(workId, firstChapterOrd, effectiveMode)
-            }
 
-            val existingNotes = withContext(ioDispatcher) {
-                dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
-            }
-            val assetRoot = assetRootForMode(workId, effectiveMode, availability)
-
-            // Load before mutating _activeState or replacing locationCollectorJob so cancellation/failure leaves no torn state.
-            rendererPort.load(assetRoot, resolvedInitial)
-            if (saved == null) {
-                withContext(ioDispatcher) {
-                    dao.upsertProgress(
-                        ReadingProgressEntity(
-                            workId = workId.raw,
-                            surfaceMode = effectiveMode.name,
-                            cursorJson = encodeAnchor(resolvedInitial),
-                            updatedAtMs = System.currentTimeMillis(),
-                        ),
-                    )
+                val existingNotes = withContext(ioDispatcher) {
+                    dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
                 }
-            }
-            _activeState.value = ReaderSessionState(
-                workId = workId,
-                mode = effectiveMode,
-                currentCursor = resolvedInitial,
-            )
-            startCollectingLocationEvents(workId)
-            pushStylesToRendererLocked()
-            if (existingNotes.isNotEmpty()) {
-                rendererPort.renderDecorations(existingNotes.filterNotBookmarks())
-            }
+                val assetRoot = assetRootForMode(workId, effectiveMode, availability)
+                val targetRenderer = rendererFor(effectiveMode)
 
-            ReaderSessionHandle(
-                workId = workId,
-                mode = effectiveMode,
-                initialAnchor = resolvedInitial,
-            )
+                // Load before mutating _activeState or replacing locationCollectorJob so cancellation/failure leaves no torn state.
+                targetRenderer.load(assetRoot, resolvedInitial)
+                if (saved == null) {
+                    withContext(ioDispatcher) {
+                        dao.upsertProgress(
+                            ReadingProgressEntity(
+                                workId = workId.raw,
+                                surfaceMode = effectiveMode.name,
+                                cursorJson = encodeAnchor(resolvedInitial),
+                                updatedAtMs = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                }
+                _activeState.value = ReaderSessionState(
+                    workId = workId,
+                    mode = effectiveMode,
+                    currentCursor = resolvedInitial,
+                )
+                startCollectingLocationEvents(workId, effectiveMode, targetRenderer)
+                pushStylesToRendererLocked(effectiveMode)
+                if (existingNotes.isNotEmpty()) {
+                    targetRenderer.renderDecorations(existingNotes.filterNotBookmarks())
+                }
+
+                ReaderSessionHandle(
+                    workId = workId,
+                    mode = effectiveMode,
+                    initialAnchor = resolvedInitial,
+                )
+            }
+        } finally {
+            flushedWorks.forEach(::notifyLocalWorkStatePersisted)
         }
     }
 
@@ -214,14 +248,16 @@ internal class DefaultReaderEngine(
             val newAnchor = adaptAnchorForMode(workId, currentOrd, targetMode)
             if (isActive) {
                 val assetRoot = assetRootForMode(workId, targetMode, availability)
+                val targetRenderer = rendererFor(targetMode)
                 val activeNotes = withContext(ioDispatcher) {
                     dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
                 }
-                rendererPort.load(assetRoot, newAnchor)
+                targetRenderer.load(assetRoot, newAnchor)
                 _activeState.value = _activeState.value.copy(
                     mode = targetMode,
                     currentCursor = newAnchor,
                 )
+                startCollectingLocationEvents(workId, targetMode, targetRenderer)
                 withContext(ioDispatcher) {
                     dao.upsertProgress(
                         ReadingProgressEntity(
@@ -232,9 +268,9 @@ internal class DefaultReaderEngine(
                         ),
                     )
                 }
-                pushStylesToRendererLocked()
+                pushStylesToRendererLocked(targetMode)
                 if (activeNotes.isNotEmpty()) {
-                    rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+                    targetRenderer.renderDecorations(activeNotes.filterNotBookmarks())
                 }
             } else {
                 withContext(ioDispatcher) {
@@ -254,13 +290,15 @@ internal class DefaultReaderEngine(
 
     override suspend fun goTo(anchor: ReadingAnchor, highlightPulseMs: Long) {
         mutex.withLock {
-            val activeWorkId = _activeState.value.workId ?: return@withLock
-            if (highlightPulseMs > 0L && rendererPort is app.banread.reader.FoliateWebAdapter) {
-                rendererPort.navigateWithPulse(anchor, highlightPulseMs)
+            val current = _activeState.value
+            val activeWorkId = current.workId ?: return@withLock
+            val targetRenderer = rendererFor(current.mode)
+            if (highlightPulseMs > 0L && targetRenderer is FoliateWebAdapter) {
+                targetRenderer.navigateWithPulse(anchor, highlightPulseMs)
             } else {
-                rendererPort.navigate(anchor)
+                targetRenderer.navigate(anchor)
             }
-            applyCursorObservationLocked(activeWorkId, anchor)
+            applyCursorObservationLocked(activeWorkId, current.mode, anchor)
         }
     }
 
@@ -268,7 +306,7 @@ internal class DefaultReaderEngine(
         mutex.withLock {
             if (hasPushedInitialStyles && currentTypography == profile) return@withLock
             currentTypography = profile
-            pushStylesToRendererLocked()
+            pushStylesToRendererLocked(_activeState.value.mode)
         }
     }
 
@@ -276,7 +314,7 @@ internal class DefaultReaderEngine(
         mutex.withLock {
             if (hasPushedInitialStyles && currentTheme == theme) return@withLock
             currentTheme = theme
-            pushStylesToRendererLocked()
+            pushStylesToRendererLocked(_activeState.value.mode)
         }
     }
 
@@ -295,7 +333,7 @@ internal class DefaultReaderEngine(
             currentTheme = theme
             currentTypography = profile
             currentPaginationMode = effectiveMode
-            pushStylesToRendererLocked()
+            pushStylesToRendererLocked(_activeState.value.mode)
         }
     }
 
@@ -304,12 +342,15 @@ internal class DefaultReaderEngine(
             val normalized = if (fontScale.isFinite()) fontScale.coerceIn(0.8f, 2.0f) else 1f
             if (kotlin.math.abs(normalized - currentSystemFontScale) <= 0.005f) return@withLock
             currentSystemFontScale = normalized
-            if (hasPushedInitialStyles) pushStylesToRendererLocked()
+            if (hasPushedInitialStyles && _activeState.value.mode == ReadingSurfaceMode.REFLOWABLE) {
+                pushStylesToRendererLocked(ReadingSurfaceMode.REFLOWABLE)
+            }
         }
     }
 
     override suspend fun flushPendingProgress() {
-        flushPendingProgressInternal()
+        val flushed = flushPendingProgressInternal()
+        flushed.forEach(::notifyLocalWorkStatePersisted)
     }
 
     override suspend fun invalidateFontCache() {
@@ -340,10 +381,12 @@ internal class DefaultReaderEngine(
                 dao.upsertAnnotation(entity)
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
-            if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(loaded.filterNotBookmarks())
+            val current = _activeState.value
+            if (current.workId == workId) {
+                rendererFor(current.mode).renderDecorations(loaded.filterNotBookmarks())
             }
         }
+        notifyLocalWorkStatePersisted(workId)
     }
 
     override suspend fun snapshotProgress(workId: WorkId): DeviceProgressShard? = mutex.withLock {
@@ -409,7 +452,7 @@ internal class DefaultReaderEngine(
         val current = _activeState.value
         if (current.workId == workId) {
             _activeState.value = current.copy(currentCursor = remoteProgress.cursor)
-            rendererPort.navigate(remoteProgress.cursor)
+            rendererFor(current.mode).navigate(remoteProgress.cursor)
         }
         true
     }
@@ -494,14 +537,16 @@ internal class DefaultReaderEngine(
                 }
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
-            if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+            val current = _activeState.value
+            if (current.workId == workId) {
+                rendererFor(current.mode).renderDecorations(activeNotes.filterNotBookmarks())
             }
             activeNotes.size
         }
     }
 
     override suspend fun deleteAnnotation(workId: WorkId, noteId: String) {
+        var deleted = false
         mutex.withLock {
             val now = System.currentTimeMillis()
             val activeNotes = withContext(ioDispatcher) {
@@ -514,12 +559,17 @@ internal class DefaultReaderEngine(
                             deletedAtMs = now,
                         ),
                     )
+                    deleted = true
                 }
                 dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
             }
-            if (_activeState.value.workId == workId) {
-                rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+            val current = _activeState.value
+            if (current.workId == workId) {
+                rendererFor(current.mode).renderDecorations(activeNotes.filterNotBookmarks())
             }
+        }
+        if (deleted) {
+            notifyLocalWorkStatePersisted(workId)
         }
     }
 
@@ -528,35 +578,43 @@ internal class DefaultReaderEngine(
         noteId: String,
         colorToken: String,
         comment: String,
-    ): Boolean = mutex.withLock {
-        val now = System.currentTimeMillis()
-        val activeNotes = withContext(ioDispatcher) {
-            val existing = dao.findAnnotation(workId.raw, noteId)
-            if (existing == null || existing.deletedAtMs != null) {
-                null
-            } else {
-                dao.upsertAnnotation(
-                    existing.copy(
-                        deviceId = deviceId.raw,
-                        colorToken = colorToken,
-                        comment = comment,
-                        updatedAtMs = maxOf(now, existing.updatedAtMs + 1L),
-                    ),
-                )
-                dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
+    ): Boolean {
+        val updated = mutex.withLock {
+            val now = System.currentTimeMillis()
+            val activeNotes = withContext(ioDispatcher) {
+                val existing = dao.findAnnotation(workId.raw, noteId)
+                if (existing == null || existing.deletedAtMs != null) {
+                    null
+                } else {
+                    dao.upsertAnnotation(
+                        existing.copy(
+                            deviceId = deviceId.raw,
+                            colorToken = colorToken,
+                            comment = comment,
+                            updatedAtMs = maxOf(now, existing.updatedAtMs + 1L),
+                        ),
+                    )
+                    dao.getActiveAnnotations(workId.raw).map { it.toDomain() }
+                }
+            } ?: return@withLock false
+            val current = _activeState.value
+            if (current.workId == workId) {
+                rendererFor(current.mode).renderDecorations(activeNotes.filterNotBookmarks())
             }
-        } ?: return@withLock false
-        if (_activeState.value.workId == workId) {
-            rendererPort.renderDecorations(activeNotes.filterNotBookmarks())
+            true
         }
-        true
+        if (updated) {
+            notifyLocalWorkStatePersisted(workId)
+        }
+        return updated
     }
 
     override suspend fun searchInBook(workId: WorkId, query: String, limit: Int): List<BookSearchHit> {
         val needle = query.trim()
         if (needle.isEmpty() || limit <= 0) return emptyList()
-        val renderer = rendererPort
-        if (renderer is FoliateWebAdapter && _activeState.value.workId == workId) {
+        val active = _activeState.value
+        val renderer = rendererFor(active.mode)
+        if (renderer is FoliateWebAdapter && active.workId == workId) {
             val foliateHits = renderer.searchInBook(needle, limit)
             if (!foliateHits.isNullOrEmpty()) {
                 val titles = runCatching { libraryVault.getWorkOutline(workId) }.getOrNull()
@@ -644,29 +702,46 @@ internal class DefaultReaderEngine(
         }
     }
 
-    private fun startCollectingLocationEvents(workId: WorkId) {
+    private fun rendererFor(mode: ReadingSurfaceMode): BookRendererPort = when (mode) {
+        ReadingSurfaceMode.PDF_FIXED -> pdfRendererPort
+        ReadingSurfaceMode.REFLOWABLE -> reflowRendererPort
+    }
+
+    private fun startCollectingLocationEvents(
+        workId: WorkId,
+        mode: ReadingSurfaceMode,
+        renderer: BookRendererPort,
+    ) {
         locationCollectorJob?.cancel()
         locationCollectorJob = engineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            rendererPort.locationEvents.collect { observedAnchor ->
-                applyCursorObservation(workId, observedAnchor)
+            renderer.locationEvents.collect { observedAnchor ->
+                applyCursorObservation(workId, mode, observedAnchor)
             }
         }
     }
 
-    private suspend fun applyCursorObservation(workId: WorkId, anchor: ReadingAnchor) {
+    private suspend fun applyCursorObservation(
+        workId: WorkId,
+        mode: ReadingSurfaceMode,
+        anchor: ReadingAnchor,
+    ) {
         mutex.withLock {
-            applyCursorObservationLocked(workId, anchor)
+            applyCursorObservationLocked(workId, mode, anchor)
         }
     }
 
-    private fun applyCursorObservationLocked(workId: WorkId, anchor: ReadingAnchor) {
+    private fun applyCursorObservationLocked(
+        workId: WorkId,
+        mode: ReadingSurfaceMode,
+        anchor: ReadingAnchor,
+    ) {
         val current = _activeState.value
-        if (current.workId != workId) return
+        if (current.workId != workId || current.mode != mode) return
 
         _activeState.value = current.copy(
             currentCursor = anchor,
         )
-        scheduleDebouncedProgressPersist(workId, current.mode, anchor)
+        scheduleDebouncedProgressPersist(workId, mode, anchor)
     }
 
     private fun scheduleDebouncedProgressPersist(
@@ -691,13 +766,16 @@ internal class DefaultReaderEngine(
                 if (progressDebounceMs > 0L) {
                     delay(progressDebounceMs)
                 }
-                flushWorkProgress(workIdRaw)
+                val flushedWork = flushWorkProgress(workIdRaw)
+                if (flushedWork != null) {
+                    notifyLocalWorkStatePersisted(flushedWork)
+                }
             }
         }
         prevJob?.cancel()
     }
 
-    private suspend fun flushPendingProgressInternal() {
+    private suspend fun flushPendingProgressInternal(): List<WorkId> {
         val workIdsToFlush: List<String>
         val jobsToCancel: List<Job>
         synchronized(pendingProgressLock) {
@@ -706,16 +784,18 @@ internal class DefaultReaderEngine(
             pendingDebounceJobs.clear()
         }
         jobsToCancel.forEach { it.cancel() }
+        val flushed = mutableListOf<WorkId>()
         for (workIdRaw in workIdsToFlush) {
-            flushWorkProgress(workIdRaw)
+            flushWorkProgress(workIdRaw)?.let { flushed += it }
         }
+        return flushed
     }
 
-    private suspend fun flushWorkProgress(workIdRaw: String) {
+    private suspend fun flushWorkProgress(workIdRaw: String): WorkId? =
         ioWriteMutex.withLock {
             val snapshot = synchronized(pendingProgressLock) {
                 pendingProgressByWork[workIdRaw]
-            } ?: return@withLock
+            } ?: return@withLock null
 
             val cursorJson = encodeAnchor(snapshot.anchor)
             withContext(ioDispatcher) {
@@ -735,6 +815,15 @@ internal class DefaultReaderEngine(
                     pendingProgressByWork.remove(workIdRaw)
                 }
             }
+            snapshot.workId
+        }
+
+    private fun notifyLocalWorkStatePersisted(workId: WorkId) {
+        try {
+            onLocalWorkStatePersisted(workId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
         }
     }
 
@@ -761,7 +850,7 @@ internal class DefaultReaderEngine(
         return loaded
     }
 
-    private suspend fun pushStylesToRendererLocked() {
+    private suspend fun pushStylesToRendererLocked(mode: ReadingSurfaceMode) {
         val registeredFonts = loadRegisteredFontsCached()
         val css = ReaderCssGenerator.generate(
             typography = currentTypography,
@@ -770,27 +859,30 @@ internal class DefaultReaderEngine(
             registeredFonts = registeredFonts,
             systemFontScale = currentSystemFontScale,
         )
-        if (rendererPort is app.banread.reader.FoliateWebAdapter) {
-            rendererPort.setThemeContext(currentTheme)
-            rendererPort.setHorizontalMarginDp(currentTypography.horizontalMarginDp)
-            currentPaginationMode?.let { rendererPort.setPaginationModeContext(it) }
+        val targetRenderer = rendererFor(mode)
+        if (targetRenderer is FoliateWebAdapter) {
+            targetRenderer.setThemeContext(currentTheme)
+            targetRenderer.setHorizontalMarginDp(currentTypography.horizontalMarginDp)
+            currentPaginationMode?.let { targetRenderer.setPaginationModeContext(it) }
         }
         hasPushedInitialStyles = true
-        rendererPort.updateStyles(css)
+        targetRenderer.updateStyles(css)
     }
 
     override fun close() {
         locationCollectorJob?.cancel()
+        locationCollectorJob = null
         val remaining = synchronized(pendingProgressLock) {
             pendingDebounceJobs.values.forEach { it.cancel() }
             pendingDebounceJobs.clear()
             pendingProgressByWork.values.toList().also { pendingProgressByWork.clear() }
         }
-        if (remaining.isNotEmpty()) {
+        val persistedWorks: List<WorkId> = if (remaining.isNotEmpty()) {
             runCatching {
                 runBlocking {
                     withContext(ioDispatcher) {
                         ioWriteMutex.withLock {
+                            val written = LinkedHashSet<WorkId>()
                             for (item in remaining) {
                                 dao.upsertProgress(
                                     ReadingProgressEntity(
@@ -800,16 +892,22 @@ internal class DefaultReaderEngine(
                                         updatedAtMs = item.updatedAtMs,
                                     ),
                                 )
+                                written += item.workId
                             }
+                            written.toList()
                         }
                     }
                 }
-            }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
         }
+        _activeState.value = ReaderSessionState()
         engineScope.cancel()
         if (ownsDatabase) {
             db.close()
         }
+        persistedWorks.forEach(::notifyLocalWorkStatePersisted)
     }
 
     private suspend fun adaptAnchorForMode(

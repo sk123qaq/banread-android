@@ -220,13 +220,17 @@ internal class FakeLibraryVault : LibraryVault {
     }
 }
 
-internal class FakeReaderEngine : ReaderEngine {
+internal class FakeReaderEngine(
+    private val onLocalWorkStatePersisted: (WorkId) -> Unit = {},
+) : ReaderEngine {
     private val _activeState = MutableStateFlow(ReaderSessionState())
     override val activeState: StateFlow<ReaderSessionState> = _activeState.asStateFlow()
 
     var initialOrdinalByWork = mutableMapOf<String, ChapterOrdinal>()
+    private val dirtyProgressWorkIds = LinkedHashSet<WorkId>()
     val allProgress = MutableStateFlow<List<DeviceProgressShard>>(emptyList())
     var openCalls = 0
+    val openModes = mutableListOf<ReadingSurfaceMode>()
     var openError: Throwable? = null
     var applyAppearanceCalls = 0
     val appliedThemes = mutableListOf<ReaderTheme>()
@@ -239,6 +243,7 @@ internal class FakeReaderEngine : ReaderEngine {
 
     override suspend fun open(workId: WorkId, modePreference: ReadingSurfaceMode): ReaderSessionHandle {
         openCalls++
+        openModes += modePreference
         openError?.let { throw it }
         val startOrd = initialOrdinalByWork.getOrPut(workId.raw) { ChapterOrdinal(2) }
         val anchor = ReadingAnchor.ReflowCfi(
@@ -266,6 +271,7 @@ internal class FakeReaderEngine : ReaderEngine {
     override suspend fun goTo(anchor: ReadingAnchor, highlightPulseMs: Long) {
         goToCalls += anchor to highlightPulseMs
         _activeState.value = _activeState.value.copy(currentCursor = anchor)
+        _activeState.value.workId?.let { dirtyProgressWorkIds += it }
     }
 
     override suspend fun applyTypography(profile: TypographyProfile) {
@@ -309,6 +315,7 @@ internal class FakeReaderEngine : ReaderEngine {
             deletedAtEpochMs = null,
         )
         onSaveAnnotation?.invoke(workId, anchor, colorToken, comment)
+        onLocalWorkStatePersisted(workId)
     }
 
     override suspend fun deleteAnnotation(workId: WorkId, noteId: String) {
@@ -317,6 +324,7 @@ internal class FakeReaderEngine : ReaderEngine {
         if (index >= 0) {
             mergedRemoteNotes[index] = mergedRemoteNotes[index].copy(deletedAtEpochMs = 2_000L)
         }
+        onLocalWorkStatePersisted(workId)
     }
 
     val mergedRemoteNotes = mutableListOf<NoteLogEntry>()
@@ -325,6 +333,11 @@ internal class FakeReaderEngine : ReaderEngine {
 
     override suspend fun flushPendingProgress() {
         flushCalls++
+        if (dirtyProgressWorkIds.isNotEmpty()) {
+            val dirty = dirtyProgressWorkIds.toList()
+            dirtyProgressWorkIds.clear()
+            dirty.forEach(onLocalWorkStatePersisted)
+        }
     }
 
     override fun observeAllProgress(): Flow<List<DeviceProgressShard>> = allProgress
@@ -364,6 +377,7 @@ internal class FakeReaderEngine : ReaderEngine {
             comment = comment,
             updatedAtEpochMs = existing.updatedAtEpochMs + 1L,
         )
+        onLocalWorkStatePersisted(workId)
         return true
     }
 
@@ -466,12 +480,19 @@ internal class FakePdfSurfaceController : PdfSurfaceController {
     private val _viewport = MutableStateFlow(PdfViewportState(pageIndex = 0, pageCount = 5))
     override val viewportState: StateFlow<PdfViewportState> = _viewport.asStateFlow()
 
+    private val _overlayRevision = MutableStateFlow(0L)
+    override val overlayRevision: StateFlow<Long> = _overlayRevision.asStateFlow()
+
     var renderCalls = 0
     var lastGoToPage: Int? = null
     var lastInvertColors: Boolean? = null
     var lastRenderTargetWidthPx: Int? = null
     var renderHandler: suspend (Int) -> RenderedPdfPage? = { null }
     val overlaysByPage = mutableMapOf<Int, List<PdfAnnotationOverlay>>()
+
+    fun bumpOverlayRevision() {
+        _overlayRevision.value = _overlayRevision.value + 1L
+    }
 
     fun setPageCount(count: Int) {
         _viewport.value = _viewport.value.copy(pageCount = count)

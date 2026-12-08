@@ -415,7 +415,7 @@ private fun BanReadAppRoot(
             factory = CompanionViewModel.factory(
                 companionEngine = container.companionEngine,
                 libraryVault = container.libraryVault,
-                readerEngine = container.reflowReaderEngine,
+                readerEngine = container.readerEngine,
                 profileRegistry = container.profileRegistry,
                 vizHostController = container.vizHostController,
             ),
@@ -432,6 +432,11 @@ private fun BanReadAppRoot(
             return
         }
         if (route == BanReadRoute.Bookshelf) {
+            when (val top = backStack.lastOrNull()) {
+                is BanReadRoute.ReflowReader -> container.scheduleExitSync(top.workId)
+                is BanReadRoute.PdfReader -> container.scheduleExitSync(top.workId)
+                else -> Unit
+            }
             backStack.clear()
             backStack.add(BanReadRoute.Bookshelf)
             navigationDedupe.reset()
@@ -442,7 +447,12 @@ private fun BanReadAppRoot(
 
     fun popBack() {
         if (backStack.size > 1) {
-            backStack.removeAt(backStack.lastIndex)
+            val popped = backStack.removeAt(backStack.lastIndex)
+            when (popped) {
+                is BanReadRoute.ReflowReader -> container.scheduleExitSync(popped.workId)
+                is BanReadRoute.PdfReader -> container.scheduleExitSync(popped.workId)
+                else -> Unit
+            }
             navigationDedupe.reset()
         }
     }
@@ -503,7 +513,7 @@ private fun BanReadAppRoot(
                         libraryVault = vault,
                         profileRegistry = registry,
                         onPurgeWorkState = container::purgeDeletedWorkState,
-                        readerEngine = container.reflowReaderEngine,
+                        readerEngine = container.readerEngine,
                         pdfPageCountResolver = pdfPageCountResolver,
                     ),
                 )
@@ -546,7 +556,7 @@ private fun BanReadAppRoot(
                         syncCoordinator = container.syncCoordinator,
                         shareCoordinator = container.shareCoordinator,
                         libraryVault = loadedDeps.first,
-                        readerEngine = container.reflowReaderEngine,
+                        readerEngine = container.readerEngine,
                         companionEngine = container.companionEngine,
                         filesRoot = container.filesRoot,
                     ),
@@ -590,9 +600,8 @@ private fun BanReadAppRoot(
                     factory = BookDetailViewModel.factory(
                         workId = route.workId,
                         libraryVault = vault,
-                        readerEngine = container.reflowReaderEngine,
+                        readerEngine = container.readerEngine,
                         profileRegistry = registry,
-                        pdfReaderEngine = container.pdfReaderEngine,
                         companionEngine = container.companionEngine,
                         onPurgeWorkState = container::purgeDeletedWorkState,
                         pdfPageCountResolver = pdfPageCountResolver,
@@ -637,7 +646,7 @@ private fun BanReadAppRoot(
                 factory = ReflowReaderViewModel.factory(
                     workId = route.workId,
                     libraryVault = container.libraryVault,
-                    readerEngine = container.reflowReaderEngine,
+                    readerEngine = container.readerEngine,
                     surfaceController = container.reflowSurfaceController,
                     fontManager = container.fontManager,
                     appPreferences = container.appPreferences,
@@ -824,7 +833,7 @@ private fun BanReadAppRoot(
                 factory = PdfReaderViewModel.factory(
                     workId = route.workId,
                     libraryVault = container.libraryVault,
-                    readerEngine = container.pdfReaderEngine,
+                    readerEngine = container.readerEngine,
                     pdfSurfaceController = container.pdfSurfaceController,
                     companionEngine = container.companionEngine,
                     appPreferences = container.appPreferences,
@@ -850,7 +859,9 @@ private fun BanReadAppRoot(
 
             PdfReaderScreen(
                 viewModel = pdfVm,
-                onBack = { popBack() },
+                onBack = {
+                    popBack()
+                },
                 onSwitchedToReflow = {
                     backStack[backStack.lastIndex] = BanReadRoute.ReflowReader(route.workId, forceReopen = true)
                 },

@@ -16,6 +16,7 @@ import app.banread.app.ui.pdf.mapFullPageRectToVisible
 import app.banread.app.ui.pdf.mapVisibleRectToFullPage
 import app.banread.app.ui.pdf.pdfNightInvertColorMatrix
 import app.banread.app.ui.pdf.PdfReaderViewModel
+import app.banread.model.ChapterOrdinal
 import app.banread.model.NormalizedRect
 import app.banread.model.ReaderTheme
 import app.banread.model.ReadingAnchor
@@ -268,26 +269,24 @@ class PdfReaderW23Test {
     }
 
     @Test
-    fun `detail view model opens the pdf engine for fixed layout books only`() = runTest {
+    fun `detail view model opens unified reader engine with pdf mode for fixed layout books`() = runTest {
         val workId = WorkId("w23_detail")
         val vault = FakeLibraryVault().apply {
             worksFlow.value = listOf(sampleWorkSummary("w23_detail", "PDF 书", format = "PDF"))
         }
-        val reflow = FakeReaderEngine()
-        val pdf = FakeReaderEngine()
+        val engine = FakeReaderEngine()
 
         val viewModel = BookDetailViewModel(
             workId = workId,
             libraryVault = vault,
-            readerEngine = reflow,
+            readerEngine = engine,
             profileRegistry = loadTestProfileRegistry(),
-            pdfReaderEngine = pdf,
         )
 
         assertTrue(viewModel.uiState.value.summary?.supportedModes?.contains(ReadingSurfaceMode.PDF_FIXED) == true)
         viewModel.onContinueReadingClicked()
-        assertEquals(1, pdf.openCalls)
-        assertEquals(0, reflow.openCalls)
+        assertEquals(1, engine.openCalls)
+        assertEquals(listOf(ReadingSurfaceMode.PDF_FIXED), engine.openModes)
     }
 
     private fun applyMatrix(matrix: ColorMatrix, r: Float, g: Float, b: Float): Triple<Float, Float, Float> {
@@ -393,5 +392,43 @@ class PdfReaderW23Test {
         val overlays = scene.viewModel.uiState.value.renderedPage?.overlays
         assertEquals(1, overlays?.size)
         assertTrue(overlays!!.single().comment.contains("这页讲了什么？"))
+    }
+
+    @Test
+    fun `external overlayRevision bump refreshes visible pdf page overlays and bookmarks without re-render`() = runTest {
+        val scene = pdfScene("w23_rev", isScannedPdf = false)
+        scene.controller.renderHandler = { width ->
+            RenderedPdfPage(
+                pageIndex = 0,
+                bitmap = Bitmap.createBitmap(width.coerceIn(8, 120), 120, Bitmap.Config.ARGB_8888),
+                contentBox = NormalizedRect(0f, 0f, 1f, 1f),
+                overlays = scene.controller.annotationsForPage(0),
+            )
+        }
+        scene.viewModel.retryLoadOrRender()
+        val rendersBefore = scene.controller.renderCalls
+        assertEquals(0, scene.viewModel.uiState.value.renderedPage?.overlays?.size)
+        assertFalse(scene.viewModel.uiState.value.isCurrentPageBookmarked)
+
+        val remoteBox = NormalizedRect(0.2f, 0.3f, 0.6f, 0.4f)
+        scene.controller.overlaysByPage[0] = listOf(
+            PdfAnnotationOverlay("remote_n1", "YELLOW", "远端合入批注", listOf(remoteBox)),
+        )
+        scene.engine.mergedRemoteNotes += app.banread.model.NoteLogEntry(
+            noteId = "remote_bm_0",
+            workId = WorkId("w23_rev"),
+            deviceId = app.banread.model.DeviceId("desktop"),
+            anchor = ReadingAnchor.PdfPage(ChapterOrdinal(1), pageIndex = 0, normalizedBoxes = emptyList()),
+            colorToken = "BOOKMARK",
+            comment = "第 1 页书签",
+            updatedAtEpochMs = 10_000L,
+        )
+        scene.controller.bumpOverlayRevision()
+
+        val refreshedOverlays = scene.viewModel.uiState.value.renderedPage?.overlays
+        assertEquals(rendersBefore, scene.controller.renderCalls)
+        assertEquals(1, refreshedOverlays?.size)
+        assertEquals("远端合入批注", refreshedOverlays!!.single().comment)
+        assertTrue(scene.viewModel.uiState.value.isCurrentPageBookmarked)
     }
 }

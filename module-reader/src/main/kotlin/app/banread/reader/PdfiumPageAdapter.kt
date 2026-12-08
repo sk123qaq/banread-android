@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 构造 [PdfRenderer] 失败时必须关闭已打开的 [ParcelFileDescriptor]，否则每次加载都会泄漏一个文件描述符。
@@ -52,6 +53,10 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
 
     private val _viewportState = MutableStateFlow(PdfViewportState())
     val viewportState: StateFlow<PdfViewportState> = _viewportState.asStateFlow()
+
+    private val overlaySeq = AtomicLong(0L)
+    private val _overlayRevision = MutableStateFlow(0L)
+    val overlayRevision: StateFlow<Long> = _overlayRevision.asStateFlow()
 
     @Volatile
     private var overlaysByPage: Map<Int, List<PdfAnnotationOverlay>> = emptyMap()
@@ -138,6 +143,7 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
             .groupBy(keySelector = { it.first }, valueTransform = { it.second })
 
         overlaysByPage = grouped
+        _overlayRevision.value = overlaySeq.incrementAndGet()
     }
 
     fun annotationsForPage(pageIndex: Int): List<PdfAnnotationOverlay> =
