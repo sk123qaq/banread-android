@@ -68,7 +68,6 @@ import app.banread.app.ui.reader.ReflowReaderScreen
 import app.banread.app.ui.reader.ReflowReaderViewModel
 import app.banread.app.ui.settings.SettingsScreen
 import app.banread.app.ui.settings.SettingsViewModel
-import app.banread.app.ui.settings.SharePresentationMode
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ChapterOrdinal
@@ -568,7 +567,6 @@ private fun BanReadAppRoot(
                         val bulk = pendingShareWorkIds.size > 1
                         settingsVm.openShareSendDialog(
                             channel = if (bulk) ShareChannel.OFFLINE_PACKAGE else ShareChannel.LAN_DIRECT,
-                            mode = if (bulk) SharePresentationMode.LINK else SharePresentationMode.QR,
                             preselectedWorkIds = pendingShareWorkIds,
                         )
                         pendingShareWorkIds = emptyList()

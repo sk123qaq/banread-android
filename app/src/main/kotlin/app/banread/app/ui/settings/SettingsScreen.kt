@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -98,7 +99,6 @@ import app.banread.model.ReaderTheme
 import app.banread.model.TextAlignment
 import app.banread.reader.RegisteredFont
 import app.banread.sync.CloudSyncBackend
-import app.banread.sync.ShareChannel
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -147,9 +147,9 @@ fun SettingsScreen(
 
     val localWorkIds = remember(state.shareWorks) { state.shareWorks.map { it.workId }.toSet() }
 
-    fun openSendHub(channel: ShareChannel, mode: SharePresentationMode) {
+    fun openSendHub() {
         transferTab = TransferHubTab.SEND
-        viewModel.openShareSendDialog(channel, mode)
+        viewModel.openShareSendDialog()
         subPage = SettingsSubPage.TRANSFER_HUB
     }
 
@@ -467,9 +467,7 @@ fun SettingsScreen(
                     state = state,
                     contentPadding = innerPadding,
                     onOpenScanReceive = ::openReceiveHub,
-                    onOpenQrShare = { openSendHub(ShareChannel.LAN_DIRECT, SharePresentationMode.QR) },
-                    onOpenLinkShare = { openSendHub(ShareChannel.LAN_DIRECT, SharePresentationMode.LINK) },
-                    onOpenOfflineShare = { openSendHub(ShareChannel.OFFLINE_PACKAGE, SharePresentationMode.LINK) },
+                    onOpenSendShare = ::openSendHub,
                     onUpdateDeviceName = viewModel::updateDeviceName,
                     onSelectTheme = viewModel::selectTheme,
                     onToggleKeepScreenOn = viewModel::toggleKeepScreenOn,
@@ -594,7 +592,7 @@ fun SettingsScreen(
                     onSelectTab = { nextTab ->
                         transferTab = nextTab
                         when (nextTab) {
-                            TransferHubTab.SEND -> viewModel.openShareSendDialog(ShareChannel.LAN_DIRECT, SharePresentationMode.QR)
+                            TransferHubTab.SEND -> viewModel.openShareSendDialog()
                             TransferHubTab.RECEIVE -> viewModel.openShareReceiveDialog()
                         }
                     },
@@ -647,9 +645,7 @@ private fun SettingsMainContent(
     state: SettingsUiState,
     contentPadding: PaddingValues,
     onOpenScanReceive: () -> Unit,
-    onOpenQrShare: () -> Unit,
-    onOpenLinkShare: () -> Unit,
-    onOpenOfflineShare: () -> Unit,
+    onOpenSendShare: () -> Unit,
     onUpdateDeviceName: (String) -> Unit,
     onSelectTheme: (ReaderTheme) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
@@ -712,26 +708,14 @@ private fun SettingsMainContent(
                 ) {
                     QuickActionTile(
                         icon = BanReadIcons.QrScan,
-                        label = "扫码",
+                        label = "扫码接收",
                         onClick = onOpenScanReceive,
                         modifier = Modifier.weight(1f),
                     )
                     QuickActionTile(
-                        icon = BanReadIcons.QrCode,
-                        label = "二维码",
-                        onClick = onOpenQrShare,
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickActionTile(
-                        icon = BanReadIcons.LinkArrow,
-                        label = "链接",
-                        onClick = onOpenLinkShare,
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickActionTile(
-                        icon = BanReadIcons.Download,
-                        label = "离线包",
-                        onClick = onOpenOfflineShare,
+                        icon = BanReadIcons.Upload,
+                        label = "发送书籍 / 笔记",
+                        onClick = onOpenSendShare,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1635,6 +1619,7 @@ private fun QuickActionTile(
     val palette = BanReadTheme.palette
     Surface(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(11.dp))
             .clickable(onClick = onClick),
         color = palette.surfaceSubtle,
@@ -1642,9 +1627,12 @@ private fun QuickActionTile(
         shadowElevation = 0.dp,
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(vertical = 10.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
             Icon(
                 imageVector = icon,

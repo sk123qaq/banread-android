@@ -1118,7 +1118,7 @@ private fun LanDirectShareCard(
                 )
             } else {
                 CompactActionButton(
-                    label = if (sendState.isBusy) "准备中…" else if (sendState.presentationMode == SharePresentationMode.LINK) "生成局域网直传链接与二维码" else "开启局域网二维码直传",
+                    label = if (sendState.isBusy) "准备中…" else "开启局域网直传（二维码与链接）",
                     primary = true,
                     enabled = !sendState.isBusy && summary.selectedBooks.isNotEmpty(),
                     onClick = onStartLan,
