@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -235,6 +236,181 @@ class AutoSyncAndWorkerConvergenceTest {
         assertEquals(1, pending.size)
         assertEquals(workId, pending.single().workId)
         assertEquals(SyncErrorCategory.AUTH_ERROR, pending.single().errorCategory)
+    }
+
+    @Test
+    fun `P1 dual-target worker and retryPendingOp retain desktop 401 AUTH_ERROR while completing cloud merge and recover after re-pair`() = runTest {
+        val root = tempFolder.newFolder("dual_target_worker_lifecycle")
+        val vault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true)
+            .also { closeables += it as Closeable }
+        val workId = WorkId("B0006")
+        vault.ingestStudyPack(writeBcBook(tempFolder.newFile("B0006.bcbook"), workId.raw).absolutePath).getOrThrow()
+        val reader = ReaderEngineFactory.create(
+            context, root, vault, NoOpRenderer(), DeviceId("dev-dual-worker"), allowInMemory = true,
+        ).also { closeables += it as Closeable }
+        reader.open(workId, ReadingSurfaceMode.REFLOWABLE)
+        reader.saveAnnotation(workId, vault.resolveAnchor(workId, ChapterOrdinal(1), BlockId("B01")), "YELLOW", "本地笔记")
+
+        // Healthy WebDAV server seeded with a remote note from another device.
+        val davHits = AtomicInteger(0)
+        val cloudObjects = ConcurrentHashMap<String, ByteArray>()
+        val remoteCloudNote = NoteLogEntry(
+            noteId = "cloud_remote_note_1",
+            workId = workId,
+            deviceId = DeviceId("cloud-tablet"),
+            anchor = vault.resolveAnchor(workId, ChapterOrdinal(1), BlockId("B01")),
+            colorToken = "GREEN",
+            comment = "云端远端批注",
+            updatedAtEpochMs = 9_000L,
+        )
+        cloudObjects["notes/${workId.raw}/cloud-tablet.jsonl"] =
+            (json.encodeToString(NoteLogEntry.serializer(), remoteCloudNote) + "\n").toByteArray(Charsets.UTF_8)
+
+        val davServer = TestLoopbackHttpServer { req ->
+            davHits.incrementAndGet()
+            val rel = req.path.removePrefix("/dav").trim('/')
+            when (req.method) {
+                "MKCOL" -> TestHttpResponse(201)
+                "PUT" -> {
+                    cloudObjects[rel] = req.bodyBytes
+                    TestHttpResponse(201)
+                }
+                "GET" -> cloudObjects[rel]?.let { TestHttpResponse(200, it) } ?: TestHttpResponse(404)
+                "PROPFIND" -> {
+                    val prefix = rel.trimEnd('/') + "/"
+                    val matches = cloudObjects.keys.filter { it.startsWith(prefix) }.sorted()
+                    if (matches.isEmpty()) {
+                        TestHttpResponse(404)
+                    } else {
+                        val entriesXml = matches.joinToString("") { k -> "<d:response><d:href>/dav/$k</d:href></d:response>" }
+                        val xml = """<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/$prefix</d:href></d:response>$entriesXml</d:multistatus>"""
+                        TestHttpResponse(207, xml.toByteArray(Charsets.UTF_8), mapOf("Content-Type" to "application/xml; charset=utf-8"))
+                    }
+                }
+                else -> TestHttpResponse(405)
+            }
+        }.also { closeables += it }
+
+        // Paired desktop server returning 401 on pushProgressShard initially, then 200 after re-pair.
+        val desktopStatus = AtomicInteger(401)
+        val desktopHits = AtomicInteger(0)
+        val desktopServer = TestLoopbackHttpServer { req ->
+            desktopHits.incrementAndGet()
+            if (req.path.contains("/api/mobile/v1/progress/") && desktopStatus.get() != 200) {
+                TestHttpResponse(desktopStatus.get(), """{"detail":"unauthorized"}""".toByteArray())
+            } else if (req.path.contains("/api/mobile/v1/progress/")) {
+                TestHttpResponse(200, if (req.method == "GET") "[]".toByteArray() else "{}".toByteArray())
+            } else {
+                TestHttpResponse(200, "{}".toByteArray())
+            }
+        }.also { closeables += it }
+
+        val syncDir = File(root, "sync_test").apply { mkdirs() }
+        val coord = DefaultSyncCoordinator(
+            filesRoot = root,
+            libraryVault = vault,
+            readerEngine = reader,
+            companionEngineProvider = { null },
+            secretVault = InMemorySecretVaultAdapter(),
+            desktopBridge = HttpDesktopGatewayAdapter(),
+            configStore = SyncConfigStore(File(syncDir, "sync_config.json"), DeviceId("test-dual-worker")),
+            pendingQueue = PendingSyncQueue(File(syncDir, "pending_ops.json")),
+            workScheduler = WorkManagerSyncScheduler(context),
+            customStateSyncPort = null,
+        )
+        coord.configureWebDav(WebDavConfig(baseUrl = "${davServer.baseUrl}/dav/", username = "alice"), "cloud-pass")
+        coord.pairDesktopViaQr("bc-pair://v1?base=${desktopServer.baseUrl}&token=bad-desktop-tok").getOrThrow()
+        SyncCoordinatorFactory.registerBackgroundSyncProvider { coord }
+
+        coord.scheduleWorkSync(workId)
+
+        // 1 & 2: Worker attempt 0 returns failure() and retains op with AUTH_ERROR (not deleted as drained!).
+        val worker1 = TestListenableWorkerBuilder<SyncPendingWorker>(context).setRunAttemptCount(0).build()
+        assertEquals(ListenableWorker.Result.failure(), worker1.doWork())
+
+        val pendingAfterW1 = coord.listPendingSyncDetails()
+        assertEquals(1, pendingAfterW1.size)
+        val opId = pendingAfterW1.single().id
+        assertEquals(SyncErrorCategory.AUTH_ERROR, pendingAfterW1.single().errorCategory)
+
+        // 3: Healthy cloud note merge still completed despite desktop 401.
+        val localNotes = reader.listNoteLogEntries(workId, includeDeleted = false)
+        assertTrue(localNotes.any { it.noteId == "cloud_remote_note_1" && it.comment == "云端远端批注" })
+
+        // 4: Second worker run skips AUTH_ERROR op cleanly without hitting WebDAV or desktop again.
+        val davHitsAfterW1 = davHits.get()
+        val desktopHitsAfterW1 = desktopHits.get()
+        val worker2 = TestListenableWorkerBuilder<SyncPendingWorker>(context).setRunAttemptCount(0).build()
+        assertEquals(ListenableWorker.Result.failure(), worker2.doWork())
+        assertEquals(davHitsAfterW1, davHits.get())
+        assertEquals(desktopHitsAfterW1, desktopHits.get())
+
+        // 5: Manual retryPendingOp while desktop still returns 401 returns failure and keeps AUTH_ERROR op.
+        val retryRes = coord.retryPendingOp(opId)
+        assertTrue(retryRes.isFailure)
+        assertEquals(1, coord.listPendingSyncDetails().size)
+        assertEquals(SyncErrorCategory.AUTH_ERROR, coord.listPendingSyncDetails().single().errorCategory)
+
+        // 6: Re-pair with valid desktop token clears AUTH_ERROR and next worker drains cleanly.
+        desktopStatus.set(200)
+        coord.pairDesktopViaQr("bc-pair://v1?base=${desktopServer.baseUrl}&token=good-desktop-tok").getOrThrow()
+        assertEquals(SyncErrorCategory.NONE, coord.listPendingSyncDetails().single().errorCategory)
+
+        val workerRecovered = TestListenableWorkerBuilder<SyncPendingWorker>(context).setRunAttemptCount(0).build()
+        assertEquals(ListenableWorker.Result.success(), workerRecovered.doWork())
+        assertTrue(coord.listPendingSyncDetails().isEmpty())
+    }
+
+    @Test
+    fun `P2-3 scheduleWorkSync ignores stale desktopBaseUrl without desktopPairedAtMs and missing desktop token`() = runTest {
+        val root = tempFolder.newFolder("stale_desktop_guard")
+        val vault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true)
+            .also { closeables += it as Closeable }
+        val reader = ReaderEngineFactory.create(
+            context, root, vault, NoOpRenderer(), DeviceId("dev-stale-guard"), allowInMemory = true,
+        ).also { closeables += it as Closeable }
+        val schedulerCalls = AtomicInteger(0)
+        val countingScheduler = object : SyncWorkScheduler {
+            override fun schedulePendingFlush() {
+                schedulerCalls.incrementAndGet()
+            }
+        }
+        val secretVault = InMemorySecretVaultAdapter()
+        val syncDir = File(root, "sync_test").apply { mkdirs() }
+        val configStore = SyncConfigStore(File(syncDir, "sync_config.json"), DeviceId("dev-stale-guard"))
+        val pendingQueue = PendingSyncQueue(File(syncDir, "pending_ops.json"))
+        val coord = DefaultSyncCoordinator(
+            filesRoot = root,
+            libraryVault = vault,
+            readerEngine = reader,
+            companionEngineProvider = { null },
+            secretVault = secretVault,
+            desktopBridge = InMemoryDesktopGatewayAdapter(),
+            configStore = configStore,
+            pendingQueue = pendingQueue,
+            workScheduler = countingScheduler,
+            customStateSyncPort = null,
+        )
+
+        // Case 1: Stale desktopBaseUrl with desktopPairedAtMs == null -> no-op.
+        configStore.update { it.copy(desktopBaseUrl = "http://127.0.0.1:8780", desktopPairedAtMs = null) }
+        coord.scheduleWorkSync(WorkId("B0007"))
+        assertTrue(coord.listPendingSyncDetails().isEmpty())
+        assertEquals(0, schedulerCalls.get())
+
+        // Case 2: Valid pair -> works; then delete secret token & refresh getSyncStatus -> returns to no-op.
+        coord.pairDesktopViaQr("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-guard").getOrThrow()
+        coord.scheduleWorkSync(WorkId("B0007"))
+        assertEquals(1, coord.listPendingSyncDetails().size)
+        assertEquals(1, schedulerCalls.get())
+
+        coord.clearPendingQueue()
+        secretVault.deleteSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN)
+        assertFalse(coord.getSyncStatus().desktop.isPaired)
+
+        coord.scheduleWorkSync(WorkId("B0008"))
+        assertTrue(coord.listPendingSyncDetails().isEmpty())
+        assertEquals(1, schedulerCalls.get())
     }
 
     @Test

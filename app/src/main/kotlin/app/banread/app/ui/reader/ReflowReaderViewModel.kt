@@ -1055,9 +1055,10 @@ class ReflowReaderViewModel(
     }
 
     private fun dispatchExitSync(alreadyScheduledByFlush: Boolean) {
+        if (alreadyScheduledByFlush) return
         if (onExitSync != null) {
             onExitSync.invoke(workId)
-        } else if (!alreadyScheduledByFlush) {
+        } else {
             syncCoordinator?.scheduleWorkSync(workId)
         }
     }

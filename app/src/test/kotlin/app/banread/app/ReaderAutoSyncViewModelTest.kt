@@ -1,6 +1,7 @@
 package app.banread.app
 
 import androidx.lifecycle.viewModelScope
+import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.ui.pdf.PdfReaderViewModel
 import app.banread.app.ui.reader.ReflowReaderViewModel
@@ -10,6 +11,7 @@ import app.banread.model.ChapterOrdinal
 import app.banread.model.CrossBookHit
 import app.banread.model.DesktopBookSummary
 import app.banread.model.DesktopEndpointInfo
+import app.banread.model.DeviceId
 import app.banread.model.HighlightStyle
 import app.banread.model.OutboxTicket
 import app.banread.model.ReadingAnchor
@@ -19,14 +21,19 @@ import app.banread.model.TextQuote
 import app.banread.model.WorkId
 import app.banread.reader.SelectionRect
 import app.banread.reader.TextSelectionEvent
+import app.banread.sync.DefaultSyncCoordinator
+import app.banread.sync.InMemoryDesktopGatewayAdapter
+import app.banread.sync.SyncCoordinatorFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -40,6 +47,9 @@ class ReaderAutoSyncViewModelTest {
 
     @get:Rule
     val mainRule = MainDispatcherRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun `ReflowReaderViewModel fires scheduleWorkSync once per CRUD via FakeReaderEngine callback and does not double-fire on exit`() = runTest {
@@ -230,6 +240,85 @@ class ReaderAutoSyncViewModelTest {
         exitFlushSeq = persistedSeq[workId.raw]?.get() ?: 0L
         vm.onExitReader()
         assertEquals(listOf(workId, workId), syncCoord.scheduledWorkIds)
+    }
+
+    @Test
+    fun `P2-1 dirty-progress onExitReader does not call onExitSync when flush already triggered DefaultSyncCoordinator`() = runTest {
+        val root = tempFolder.newFolder("p21_dirty_exit")
+        val workId = WorkId("vm_p21_exit")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "P2-1 退出去重"))
+        }
+        lateinit var realCoord: DefaultSyncCoordinator
+        val engine = FakeReaderEngine(
+            onLocalWorkStatePersisted = { w -> realCoord.scheduleWorkSync(w) },
+        )
+        realCoord = SyncCoordinatorFactory.createForTest(
+            filesRoot = root,
+            libraryVault = vault,
+            readerEngine = engine,
+            companionEngine = null,
+            secretVault = InMemorySecretVaultAdapter(),
+            deviceId = DeviceId("p21-exit-dev"),
+            desktopBridge = InMemoryDesktopGatewayAdapter(),
+        )
+        realCoord.pairDesktopViaQr("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-p21").getOrThrow()
+
+        val exitCallbacks = mutableListOf<WorkId>()
+        val reflowVm = ReflowReaderViewModel(
+            workId = workId,
+            libraryVault = vault,
+            readerEngine = engine,
+            surfaceController = FakeReflowSurfaceController(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+            syncCoordinator = realCoord,
+            onExitSync = { exitCallbacks += it },
+        )
+
+        // Dirty progress: flushPendingProgress() advances realCoord.scheduledWorkSyncCount -> onExitSync must NOT fire!
+        engine.goTo(
+            ReadingAnchor.ReflowCfi(
+                ordinal = ChapterOrdinal(2),
+                href = "OEBPS/ch_02.xhtml",
+                progression = 0.4f,
+                totalProgression = 0.2f,
+                cfi = "epubcfi(/6/4!/4/4)",
+                textQuote = TextQuote("", "脏进度", ""),
+                blockId = BlockId("B02"),
+            ),
+        )
+        reflowVm.onExitReader()
+        assertEquals(1L, realCoord.scheduledWorkSyncCount(workId))
+        assertTrue("onExitSync must not fire when flush already scheduled sync", exitCallbacks.isEmpty())
+
+        // Clean progress: flushPendingProgress() does not schedule sync -> onExitSync fires once!
+        reflowVm.onExitReader()
+        assertEquals(1L, realCoord.scheduledWorkSyncCount(workId))
+        assertEquals(listOf(workId), exitCallbacks)
+
+        // Same contract on PdfReaderViewModel!
+        val pdfWorkId = WorkId("vm_p21_pdf")
+        vault.worksFlow.value = listOf(sampleWorkSummary(pdfWorkId.raw, "P2-1 PDF 退出", format = "PDF"))
+        val pdfExitCallbacks = mutableListOf<WorkId>()
+        val pdfVm = PdfReaderViewModel(
+            workId = pdfWorkId,
+            libraryVault = vault,
+            readerEngine = engine,
+            pdfSurfaceController = FakePdfSurfaceController(),
+            companionEngine = FakeCompanionEngine(loadTestProfileRegistry()),
+            appPreferences = InMemoryAppPreferencesStore(),
+            syncCoordinator = realCoord,
+            onExitSync = { pdfExitCallbacks += it },
+        )
+        engine.open(pdfWorkId, app.banread.model.ReadingSurfaceMode.PDF_FIXED)
+        engine.goTo(ReadingAnchor.PdfPage(ChapterOrdinal(2), pageIndex = 1, normalizedBoxes = emptyList()))
+        pdfVm.onExitReader()
+        assertEquals(1L, realCoord.scheduledWorkSyncCount(pdfWorkId))
+        assertTrue(pdfExitCallbacks.isEmpty())
+
+        pdfVm.onExitReader()
+        assertEquals(listOf(pdfWorkId), pdfExitCallbacks)
     }
 
     private class RecordingSyncCoordinator : SyncCoordinator {

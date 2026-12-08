@@ -63,6 +63,8 @@ class DefaultSyncCoordinator internal constructor(
 
     private val reconcileMutex = Mutex()
     private val workSyncSeq = ConcurrentHashMap<String, AtomicLong>()
+    @Volatile
+    private var cachedHasDesktopToken: Boolean? = null
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -81,6 +83,7 @@ class DefaultSyncCoordinator internal constructor(
     suspend fun getSyncStatus(): SyncStatusSnapshot {
         val cfg = configStore.read()
         val hasDesktopToken = !secretVault.getSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN).isNullOrBlank()
+        cachedHasDesktopToken = hasDesktopToken
         val hasCloudSecret = when (cfg.cloudBackend) {
             CloudSyncBackend.NONE -> false
             CloudSyncBackend.WEBDAV -> !secretVault.getSecret(SyncConfigStore.ALIAS_WEBDAV_SECRET).isNullOrBlank()
@@ -109,6 +112,7 @@ class DefaultSyncCoordinator internal constructor(
     override suspend fun pairDesktopViaQr(qrPayload: String): Result<DesktopEndpointInfo> = runCatching {
         val parsed = PairingUriParser.parse(qrPayload)
         secretVault.putSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN, parsed.token)
+        cachedHasDesktopToken = true
         val devId = configStore.currentDeviceId()
         configStore.update { cfg ->
             cfg.copy(
@@ -128,6 +132,7 @@ class DefaultSyncCoordinator internal constructor(
 
     suspend fun unpairDesktop() {
         secretVault.deleteSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN)
+        cachedHasDesktopToken = false
         configStore.update { cfg ->
             cfg.copy(
                 desktopBaseUrl = null,
@@ -294,19 +299,13 @@ class DefaultSyncCoordinator internal constructor(
                 }
             }
 
+            var desktopPushFailure: Throwable? = null
             if (pairedDesktop != null && localProgress != null) {
                 runCatching {
                     desktopBridge.pushProgressShard(pairedDesktop.second, pairedDesktop.first, localProgress)
                 }.onFailure { err ->
                     if (cloudPort == null) throw err
-                    if (enqueueOnFailure) {
-                        val (errKind, errMsg) = classifyPendingError(err)
-                        pendingQueue.enqueueReconcile(workId)
-                        pendingQueue.recordReconcileFailure(workId, errKind, errMsg)
-                        if (errKind != PendingSyncErrorKind.AUTH_ERROR) {
-                            workScheduler.schedulePendingFlush()
-                        }
-                    }
+                    desktopPushFailure = err
                 }
             }
 
@@ -372,6 +371,18 @@ class DefaultSyncCoordinator internal constructor(
 
             configStore.update {
                 it.copy(lastSyncSummary = "已同步 ${workId.raw} · $mergedNoteCount 条批注")
+            }
+
+            desktopPushFailure?.let { err ->
+                if (!enqueueOnFailure) {
+                    throw err
+                }
+                val (errKind, errMsg) = classifyPendingError(err)
+                pendingQueue.enqueueReconcile(workId)
+                pendingQueue.recordReconcileFailure(workId, errKind, errMsg)
+                if (errKind != PendingSyncErrorKind.AUTH_ERROR) {
+                    workScheduler.schedulePendingFlush()
+                }
             }
 
             SyncMergeOutcome(
@@ -472,7 +483,11 @@ class DefaultSyncCoordinator internal constructor(
             CloudSyncBackend.WEBDAV -> cfg.webDavConfig != null
             CloudSyncBackend.S3_R2 -> cfg.s3R2Config != null
         }
-        return hasCloudTarget || !cfg.desktopBaseUrl.isNullOrBlank()
+        val hasDesktopTarget =
+            !cfg.desktopBaseUrl.isNullOrBlank() &&
+                cfg.desktopPairedAtMs != null &&
+                cachedHasDesktopToken != false
+        return hasCloudTarget || hasDesktopTarget
     }
 
     fun scheduledWorkSyncCount(workId: WorkId): Long = workSyncSeq[workId.raw]?.get() ?: 0L
@@ -774,7 +789,8 @@ class DefaultSyncCoordinator internal constructor(
     private suspend fun getPairedDesktopOrNull(): Pair<String, String>? {
         val baseUrl = configStore.read().desktopBaseUrl?.takeIf { it.isNotBlank() } ?: return null
         val token = secretVault.getSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN)?.takeIf { it.isNotBlank() }
-            ?: return null
+        cachedHasDesktopToken = token != null
+        if (token == null) return null
         return baseUrl to token
     }
 

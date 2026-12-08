@@ -277,7 +277,10 @@ class DefaultReaderEngineDualAdapterTest {
         engine.applySystemFontScale(1.4f)
         assertEquals(pdfStylesBefore, pdfRenderer.styleUpdates)
         val hits = engine.searchInBook(wPdf, "测试")
-        assertTrue(hits.isNotEmpty() || hits.isEmpty())
+        assertTrue("Expected FTS search hits for '测试' in ingested chapters", hits.isNotEmpty())
+        assertTrue(hits.any { it.ordinal.value in 1..4 })
+        val emptyHits = engine.searchInBook(wPdf, "不存在的关键词XYZ999")
+        assertTrue("Expected empty search hits for non-existent token", emptyHits.isEmpty())
 
         // Remote annotations render on pdfRenderer (not reflowRenderer).
         val remotePdfNote = NoteLogEntry(
