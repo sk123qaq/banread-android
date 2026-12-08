@@ -30,6 +30,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -40,14 +42,14 @@ class ReaderAutoSyncViewModelTest {
     val mainRule = MainDispatcherRule()
 
     @Test
-    fun `ReflowReaderViewModel schedules work sync on annotation crud, bookmark toggle, and reader exit`() = runTest {
+    fun `ReflowReaderViewModel fires scheduleWorkSync once per CRUD via FakeReaderEngine callback and does not double-fire on exit`() = runTest {
         val workId = WorkId("vm_sync_reflow")
         val vault = FakeLibraryVault().apply {
             worksFlow.value = listOf(sampleWorkSummary(workId.raw, "流式自动同步"))
         }
-        val engine = FakeReaderEngine()
-        val surface = FakeReflowSurfaceController()
         val syncCoord = RecordingSyncCoordinator()
+        val engine = FakeReaderEngine(onLocalWorkStatePersisted = syncCoord::scheduleWorkSync)
+        val surface = FakeReflowSurfaceController()
         val exitCallbacks = mutableListOf<WorkId>()
 
         val vm = ReflowReaderViewModel(
@@ -92,28 +94,42 @@ class ReaderAutoSyncViewModelTest {
         vm.toggleBookmark()
         assertEquals(6, syncCoord.scheduledWorkIds.size)
 
+        // When onExitSync is provided and progress is clean, onExitReader invokes onExitSync once and does not double-invoke syncCoordinator.
         val flushBeforeExit = engine.flushCalls
         vm.onExitReader()
         assertEquals(flushBeforeExit + 1, engine.flushCalls)
-        assertEquals(7, syncCoord.scheduledWorkIds.size)
+        assertEquals(6, syncCoord.scheduledWorkIds.size)
         assertEquals(listOf(workId), exitCallbacks)
 
-        // Even after viewModelScope is cancelled, onExitReader still triggers scheduleWorkSync.
+        // Cancelled viewModelScope still invokes onExitSync once without double-invoking syncCoordinator.
         vm.viewModelScope.cancel()
         vm.onExitReader()
-        assertEquals(8, syncCoord.scheduledWorkIds.size)
+        assertEquals(6, syncCoord.scheduledWorkIds.size)
         assertEquals(listOf(workId, workId), exitCallbacks)
+
+        // Without onExitSync and with clean progress, fallback invokes syncCoordinator once.
+        val vmWithoutExitHook = ReflowReaderViewModel(
+            workId = workId,
+            libraryVault = vault,
+            readerEngine = engine,
+            surfaceController = surface,
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+            syncCoordinator = syncCoord,
+        )
+        vmWithoutExitHook.onExitReader()
+        assertEquals(7, syncCoord.scheduledWorkIds.size)
     }
 
     @Test
-    fun `PdfReaderViewModel schedules work sync on bookmark toggle, VLM note save, and reader exit`() = runTest {
+    fun `PdfReaderViewModel fires scheduleWorkSync once per CRUD via FakeReaderEngine callback and does not double-fire on exit`() = runTest {
         val workId = WorkId("vm_sync_pdf")
         val vault = FakeLibraryVault().apply {
             worksFlow.value = listOf(sampleWorkSummary(workId.raw, "PDF 自动同步", format = "PDF", isScannedPdf = true))
         }
-        val engine = FakeReaderEngine()
-        val pdfCtrl = FakePdfSurfaceController()
         val syncCoord = RecordingSyncCoordinator()
+        val engine = FakeReaderEngine(onLocalWorkStatePersisted = syncCoord::scheduleWorkSync)
+        val pdfCtrl = FakePdfSurfaceController()
         val exitCallbacks = mutableListOf<WorkId>()
 
         val vm = PdfReaderViewModel(
@@ -141,13 +157,79 @@ class ReaderAutoSyncViewModelTest {
         val flushBeforeExit = engine.flushCalls
         vm.onExitReader()
         assertEquals(flushBeforeExit + 1, engine.flushCalls)
-        assertEquals(4, syncCoord.scheduledWorkIds.size)
+        assertEquals(3, syncCoord.scheduledWorkIds.size)
         assertEquals(listOf(workId), exitCallbacks)
 
         vm.viewModelScope.cancel()
         vm.onExitReader()
-        assertEquals(5, syncCoord.scheduledWorkIds.size)
+        assertEquals(3, syncCoord.scheduledWorkIds.size)
         assertEquals(listOf(workId, workId), exitCallbacks)
+
+        // Without onExitSync and with clean progress, fallback invokes syncCoordinator once.
+        val vmWithoutExitHook = PdfReaderViewModel(
+            workId = workId,
+            libraryVault = vault,
+            readerEngine = engine,
+            pdfSurfaceController = pdfCtrl,
+            companionEngine = FakeCompanionEngine(loadTestProfileRegistry()),
+            appPreferences = InMemoryAppPreferencesStore(),
+            syncCoordinator = syncCoord,
+        )
+        vmWithoutExitHook.onExitReader()
+        assertEquals(4, syncCoord.scheduledWorkIds.size)
+    }
+
+    @Test
+    fun `exit flush with persisted-sequence guard schedules work sync once even when progress is dirty`() = runTest {
+        val workId = WorkId("vm_exit_dedupe")
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary(workId.raw, "退出去重同步"))
+        }
+        val syncCoord = RecordingSyncCoordinator()
+        val persistedSeq = ConcurrentHashMap<String, AtomicLong>()
+        val engine = FakeReaderEngine(
+            onLocalWorkStatePersisted = { w ->
+                persistedSeq.computeIfAbsent(w.raw) { AtomicLong(0L) }.incrementAndGet()
+                syncCoord.scheduleWorkSync(w)
+            },
+        )
+        var exitFlushSeq = 0L
+        val vm = ReflowReaderViewModel(
+            workId = workId,
+            libraryVault = vault,
+            readerEngine = engine,
+            surfaceController = FakeReflowSurfaceController(),
+            fontManager = null,
+            appPreferences = InMemoryAppPreferencesStore(),
+            syncCoordinator = syncCoord,
+            onExitSync = { w ->
+                val seqNow = persistedSeq[w.raw]?.get() ?: 0L
+                if (seqNow == exitFlushSeq) {
+                    syncCoord.scheduleWorkSync(w)
+                }
+            },
+        )
+
+        // Dirty progress: flushPendingProgress() persists and fires callback once; exit hook sees seq advance and does not double-fire.
+        engine.goTo(
+            ReadingAnchor.ReflowCfi(
+                ordinal = ChapterOrdinal(2),
+                href = "OEBPS/ch_02.xhtml",
+                progression = 0.5f,
+                totalProgression = 0.3f,
+                cfi = "epubcfi(/6/4!/4/6)",
+                textQuote = TextQuote("", "翻页", ""),
+                blockId = BlockId("B02"),
+            ),
+        )
+        exitFlushSeq = persistedSeq[workId.raw]?.get() ?: 0L
+        vm.onExitReader()
+        assertEquals(listOf(workId), syncCoord.scheduledWorkIds)
+
+        // Clean progress: flushPendingProgress() does not fire callback, so exit hook fires syncCoordinator once.
+        exitFlushSeq = persistedSeq[workId.raw]?.get() ?: 0L
+        vm.onExitReader()
+        assertEquals(listOf(workId, workId), syncCoord.scheduledWorkIds)
     }
 
     private class RecordingSyncCoordinator : SyncCoordinator {

@@ -23,6 +23,7 @@ import app.banread.model.NoteLogEntry
 import app.banread.model.ReadProfileId
 import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
+import app.banread.model.StateSyncPort
 import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
 import app.banread.reader.ReaderEngineFactory
@@ -136,6 +137,104 @@ class AutoSyncAndWorkerConvergenceTest {
         coord.scheduleWorkSync(WorkId("B0002"))
         assertEquals(1, coord.listPendingSyncDetails().size)
         assertEquals(3, schedulerCalls.get())
+    }
+
+    @Test
+    fun `scheduleWorkSync supports paired-desktop-only mode when cloudBackend is NONE and stops after unpair`() = runTest {
+        val root = tempFolder.newFolder("desktop_only_sync")
+        val vault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true)
+            .also { closeables += it as Closeable }
+        val reader = ReaderEngineFactory.create(
+            context, root, vault, NoOpRenderer(), DeviceId("dev-desktop-only"), allowInMemory = true,
+        ).also { closeables += it as Closeable }
+        val schedulerCalls = AtomicInteger(0)
+        val countingScheduler = object : SyncWorkScheduler {
+            override fun schedulePendingFlush() {
+                schedulerCalls.incrementAndGet()
+            }
+        }
+        val coord = buildWebDavCoord(root, vault, reader, countingScheduler)
+
+        val workId = WorkId("B0003")
+        // Neither cloud nor desktop -> no-op.
+        coord.scheduleWorkSync(workId)
+        assertTrue(coord.listPendingSyncDetails().isEmpty())
+        assertEquals(0, schedulerCalls.get())
+
+        // Paired desktop only (cloudBackend == CloudSyncBackend.NONE) -> enqueues and schedules!
+        coord.pairDesktopViaQr("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-desktop-only").getOrThrow()
+        assertEquals(CloudSyncBackend.NONE, coord.getSyncStatus().cloudBackend)
+        coord.scheduleWorkSync(workId)
+        assertEquals(1, coord.listPendingSyncDetails().size)
+        assertEquals(workId, coord.listPendingSyncDetails().single().workId)
+        assertEquals(1, schedulerCalls.get())
+
+        // Unpair with no cloud backend -> returns to clean no-op.
+        coord.unpairDesktop()
+        coord.scheduleWorkSync(WorkId("B0004"))
+        assertEquals(1, coord.listPendingSyncDetails().size)
+        assertEquals(1, schedulerCalls.get())
+    }
+
+    @Test
+    fun `reconcileWork classifies desktop 401 push error as AUTH_ERROR without rescheduling when cloud sync is also enabled`() = runTest {
+        val root = tempFolder.newFolder("dual_cloud_desktop_401")
+        val vault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true)
+            .also { closeables += it as Closeable }
+        val workId = WorkId("B0005")
+        vault.ingestStudyPack(writeBcBook(tempFolder.newFile("B0005.bcbook"), workId.raw).absolutePath).getOrThrow()
+        val reader = ReaderEngineFactory.create(
+            context, root, vault, NoOpRenderer(), DeviceId("dev-dual-401"), allowInMemory = true,
+        ).also { closeables += it as Closeable }
+        reader.open(workId, ReadingSurfaceMode.REFLOWABLE)
+
+        val desktopServer = TestLoopbackHttpServer { req ->
+            if (req.path.contains("/api/mobile/v1/progress/")) {
+                TestHttpResponse(401, """{"detail":"unauthorized"}""".toByteArray())
+            } else {
+                TestHttpResponse(200, "[]".toByteArray())
+            }
+        }.also { closeables += it }
+
+        val cloudStorage = ConcurrentHashMap<String, ByteArray>()
+        val cloudPort = object : StateSyncPort {
+            override suspend fun probeConnection(): Result<Unit> = Result.success(Unit)
+            override suspend fun putShard(relativePath: String, payload: ByteArray) {
+                cloudStorage[relativePath] = payload
+            }
+            override suspend fun getShard(relativePath: String): ByteArray? = cloudStorage[relativePath]
+            override suspend fun listShards(prefix: String): List<String> =
+                cloudStorage.keys.filter { it.startsWith(prefix) }
+        }
+        val schedulerCalls = AtomicInteger(0)
+        val countingScheduler = object : SyncWorkScheduler {
+            override fun schedulePendingFlush() {
+                schedulerCalls.incrementAndGet()
+            }
+        }
+        val syncDir = File(root, "sync_test").apply { mkdirs() }
+        val coord = DefaultSyncCoordinator(
+            filesRoot = root,
+            libraryVault = vault,
+            readerEngine = reader,
+            companionEngineProvider = { null },
+            secretVault = InMemorySecretVaultAdapter(),
+            desktopBridge = HttpDesktopGatewayAdapter(),
+            configStore = SyncConfigStore(File(syncDir, "sync_config.json"), DeviceId("test-phone")),
+            pendingQueue = PendingSyncQueue(File(syncDir, "pending_ops.json")),
+            workScheduler = countingScheduler,
+            customStateSyncPort = cloudPort,
+        )
+        coord.pairDesktopViaQr("bc-pair://v1?base=${desktopServer.baseUrl}&token=bad-tok").getOrThrow()
+
+        // Cloud succeeds so reconcileWork returns success, while desktop 401 records AUTH_ERROR without re-scheduling.
+        val res = coord.reconcileWork(workId)
+        assertTrue(res.isSuccess)
+        assertEquals(0, schedulerCalls.get())
+        val pending = coord.listPendingSyncDetails()
+        assertEquals(1, pending.size)
+        assertEquals(workId, pending.single().workId)
+        assertEquals(SyncErrorCategory.AUTH_ERROR, pending.single().errorCategory)
     }
 
     @Test

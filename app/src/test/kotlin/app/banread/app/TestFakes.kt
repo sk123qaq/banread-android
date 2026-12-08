@@ -220,11 +220,14 @@ internal class FakeLibraryVault : LibraryVault {
     }
 }
 
-internal class FakeReaderEngine : ReaderEngine {
+internal class FakeReaderEngine(
+    private val onLocalWorkStatePersisted: (WorkId) -> Unit = {},
+) : ReaderEngine {
     private val _activeState = MutableStateFlow(ReaderSessionState())
     override val activeState: StateFlow<ReaderSessionState> = _activeState.asStateFlow()
 
     var initialOrdinalByWork = mutableMapOf<String, ChapterOrdinal>()
+    private val dirtyProgressWorkIds = LinkedHashSet<WorkId>()
     val allProgress = MutableStateFlow<List<DeviceProgressShard>>(emptyList())
     var openCalls = 0
     val openModes = mutableListOf<ReadingSurfaceMode>()
@@ -268,6 +271,7 @@ internal class FakeReaderEngine : ReaderEngine {
     override suspend fun goTo(anchor: ReadingAnchor, highlightPulseMs: Long) {
         goToCalls += anchor to highlightPulseMs
         _activeState.value = _activeState.value.copy(currentCursor = anchor)
+        _activeState.value.workId?.let { dirtyProgressWorkIds += it }
     }
 
     override suspend fun applyTypography(profile: TypographyProfile) {
@@ -311,6 +315,7 @@ internal class FakeReaderEngine : ReaderEngine {
             deletedAtEpochMs = null,
         )
         onSaveAnnotation?.invoke(workId, anchor, colorToken, comment)
+        onLocalWorkStatePersisted(workId)
     }
 
     override suspend fun deleteAnnotation(workId: WorkId, noteId: String) {
@@ -319,6 +324,7 @@ internal class FakeReaderEngine : ReaderEngine {
         if (index >= 0) {
             mergedRemoteNotes[index] = mergedRemoteNotes[index].copy(deletedAtEpochMs = 2_000L)
         }
+        onLocalWorkStatePersisted(workId)
     }
 
     val mergedRemoteNotes = mutableListOf<NoteLogEntry>()
@@ -327,6 +333,11 @@ internal class FakeReaderEngine : ReaderEngine {
 
     override suspend fun flushPendingProgress() {
         flushCalls++
+        if (dirtyProgressWorkIds.isNotEmpty()) {
+            val dirty = dirtyProgressWorkIds.toList()
+            dirtyProgressWorkIds.clear()
+            dirty.forEach(onLocalWorkStatePersisted)
+        }
     }
 
     override fun observeAllProgress(): Flow<List<DeviceProgressShard>> = allProgress
@@ -366,6 +377,7 @@ internal class FakeReaderEngine : ReaderEngine {
             comment = comment,
             updatedAtEpochMs = existing.updatedAtEpochMs + 1L,
         )
+        onLocalWorkStatePersisted(workId)
         return true
     }
 

@@ -37,7 +37,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class BanReadAppContainer(context: Context) : Closeable {
     private val appContext: Context = context.applicationContext ?: context
@@ -52,6 +54,7 @@ class BanReadAppContainer(context: Context) : Closeable {
     private val companionEngineInitialized = AtomicBoolean(false)
     private val shareCoordinatorInitialized = AtomicBoolean(false)
     private val webViewVizHostInitialized = AtomicBoolean(false)
+    private val persistedWorkSeq = ConcurrentHashMap<String, AtomicLong>()
 
     val filesRoot: File by lazy {
         File(appContext.filesDir, "banread").apply { mkdirs() }
@@ -130,7 +133,10 @@ class BanReadAppContainer(context: Context) : Closeable {
             deviceId = deviceId,
             allowInMemory = false,
             fontManager = fontManager,
-            onLocalWorkStatePersisted = { workId -> syncCoordinator.scheduleWorkSync(workId) },
+            onLocalWorkStatePersisted = { workId ->
+                persistedWorkSeq.computeIfAbsent(workId.raw) { AtomicLong(0L) }.incrementAndGet()
+                syncCoordinator.scheduleWorkSync(workId)
+            },
         ).also {
             readerEngineInitialized.set(true)
         }
@@ -232,8 +238,12 @@ class BanReadAppContainer(context: Context) : Closeable {
 
     fun scheduleExitSync(workId: WorkId) {
         warmupScope.launch {
+            val counter = persistedWorkSeq.computeIfAbsent(workId.raw) { AtomicLong(0L) }
+            val seqBefore = counter.get()
             runCatching { readerEngine.flushPendingProgress() }
-            runCatching { syncCoordinator.scheduleWorkSync(workId) }
+            if (counter.get() == seqBefore) {
+                runCatching { syncCoordinator.scheduleWorkSync(workId) }
+            }
         }
     }
 

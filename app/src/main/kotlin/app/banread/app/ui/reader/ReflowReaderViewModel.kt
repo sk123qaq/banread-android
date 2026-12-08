@@ -24,6 +24,7 @@ import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.RemoteCursorBanner
 import app.banread.model.SyncCoordinator
+import app.banread.sync.DefaultSyncCoordinator
 import app.banread.model.TypographyProfile
 import app.banread.model.WorkId
 import app.banread.model.WorkOutline
@@ -408,7 +409,6 @@ class ReflowReaderViewModel(
             val existing = findBookmarkAt(cursor)
             if (existing != null) {
                 readerEngine.deleteAnnotation(workId, existing.noteId)
-                syncCoordinator?.scheduleWorkSync(workId)
                 _uiState.value = _uiState.value.copy(statusBanner = "已取消书签")
             } else {
                 readerEngine.saveAnnotation(
@@ -417,7 +417,6 @@ class ReflowReaderViewModel(
                     AnnotationTokens.BOOKMARK,
                     resolveChapterTitle(cursor.ordinal),
                 )
-                syncCoordinator?.scheduleWorkSync(workId)
                 _uiState.value = _uiState.value.copy(statusBanner = "已添加书签")
             }
             refreshAnnotations()
@@ -466,9 +465,7 @@ class ReflowReaderViewModel(
     private fun applyEditingAnnotation(colorToken: String) {
         val entry = _uiState.value.editingAnnotation ?: return
         viewModelScope.launch {
-            if (readerEngine.updateAnnotation(workId, entry.noteId, colorToken, entry.comment)) {
-                syncCoordinator?.scheduleWorkSync(workId)
-            }
+            readerEngine.updateAnnotation(workId, entry.noteId, colorToken, entry.comment)
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 editingAnnotation = _uiState.value.annotations.firstOrNull { it.noteId == entry.noteId },
@@ -479,9 +476,7 @@ class ReflowReaderViewModel(
     fun saveEditingAnnotationComment(comment: String) {
         val entry = _uiState.value.editingAnnotation ?: return
         viewModelScope.launch {
-            if (readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment.trim())) {
-                syncCoordinator?.scheduleWorkSync(workId)
-            }
+            readerEngine.updateAnnotation(workId, entry.noteId, entry.colorToken, comment.trim())
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 editingAnnotation = _uiState.value.annotations.firstOrNull { it.noteId == entry.noteId },
@@ -503,7 +498,6 @@ class ReflowReaderViewModel(
     fun deleteAnnotationById(noteId: String) {
         viewModelScope.launch {
             readerEngine.deleteAnnotation(workId, noteId)
-            syncCoordinator?.scheduleWorkSync(workId)
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 editingAnnotation = null,
@@ -959,7 +953,6 @@ class ReflowReaderViewModel(
         val sel = _uiState.value.activeSelection ?: return
         viewModelScope.launch {
             readerEngine.saveAnnotation(workId, sel.anchor, colorToken, "")
-            syncCoordinator?.scheduleWorkSync(workId)
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 activeSelection = null,
@@ -984,7 +977,6 @@ class ReflowReaderViewModel(
         val colorToken = AnnotationTokens.encode(_uiState.value.selectedHighlightStyle, "YELLOW")
         viewModelScope.launch {
             readerEngine.saveAnnotation(workId, sel.anchor, colorToken, comment.trim())
-            syncCoordinator?.scheduleWorkSync(workId)
             refreshAnnotations()
             _uiState.value = _uiState.value.copy(
                 activeSelection = null,
@@ -1050,14 +1042,23 @@ class ReflowReaderViewModel(
         if (viewModelScope.isActive) {
             viewModelScope.launch {
                 withContext(NonCancellable) {
+                    val seqBefore = (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId)
                     runCatching { readerEngine.flushPendingProgress() }
-                    syncCoordinator?.scheduleWorkSync(workId)
-                    onExitSync?.invoke(workId)
+                    val alreadyScheduledByFlush = seqBefore != null &&
+                        (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId) != seqBefore
+                    dispatchExitSync(alreadyScheduledByFlush)
                 }
             }
         } else {
+            dispatchExitSync(alreadyScheduledByFlush = false)
+        }
+    }
+
+    private fun dispatchExitSync(alreadyScheduledByFlush: Boolean) {
+        if (onExitSync != null) {
+            onExitSync.invoke(workId)
+        } else if (!alreadyScheduledByFlush) {
             syncCoordinator?.scheduleWorkSync(workId)
-            onExitSync?.invoke(workId)
         }
     }
 

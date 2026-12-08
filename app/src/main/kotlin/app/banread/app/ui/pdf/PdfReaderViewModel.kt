@@ -20,6 +20,7 @@ import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.RemoteCursorBanner
 import app.banread.model.SyncCoordinator
+import app.banread.sync.DefaultSyncCoordinator
 import app.banread.model.WorkId
 import app.banread.reader.PdfViewportState
 import app.banread.reader.RenderedPdfPage
@@ -556,10 +557,7 @@ class PdfReaderViewModel(
         val existingNoteId = bookmarkNoteIds[pageIndex]
         bookmarkJob = viewModelScope.launch {
             if (existingNoteId != null) {
-                val deleted = runCatching { readerEngine.deleteAnnotation(workId, existingNoteId) }
-                if (deleted.isSuccess) {
-                    syncCoordinator?.scheduleWorkSync(workId)
-                }
+                runCatching { readerEngine.deleteAnnotation(workId, existingNoteId) }
                 bookmarkNoteIds.remove(pageIndex)
                 _uiState.value = _uiState.value.copy(
                     bookmarkedPages = bookmarkNoteIds.keys.toSet(),
@@ -577,7 +575,6 @@ class PdfReaderViewModel(
                     )
                 }
                 if (result.isSuccess) {
-                    syncCoordinator?.scheduleWorkSync(workId)
                     val reloaded = loadBookmarkNoteIds()
                     bookmarkNoteIds.clear()
                     bookmarkNoteIds.putAll(reloaded)
@@ -871,7 +868,6 @@ class PdfReaderViewModel(
                 readerEngine.saveAnnotation(workId, anchor, "YELLOW", formattedNote)
             }
             if (result.isSuccess) {
-                syncCoordinator?.scheduleWorkSync(workId)
                 val overlays = pdfSurfaceController.annotationsForPage(pageIndex)
                 val rendered = _uiState.value.renderedPage
                 _uiState.value = _uiState.value.copy(
@@ -904,14 +900,23 @@ class PdfReaderViewModel(
         if (viewModelScope.isActive) {
             viewModelScope.launch {
                 withContext(NonCancellable) {
+                    val seqBefore = (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId)
                     runCatching { readerEngine.flushPendingProgress() }
-                    syncCoordinator?.scheduleWorkSync(workId)
-                    onExitSync?.invoke(workId)
+                    val alreadyScheduledByFlush = seqBefore != null &&
+                        (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId) != seqBefore
+                    dispatchExitSync(alreadyScheduledByFlush)
                 }
             }
         } else {
+            dispatchExitSync(alreadyScheduledByFlush = false)
+        }
+    }
+
+    private fun dispatchExitSync(alreadyScheduledByFlush: Boolean) {
+        if (onExitSync != null) {
+            onExitSync.invoke(workId)
+        } else if (!alreadyScheduledByFlush) {
             syncCoordinator?.scheduleWorkSync(workId)
-            onExitSync?.invoke(workId)
         }
     }
 

@@ -43,6 +43,8 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 class DefaultSyncCoordinator internal constructor(
     private val filesRoot: File,
@@ -60,6 +62,7 @@ class DefaultSyncCoordinator internal constructor(
 ) : SyncCoordinator {
 
     private val reconcileMutex = Mutex()
+    private val workSyncSeq = ConcurrentHashMap<String, AtomicLong>()
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -297,8 +300,12 @@ class DefaultSyncCoordinator internal constructor(
                 }.onFailure { err ->
                     if (cloudPort == null) throw err
                     if (enqueueOnFailure) {
+                        val (errKind, errMsg) = classifyPendingError(err)
                         pendingQueue.enqueueReconcile(workId)
-                        workScheduler.schedulePendingFlush()
+                        pendingQueue.recordReconcileFailure(workId, errKind, errMsg)
+                        if (errKind != PendingSyncErrorKind.AUTH_ERROR) {
+                            workScheduler.schedulePendingFlush()
+                        }
                     }
                 }
             }
@@ -457,18 +464,22 @@ class DefaultSyncCoordinator internal constructor(
         }
     }
 
-    private fun isCloudSyncEnabled(): Boolean {
+    private fun hasActiveSyncTarget(): Boolean {
         if (customStateSyncPort != null) return true
         val cfg = configStore.read()
-        return when (cfg.cloudBackend) {
+        val hasCloudTarget = when (cfg.cloudBackend) {
             CloudSyncBackend.NONE -> false
             CloudSyncBackend.WEBDAV -> cfg.webDavConfig != null
             CloudSyncBackend.S3_R2 -> cfg.s3R2Config != null
         }
+        return hasCloudTarget || !cfg.desktopBaseUrl.isNullOrBlank()
     }
 
+    fun scheduledWorkSyncCount(workId: WorkId): Long = workSyncSeq[workId.raw]?.get() ?: 0L
+
     override fun scheduleWorkSync(workId: WorkId) {
-        if (!isCloudSyncEnabled()) return
+        if (!hasActiveSyncTarget()) return
+        workSyncSeq.computeIfAbsent(workId.raw) { AtomicLong(0L) }.incrementAndGet()
         pendingQueue.enqueueReconcile(workId)
         val hasRunnable = pendingQueue.list().any { it.lastErrorKind != PendingSyncErrorKind.AUTH_ERROR }
         if (hasRunnable) {

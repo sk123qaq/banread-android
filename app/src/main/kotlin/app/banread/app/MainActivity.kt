@@ -732,7 +732,6 @@ private fun BanReadAppRoot(
                 viewModel = readerVm,
                 foliateWebAdapter = container.foliateWebAdapter,
                 onBackToDetail = {
-                    readerVm.onExitReader()
                     companionVm?.setDetent(CompanionDetent.CLOSED)
                     popBack()
                 },
@@ -861,7 +860,6 @@ private fun BanReadAppRoot(
             PdfReaderScreen(
                 viewModel = pdfVm,
                 onBack = {
-                    pdfVm.onExitReader()
                     popBack()
                 },
                 onSwitchedToReflow = {
