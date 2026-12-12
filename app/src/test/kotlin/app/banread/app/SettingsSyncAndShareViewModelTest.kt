@@ -144,6 +144,7 @@ class SettingsSyncAndShareViewModelTest {
             syncCoordinator = syncCoord,
             shareCoordinator = shareCoord,
             libraryVault = fakeVaultWithFile,
+            ioDispatcher = mainRule.dispatcher,
         )
 
         vm.updatePairUriInput("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-vm")
@@ -226,6 +227,7 @@ class SettingsSyncAndShareViewModelTest {
             aiRuntime = AiRuntimeFactory.createInMemory(),
             fontManager = null,
             appPreferences = InMemoryAppPreferencesStore(),
+            ioDispatcher = mainRule.dispatcher,
             shareCoordinator = shareCoord,
             libraryVault = vault,
         )
@@ -325,6 +327,7 @@ class SettingsSyncAndShareViewModelTest {
             aiRuntime = AiRuntimeFactory.createInMemory(),
             fontManager = null,
             appPreferences = InMemoryAppPreferencesStore(),
+            ioDispatcher = mainRule.dispatcher,
         )
 
         vm.setDesktopCatalogFilterTab(DesktopCatalogFilterTab.WITH_CACHE)

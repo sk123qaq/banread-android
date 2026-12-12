@@ -65,8 +65,23 @@ internal data class PinnedBlockResultRow(
     val createdAtMs: Long,
 )
 
+internal data class CompanionShareSizeRow(
+    val mapCount: Int,
+    val qaThreadCount: Int,
+    val artifactBytes: Long,
+    val qaBytes: Long,
+)
+
 @Dao
 internal interface CompanionDao {
+    @Query(
+        "SELECT (SELECT COUNT(*) FROM companion_results WHERE workId = :workId) AS mapCount, " +
+            "(SELECT COUNT(DISTINCT threadId) FROM qa_threads WHERE workId = :workId) AS qaThreadCount, " +
+            "(SELECT COALESCE(SUM(LENGTH(CAST(artifactJson AS BLOB))), 0) FROM companion_results WHERE workId = :workId) AS artifactBytes, " +
+            "(SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) FROM qa_threads WHERE workId = :workId) AS qaBytes",
+    )
+    suspend fun getShareSize(workId: String): CompanionShareSizeRow
+
     @Query(
         "SELECT * FROM companion_results " +
             "WHERE workId = :workId AND scopeKey = :scopeKey " +

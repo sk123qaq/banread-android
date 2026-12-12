@@ -2,37 +2,38 @@ package app.banread.ai
 
 import android.content.Context
 import app.banread.ai.internal.DefaultAiRuntime
+import app.banread.ai.internal.HttpStreamingSupport
 import app.banread.model.AiRuntime
 import app.banread.model.LlmProviderPort
 import app.banread.model.ProviderKind
 import app.banread.model.SecretVaultPort
 import java.io.File
+import okhttp3.OkHttpClient
 
-/**
- * Public entry point for `:module-ai`.
- * All HTTP DTOs, rate limiters, SSE retry mechanics, and Tink keyset persistence stay `internal`.
- */
 object AiRuntimeFactory {
 
-    fun defaultAdapters(): Map<ProviderKind, LlmProviderPort> = mapOf(
-        ProviderKind.OPENAI_COMPAT to OpenAiCompatAdapter(),
-        ProviderKind.GEMINI to GeminiAdapter(),
-        ProviderKind.ANTHROPIC to AnthropicAdapter(),
-        ProviderKind.OLLAMA to OllamaAdapter(),
-    )
+    fun defaultAdapters(baseHttpClient: OkHttpClient? = null): Map<ProviderKind, LlmProviderPort> {
+        val client = HttpStreamingSupport.defaultClient(baseHttpClient)
+        return mapOf(
+            ProviderKind.OPENAI_COMPAT to OpenAiCompatAdapter(client = client),
+            ProviderKind.GEMINI to GeminiAdapter(client = client),
+            ProviderKind.ANTHROPIC to AnthropicAdapter(client = client),
+            ProviderKind.OLLAMA to OllamaAdapter(client = client),
+        )
+    }
 
     fun create(
         context: Context,
         secretVault: SecretVaultPort = TinkKeystoreVaultAdapter(context),
-        providerAdapters: Map<ProviderKind, LlmProviderPort> = defaultAdapters(),
+        providerAdapters: Map<ProviderKind, LlmProviderPort> = emptyMap(),
         customProviderAdapters: Map<String, LlmProviderPort> = emptyMap(),
+        baseHttpClient: OkHttpClient? = null,
     ): AiRuntime {
         val appContext = context.applicationContext ?: context
-        val configDir = File(appContext.filesDir, "banread_ai_runtime")
         return DefaultAiRuntime(
             secretVault = secretVault,
-            configDir = configDir,
-            providerAdapters = providerAdapters,
+            configDir = File(appContext.filesDir, "banread_ai_runtime"),
+            providerAdapters = providerAdapters.ifEmpty { defaultAdapters(baseHttpClient) },
             customProviderAdapters = customProviderAdapters,
         )
     }
@@ -40,12 +41,13 @@ object AiRuntimeFactory {
     fun createInMemory(
         secretVault: SecretVaultPort = InMemorySecretVaultAdapter(),
         configDir: File? = null,
-        providerAdapters: Map<ProviderKind, LlmProviderPort> = defaultAdapters(),
+        providerAdapters: Map<ProviderKind, LlmProviderPort> = emptyMap(),
         customProviderAdapters: Map<String, LlmProviderPort> = emptyMap(),
+        baseHttpClient: OkHttpClient? = null,
     ): AiRuntime = DefaultAiRuntime(
         secretVault = secretVault,
         configDir = configDir,
-        providerAdapters = providerAdapters,
+        providerAdapters = providerAdapters.ifEmpty { defaultAdapters(baseHttpClient) },
         customProviderAdapters = customProviderAdapters,
     )
 }

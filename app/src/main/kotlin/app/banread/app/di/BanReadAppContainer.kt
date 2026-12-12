@@ -3,6 +3,9 @@ package app.banread.app.di
 import android.content.Context
 import app.banread.ai.AiRuntimeFactory
 import app.banread.ai.TinkKeystoreVaultAdapter
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.banread.app.data.AppPreferencesPort
 import app.banread.app.data.SharedPrefsAppPreferencesStore
 import app.banread.app.reader.FoliateReflowSurfaceController
@@ -29,21 +32,55 @@ import app.banread.sync.DefaultSyncCoordinator
 import app.banread.sync.ShareCoordinator
 import app.banread.sync.SyncCoordinatorFactory
 import app.banread.viz.WebViewVizHost
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import okhttp3.OkHttpClient
 
-class BanReadAppContainer(context: Context) : Closeable {
+class BanReadAppContainer(
+    context: Context,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val progressFlusher: (suspend () -> Unit)? = null,
+) : Closeable {
     private val appContext: Context = context.applicationContext ?: context
-    private val warmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val warmupScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val flushMutex = Mutex()
+    private val lifecycleObserverRegistered = AtomicBoolean(false)
+    @Volatile
+    private var processLifecycleObserver: DefaultLifecycleObserver? = null
+
+    val sharedHttpClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
+
+    init {
+        registerProcessLifecycleFlush()
+    }
+
+    private fun registerProcessLifecycleFlush() {
+        if (!lifecycleObserverRegistered.compareAndSet(false, true)) return
+        val observer = object : DefaultLifecycleObserver {
+            override fun onStop(owner: LifecycleOwner) {
+                flushPendingProgressAsync()
+            }
+        }
+        try {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(observer)
+            processLifecycleObserver = observer
+        } catch (_: IllegalStateException) {
+            lifecycleObserverRegistered.set(false)
+        }
+    }
 
     private val profileRegistryInitialized = AtomicBoolean(false)
     private val libraryVaultInitialized = AtomicBoolean(false)
@@ -146,6 +183,7 @@ class BanReadAppContainer(context: Context) : Closeable {
         AiRuntimeFactory.create(
             context = appContext,
             secretVault = secretVault,
+            baseHttpClient = sharedHttpClient,
         )
     }
 
@@ -158,9 +196,10 @@ class BanReadAppContainer(context: Context) : Closeable {
             companionEngineProvider = { companionEngine },
             secretVault = secretVault,
             deviceId = deviceId,
+            baseHttpClient = sharedHttpClient,
         ).also { coord ->
             appPreferences.state.value.deviceName.takeIf { it.isNotBlank() }?.let {
-                coord.updateDeviceName(it)
+                warmupScope.launch { coord.updateDeviceName(it) }
             }
         }
     }
@@ -189,6 +228,7 @@ class BanReadAppContainer(context: Context) : Closeable {
             secretVault = secretVault,
             deviceId = deviceId,
             syncCoordinator = syncCoordinator,
+            baseHttpClient = sharedHttpClient,
         ).also {
             shareCoordinatorInitialized.set(true)
         }
@@ -230,9 +270,31 @@ class BanReadAppContainer(context: Context) : Closeable {
         libraryVault to profileRegistry
     }
 
+    fun flushPendingProgressAsync() {
+        warmupScope.launch {
+            try {
+                flushMutex.withLock {
+                    val flush = progressFlusher
+                    if (flush != null) {
+                        flush()
+                    } else if (readerEngineInitialized.get()) {
+                        readerEngine.flushPendingProgress()
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun flushPendingProgressAsyncIfInitialized() {
+        if (readerEngineInitialized.get() || progressFlusher != null) flushPendingProgressAsync()
+    }
+
     suspend fun flushPendingProgressIfInitialized() {
         if (readerEngineInitialized.get()) {
-            runCatching { readerEngine.flushPendingProgress() }
+            flushMutex.withLock { readerEngine.flushPendingProgress() }
         }
     }
 
@@ -257,6 +319,14 @@ class BanReadAppContainer(context: Context) : Closeable {
     }
 
     override fun close() {
+        processLifecycleObserver?.let { observer ->
+            try {
+                ProcessLifecycleOwner.get().lifecycle.removeObserver(observer)
+            } catch (_: IllegalStateException) {
+            }
+        }
+        processLifecycleObserver = null
+        lifecycleObserverRegistered.set(false)
         warmupScope.cancel()
         if (shareCoordinatorInitialized.get()) runCatching { shareCoordinator.close() }
         if (webViewVizHostInitialized.get()) runCatching { webViewVizHost.release() }

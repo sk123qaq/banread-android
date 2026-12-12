@@ -529,6 +529,54 @@ internal class RoomLibraryVault private constructor(
         )
     }
 
+    override suspend fun loadChapterInputs(workId: WorkId, ordinal: ChapterOrdinal): BookSlice? =
+        withContext(Dispatchers.IO) {
+            val rawWork = dao.findWorkById(workId.raw) ?: return@withContext null
+            ensureWorkCompiledUpToDate(rawWork)
+            val chapter = dao.getChapter(workId.raw, ordinal.value) ?: return@withContext null
+            loadChapterSlice(workId, chapter, dao.getBlocksForChapter(workId.raw, ordinal.value), ordinal)
+        }
+
+    override suspend fun loadChapterInputsForBlock(workId: WorkId, blockId: BlockId): BookSlice? =
+        withContext(Dispatchers.IO) {
+            val rawWork = dao.findWorkById(workId.raw) ?: return@withContext null
+            ensureWorkCompiledUpToDate(rawWork)
+            val block = dao.findBlock(workId.raw, blockId.value) ?: return@withContext null
+            val ordinal = ChapterOrdinal(block.ordinal)
+            val chapter = dao.getChapter(workId.raw, ordinal.value) ?: return@withContext null
+            loadChapterSlice(workId, chapter, dao.getBlocksForChapter(workId.raw, ordinal.value), ordinal)
+        }
+
+    private suspend fun loadChapterSlice(
+        workId: WorkId,
+        chapter: ChapterEntity,
+        blocks: List<ChapterBlockEntity>,
+        ordinal: ChapterOrdinal,
+    ): BookSlice = BookSlice(
+        workId = workId,
+        chapters = listOf(
+            ChapterSlice(
+                ordinal = ordinal,
+                title = chapter.title,
+                role = chapter.chapterRole,
+                contentHash = ChapterContentHash(chapter.chapterContentSha256),
+                blocks = blocks.map { BookBlock(BlockId(it.blockId), it.cleanText) },
+            ),
+        ),
+        footnotes = dao.getFootnotesForChapter(workId.raw, ordinal.value).map { fn ->
+            FootnoteLink(
+                id = fn.footnoteId,
+                workId = workId,
+                sourceChapterOrdinal = ChapterOrdinal(fn.sourceChapterOrdinal),
+                sourceBlockId = BlockId(fn.sourceBlockId),
+                marker = fn.marker,
+                targetChapterOrdinal = ChapterOrdinal(fn.targetChapterOrdinal),
+                targetBlockId = BlockId(fn.targetBlockId),
+                previewText = fn.noteText.take(120),
+            )
+        },
+    )
+
     override suspend fun loadBookInputs(
         workId: WorkId,
     ): BookSlice = withContext(Dispatchers.IO) {

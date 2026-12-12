@@ -734,24 +734,40 @@
         clearActiveBlock();
     }
 
+    function companionPinsSignature(pins) {
+        return JSON.stringify((pins || []).map(function (entry) {
+            var chips = Array.isArray(entry && entry.chips) ? entry.chips.map(function (chip) {
+                return [String(chip.toolId || ''), String(chip.label || '伴读')];
+            }).sort(function (a, b) {
+                return (a[0] + '\u0000' + a[1]).localeCompare(b[0] + '\u0000' + b[1]);
+            }) : [];
+            return [String(entry && entry.blockId || ''), chips];
+        }).sort(function (a, b) { return a[0].localeCompare(b[0]); }));
+    }
+
     function renderCompanionPins(doc, sectionIndex) {
         if (!doc || typeof doc.querySelectorAll !== 'function') return;
         var pins = state.companionPins || [];
-        if (pins.length === 0 && !state.hasRenderedCompanionPins && !doc.__banreadHasCompanionPins) {
-            return;
-        }
         var oldBars = doc.querySelectorAll('.companion-pin-bar[data-companion-pin-for]');
-        for (var i = 0; i < oldBars.length; i++) {
-            if (oldBars[i].parentNode) oldBars[i].parentNode.removeChild(oldBars[i]);
-        }
-        var oldMarked = doc.querySelectorAll('.has-companion-pin');
-        for (var j = 0; j < oldMarked.length; j++) {
-            oldMarked[j].classList.remove('has-companion-pin');
-        }
+        var hasDomBars = oldBars.length > 0;
+        var hasPinClass = doc.querySelectorAll('.has-companion-pin').length > 0;
+        var signature = companionPinsSignature(pins);
         if (pins.length === 0) {
-            doc.__banreadHasCompanionPins = false;
-            state.hasRenderedCompanionPins = false;
+            if (!state.hasRenderedCompanionPins && !doc.__banreadHasCompanionPins && !hasDomBars && !hasPinClass) {
+                return;
+            }
+            if (doc.__banreadCompanionPinsSignature === signature && !doc.__banreadHasCompanionPins && !hasDomBars && !hasPinClass) {
+                return;
+            }
+        } else if (doc.__banreadCompanionPinsSignature === signature && doc.__banreadHasCompanionPins && hasDomBars) {
             return;
+        }
+        doc.__banreadCompanionPinsSignature = signature;
+        var barsById = {};
+        for (var i = 0; i < oldBars.length; i++) barsById[oldBars[i].getAttribute('data-companion-pin-for')] = oldBars[i];
+        var desired = {};
+        for (var p = 0; p < pins.length; p++) {
+            if (pins[p] && pins[p].blockId) desired[String(pins[p].blockId)] = pins[p];
         }
         var blocks = doc.querySelectorAll('[data-block-id]');
         var byId = {};
@@ -760,16 +776,32 @@
             if (id) byId[id] = blocks[k];
         }
         var ord = getOrdinalFromDoc(doc, sectionIndex);
+        var activePinnedIds = {};
         var renderedAny = false;
-        for (var p = 0; p < pins.length; p++) {
-            var entry = pins[p];
-            if (!entry || !entry.blockId || !byId[entry.blockId]) continue;
-            var target = byId[entry.blockId];
-            target.classList.add('has-companion-pin');
-            var bar = doc.createElement('div');
-            bar.className = 'companion-pin-bar';
-            bar.setAttribute('data-companion-pin-for', entry.blockId);
+        for (var blockId in desired) {
+            if (!desired.hasOwnProperty(blockId) || !byId[blockId]) continue;
+            var entry = desired[blockId];
+            var target = byId[blockId];
             var chips = Array.isArray(entry.chips) ? entry.chips : [];
+            var bar = barsById[blockId];
+            if (chips.length === 0) {
+                if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+                target.classList.remove('has-companion-pin');
+                continue;
+            }
+            activePinnedIds[blockId] = true;
+            var blockSignature = companionPinsSignature([entry]);
+            if (bar && bar.getAttribute('data-companion-pin-signature') === blockSignature) {
+                target.classList.add('has-companion-pin');
+                renderedAny = true;
+                continue;
+            }
+            if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+            target.classList.add('has-companion-pin');
+            bar = doc.createElement('div');
+            bar.className = 'companion-pin-bar';
+            bar.setAttribute('data-companion-pin-for', blockId);
+            bar.setAttribute('data-companion-pin-signature', blockSignature);
             for (var c = 0; c < chips.length; c++) {
                 (function (blkId, chip) {
                     var btn = doc.createElement('button');
@@ -787,12 +819,25 @@
                         });
                     });
                     bar.appendChild(btn);
-                })(entry.blockId, chips[c]);
+                })(blockId, chips[c]);
             }
-            if (chips.length > 0 && typeof target.insertAdjacentElement === 'function') {
+            if (typeof target.insertAdjacentElement === 'function') {
                 target.insertAdjacentElement('afterend', bar);
             }
             renderedAny = true;
+        }
+        for (var oldId in barsById) {
+            if (!barsById.hasOwnProperty(oldId)) continue;
+            var targetBlock = byId[oldId];
+            if (!activePinnedIds[oldId] && targetBlock) targetBlock.classList.remove('has-companion-pin');
+            if (!activePinnedIds[oldId] && barsById[oldId].parentNode) barsById[oldId].parentNode.removeChild(barsById[oldId]);
+        }
+        var markedBlocks = doc.querySelectorAll('.has-companion-pin');
+        for (var m = 0; m < markedBlocks.length; m++) {
+            var markedId = markedBlocks[m].getAttribute('data-block-id');
+            if (!markedId || !activePinnedIds[markedId]) {
+                markedBlocks[m].classList.remove('has-companion-pin');
+            }
         }
         doc.__banreadHasCompanionPins = renderedAny;
         state.hasRenderedCompanionPins = renderedAny;

@@ -65,6 +65,71 @@ class AiRuntimeContractTest {
     private fun baseUrl(): String = "http://127.0.0.1:$port"
 
     @Test
+    fun `user JSON schema capability is honored across providers`() = runTest {
+        server.start()
+        val providers = listOf(
+            ProviderKind.OPENAI_COMPAT to "/v1/chat/completions",
+            ProviderKind.GEMINI to "/v1beta/models/gemini-2.5-flash:streamGenerateContent",
+            ProviderKind.OLLAMA to "/api/chat",
+            ProviderKind.ANTHROPIC to "/v1/messages",
+        )
+        server.route("/") { req ->
+                capturedBodies += req.body
+                TestHttpResponse(200, emptyMap(), "data: [DONE]\n\n".toByteArray())
+            }
+        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_capabilities"))
+        for ((kind, _) in providers) {
+            runtime.saveProviderConfig(
+                ProviderConfig(
+                    id = "capability-test",
+                    displayName = "Capability Test",
+                    kind = kind,
+                    endpoint = baseUrl(),
+                    modelId = "test-model",
+                    capabilities = ProviderCapabilities(supportsJsonSchema = true, supportsVision = false, contextWindow = 32_000),
+                ),
+                rawApiKey = "test-key",
+            )
+            val emitted = mutableSetOf<Boolean>()
+            for (allowed in listOf(false, true)) {
+                runtime.saveProviderConfig(
+                    ProviderConfig(
+                        id = "capability-test",
+                        displayName = "Capability Test",
+                        kind = kind,
+                        endpoint = baseUrl(),
+                        modelId = "test-model",
+                        capabilities = ProviderCapabilities(allowed, false, 32_000),
+                    ),
+                    rawApiKey = "test-key",
+                )
+                runtime.streamCompletion(
+                    LlmPromptRequest(
+                        providerId = "capability-test",
+                        systemPrompt = "s",
+                        userPrompt = "u",
+                        expectJson = true,
+                    ),
+                ).toList()
+                val body = capturedBodies.last()
+                val root = json.parseToJsonElement(body).jsonObject
+                val jsonEnabled = when (kind) {
+                    ProviderKind.OPENAI_COMPAT -> root.containsKey("response_format")
+                    ProviderKind.GEMINI -> root["generationConfig"]?.jsonObject?.containsKey("responseMimeType") == true
+                    ProviderKind.OLLAMA -> root["format"]?.jsonPrimitive?.content == "json"
+                    ProviderKind.ANTHROPIC -> false
+                }
+                emitted += jsonEnabled
+            }
+            assertEquals(
+                if (kind == ProviderKind.ANTHROPIC) setOf(false) else setOf(false, true),
+                emitted,
+            )
+        }
+    }
+
+
+    @Test
     fun `OpenAiCompatAdapter splits DeepSeek reasoning_content from content and sends vision base64`() = runTest {
         server.route("/v1/chat/completions") { req ->
             capturedBodies += req.body

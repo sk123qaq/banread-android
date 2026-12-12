@@ -116,6 +116,7 @@ class W31QuickShareConvergenceTest {
             aiRuntime = AiRuntimeFactory.createInMemory(),
             fontManager = null,
             appPreferences = InMemoryAppPreferencesStore(),
+            ioDispatcher = mainRule.dispatcher,
         )
 
         vm.openShareSendDialog()

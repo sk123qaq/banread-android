@@ -17,6 +17,7 @@ import app.banread.model.ChapterContentHash
 import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterRole
 import app.banread.model.CompanionEngine
+import app.banread.model.CompanionShareEstimate
 import app.banread.model.DeviceId
 import app.banread.model.DeviceProgressShard
 import app.banread.model.LibraryVault
@@ -110,7 +111,7 @@ class ThreeChannelShareTest {
         val newShaReceiver = createPeer("rx_new", DeviceId("rx-new"))
 
         val bookSha = "d".repeat(64)
-        val bcBook = writeBcBook(tempFolder.newFile("B0042.bcbook"), "B0042", "雾夜档案", bookSha)
+        val bcBook = writeBcBook(tempFolder.newFile("B0042.bcbook"), "B0042", "雾夜档案", bookSha, extraChapterText = "streaming-payload-".repeat(15_000))
         sender.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
         sameShaReceiver.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
 
@@ -155,6 +156,9 @@ class ThreeChannelShareTest {
         val shareUrl = sendRes.shareUrl!!
         assertTrue(shareUrl.startsWith("$relayBaseUrl/s/br_r2test01#k="))
 
+        val storedBookCipher = relayStorage["/s/br_r2test01/book"]!!
+        assertEquals("BRSHGCM2", storedBookCipher.copyOfRange(0, 8).toString(Charsets.US_ASCII))
+        assertTrue("R2 book relay must contain a streaming v2 chunk", storedBookCipher.size > 20 + 4 + 16)
         val storedManifestCipher = relayStorage["/s/br_r2test01/manifest"]!!
         assertFalse(storedManifestCipher.toString(Charsets.UTF_8).contains("雾夜档案"))
         assertTrue(relayRequests.none { "#k=" in it })
@@ -383,6 +387,93 @@ class ThreeChannelShareTest {
         assertEquals(5_000L, persistedC.updatedAtEpochMs)
     }
 
+    @Test
+    fun `manifest estimate uses SQL metadata without serializing companion payload`() = runTest {
+        val sender = createPeer("estimate-sender", DeviceId("estimate-device"))
+        val bcBook = writeBcBook(tempFolder.newFile("B0098.bcbook"), "B0098", "轻量清单", "a".repeat(64))
+        val imported = sender.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+        val delegate = sender.companion
+        val estimateOnlyCompanion = object : CompanionEngine by delegate {
+            override suspend fun estimateShareCompanionData(
+                workId: WorkId,
+                includeMaps: Boolean,
+                includeQa: Boolean,
+            ): CompanionShareEstimate = CompanionShareEstimate(mapCount = 2, qaThreadCount = 1, jsonBytes = 999L)
+
+            override suspend fun exportShareCompanionData(
+                workId: WorkId,
+                includeMaps: Boolean,
+                includeQa: Boolean,
+            ): SharedCompanionPayload = error("Manifest estimation must not export a full payload")
+        }
+        val share = SyncCoordinatorFactory.createShareCoordinator(
+            context,
+            tempFolder.newFolder("estimate-share-root"),
+            sender.vault,
+            sender.reader,
+            estimateOnlyCompanion,
+            InMemorySecretVaultAdapter(),
+            DeviceId("estimate-device"),
+        ).also { closeables += it }
+
+        val manifest = share.estimateShareManifest(imported.workId, ShareScopeSelection())
+
+        assertEquals(999L, manifest.companionSizeBytes)
+        assertEquals(2, manifest.mapCount)
+        assertEquals(1, manifest.qaCount)
+        assertEquals(bcBook.length(), manifest.bookSizeBytes)
+    }
+
+    @Test
+    fun `manifest estimate includes notes bytes while real export populates exact payload size`() = runTest {
+        val sender = createPeer("estimate-notes-sender", DeviceId("estimate-notes-device"))
+        val bcBook = writeBcBook(tempFolder.newFile("B0099.bcbook"), "B0099", "批注大小估算", "b".repeat(64))
+        val imported = sender.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+        val anchor = sender.vault.resolveAnchor(imported.workId, ChapterOrdinal(1), BlockId("B01"))
+        sender.reader.saveAnnotation(imported.workId, anchor, "YELLOW", "第一条长批注用于验证估算体积")
+
+        val delegate = sender.companion
+        var estimateCalls = 0
+        val trackedCompanion = object : CompanionEngine by delegate {
+            override suspend fun estimateShareCompanionData(
+                workId: WorkId,
+                includeMaps: Boolean,
+                includeQa: Boolean,
+            ): CompanionShareEstimate {
+                estimateCalls++
+                return CompanionShareEstimate(mapCount = 0, qaThreadCount = 0, jsonBytes = 0L)
+            }
+        }
+        val share = SyncCoordinatorFactory.createShareCoordinator(
+            context,
+            tempFolder.newFolder("estimate-notes-root"),
+            sender.vault,
+            sender.reader,
+            trackedCompanion,
+            InMemorySecretVaultAdapter(),
+            DeviceId("estimate-notes-device"),
+        ).also { closeables += it }
+
+        val notesOnlyEstimate = share.estimateShareManifest(
+            imported.workId,
+            ShareScopeSelection(includeMaps = false, includeQa = false, includeNotes = true, includeProgress = false),
+        )
+        assertEquals(1, estimateCalls)
+        assertEquals(1, notesOnlyEstimate.noteCount)
+        assertTrue("notes-only estimate must report non-zero companionSizeBytes", notesOnlyEstimate.companionSizeBytes > 0L)
+
+        val exported = share.exportOfflinePackage(
+            workId = imported.workId,
+            selection = ShareScopeSelection(includeMaps = false, includeQa = false, includeNotes = true, includeProgress = false),
+            exportAsBcShare = false,
+        ).getOrThrow()
+        assertEquals("real export must NOT call estimateShareCompanionData", 1, estimateCalls)
+        java.util.zip.ZipFile(exported.packageFilePath!!).use { zf ->
+            val companionEntryBytes = zf.getInputStream(zf.getEntry("companion.json")).use { it.readBytes() }
+            assertEquals(companionEntryBytes.size.toLong(), exported.manifest.companionSizeBytes)
+        }
+    }
+
     private fun createPeer(dirName: String, deviceId: DeviceId): PeerHarness {
         val root = tempFolder.newFolder(dirName)
         val vault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true).also { closeables += it as Closeable }
@@ -399,10 +490,10 @@ class ThreeChannelShareTest {
         return PeerHarness(vault, reader, companion, share)
     }
 
-    private fun writeBcBook(dest: File, uid: String, title: String, bookSourceSha: String): File {
+    private fun writeBcBook(dest: File, uid: String, title: String, bookSourceSha: String, extraChapterText: String = ""): File {
         val chapters = (1..4).map { ord ->
             val n = ord.toString().padStart(2, '0')
-            "${n}_ch.md" to "# 第 $ord 章\n\n第 $ord 章测试文本内容。\n"
+            "${n}_ch.md" to "# 第 $ord 章\n\n第 $ord 章测试文本内容。\n${if (ord == 4) extraChapterText else ""}"
         }
         val entries = chapters.mapIndexed { idx, (name, text) ->
             val ord = idx + 1

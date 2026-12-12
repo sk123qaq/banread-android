@@ -1,6 +1,8 @@
 package app.banread.companion
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import app.banread.companion.internal.RoomCompanionEngine
 import app.banread.model.AiRuntime
 import app.banread.model.CompanionEngine
@@ -22,6 +24,7 @@ object CompanionEngineFactory {
         context: Context,
         filesRoot: File,
         allowInMemoryDb: Boolean = false,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): CompanionEngine {
         val appContext = context.applicationContext ?: context
         return RoomCompanionEngine.create(
@@ -32,6 +35,7 @@ object CompanionEngineFactory {
             context = appContext,
             filesRoot = filesRoot,
             allowInMemoryDb = allowInMemoryDb,
+            ioDispatcher = ioDispatcher,
         )
     }
 }

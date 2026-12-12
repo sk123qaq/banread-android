@@ -38,7 +38,7 @@ class SettingsViewModelTest {
     @Test
     fun `editor state redacts plaintext api keys and only exposes masked summaries`() = runTest {
         val runtime = AiRuntimeFactory.createInMemory()
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore())
+        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
         vm.openAddByokDialog()
 
         val plaintext = "sk-live-1234567890"
@@ -58,7 +58,7 @@ class SettingsViewModelTest {
         assertEquals(9, ProviderPresetCatalog.presets.size)
 
         val runtime = AiRuntimeFactory.createInMemory()
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore())
+        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
 
         vm.openAddByokDialog()
         vm.applyPreset("gemini")
@@ -121,7 +121,7 @@ class SettingsViewModelTest {
             rawApiKey = "sk-secret-1234",
         )
 
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore())
+        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
         assertEquals(1, vm.uiState.value.providers.size)
 
         val (badge, title) = SettingsViewModel.formatProviderCardTitle(vm.uiState.value.providers.first())
@@ -171,7 +171,7 @@ class SettingsViewModelTest {
     @Test
     fun `BYOK editor rejects endpoint without http or https scheme in both fetchAvailableModels and saveByokEditor`() = runTest {
         val runtime = AiRuntimeFactory.createInMemory()
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore())
+        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
 
         vm.openAddByokDialog()
         vm.updateEditorEndpoint("api.deepseek.com/v1")
@@ -203,7 +203,7 @@ class SettingsViewModelTest {
                 ProviderKind.OLLAMA to permissiveAdapter,
             ),
         )
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore())
+        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
 
         vm.openAddByokDialog()
         vm.updateEditorApiKey("sk-test-key")

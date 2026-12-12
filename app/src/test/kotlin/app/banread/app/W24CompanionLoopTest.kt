@@ -21,6 +21,9 @@ import app.banread.model.ToolId
 import app.banread.model.WorkId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -266,6 +269,76 @@ class W24CompanionLoopTest {
         assertTrue(stale.isActiveArtifactStale)
         assertTrue(stale.isActiveArtifactPinned)
         assertEquals(256L, stale.activeArtifactTokenCost)
+    }
+
+    @Test
+    fun `streaming throttle coalesces bursts and terminal done flushes every token`() = runTest {
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary("w_loop", "明清贸易史", profileId = "history"))
+        }
+        val registry = loadTestProfileRegistry()
+        val companion = FakeCompanionEngine(registry)
+        val deltaSchedule = listOf(
+            1_000L to "t1 ",
+            1_010L to "t2 ",
+            1_020L to "t3 ",
+            1_070L to "t4 ",
+            1_080L to "t5 ",
+        )
+        val streamedText = deltaSchedule.joinToString("") { it.second }
+        val cardMarkdown = "$streamedText[已审计]"
+        var clockMs = 1_000L
+        companion.askHandler = { question ->
+            flow {
+                if (question == "仅卡片") {
+                    emit(CompanionEvent.Done(AuditedArtifact.MarkdownReadCard(caption = "回答", markdown = "卡片优先正文")))
+                } else {
+                    deltaSchedule.forEach { (timeMs, delta) ->
+                        clockMs = timeMs
+                        emit(CompanionEvent.StreamingDelta(delta, isThinking = false))
+                        kotlinx.coroutines.yield()
+                    }
+                    emit(CompanionEvent.Done(AuditedArtifact.MarkdownReadCard(caption = "回答", markdown = cardMarkdown)))
+                }
+            }
+        }
+        val vm = CompanionViewModel(
+            companion,
+            vault,
+            FakeReaderEngine(),
+            registry,
+            FakeVizHostController(),
+            streamingThrottleMs = 60L,
+            nowMs = { clockMs },
+        )
+        val emissions = mutableListOf<Pair<Boolean, String>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect { state ->
+                val msg = state.qaMessages.firstOrNull() ?: return@collect
+                if (msg.answerMarkdown.isNotEmpty()) {
+                    val snap = msg.isStreaming to msg.answerMarkdown
+                    if (emissions.lastOrNull() != snap) emissions += snap
+                }
+            }
+        }
+        vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
+        vm.askFollowUp("完整输出")
+        runCurrent()
+        assertEquals(
+            listOf(
+                true to "t1 ",
+                true to "t1 t2 t3 t4 ",
+                false to cardMarkdown,
+            ),
+            emissions,
+        )
+        assertEquals(cardMarkdown, vm.uiState.value.qaMessages.single().answerMarkdown)
+        assertFalse(vm.uiState.value.qaMessages.single().isStreaming)
+
+        vm.askFollowUp("仅卡片")
+        runCurrent()
+        assertEquals("卡片优先正文", vm.uiState.value.qaMessages.last().answerMarkdown)
+        assertFalse(vm.uiState.value.qaMessages.last().isStreaming)
     }
 
     @Test

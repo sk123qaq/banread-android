@@ -68,9 +68,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -524,7 +526,43 @@ fun PerspectivePickerDialog(
 
 private val BLOCK_CHIP_REGEX = Regex("""`?\[(B\d+)\]`?""")
 private val HEADING_PREFIX = Regex("^#{1,6} ")
+private val TAG_REGEX = Regex("""\[(原文|补充|举例)]""")
 private val DIVIDER_LINE = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
+private val INLINE_MARKDOWN_REGEX = Regex(
+    """\*\*([^*]+)\*\*|`([^`]+)`|(?<!\*)\*(?!\s)([^*]+?)(?<!\s)\*(?!\*)|${TAG_REGEX.pattern}""",
+)
+
+internal fun inlineMarkdownAnnotatedString(
+    text: String,
+    tagColor: (String) -> Color,
+    codeBackground: Color,
+): AnnotatedString = buildAnnotatedString {
+    var index = 0
+    for (match in INLINE_MARKDOWN_REGEX.findAll(text)) {
+        if (match.range.first > index) append(text.substring(index, match.range.first))
+        when {
+            match.groupValues[1].isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                append(match.groupValues[1])
+            }
+            match.groupValues[2].isNotEmpty() -> withStyle(
+                SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground),
+            ) {
+                append(match.groupValues[2])
+            }
+            match.groupValues[3].isNotEmpty() -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                append(match.groupValues[3])
+            }
+            else -> {
+                val tag = match.groupValues[4]
+                withStyle(SpanStyle(color = tagColor(tag), fontWeight = FontWeight.Bold)) {
+                    append("[$tag]")
+                }
+            }
+        }
+        index = match.range.last + 1
+    }
+    if (index < text.length) append(text.substring(index))
+}
 
 internal fun markdownHeadingText(line: String): String? =
     if (HEADING_PREFIX.containsMatchIn(line)) HEADING_PREFIX.replace(line, "") else null
@@ -576,28 +614,11 @@ fun ClickableBlockMarkdownText(
                 .distinctBy { it.value }
                 .toList()
 
-            val displayText = cleanLine
-                .replace("**", "")
-                .replace("`", "")
-
-            val annotated = buildAnnotatedString {
-                var idx = 0
-                val tagRegex = Regex("""\[(原文|补充|举例)\]""")
-                for (match in tagRegex.findAll(displayText)) {
-                    if (match.range.first > idx) {
-                        append(displayText.substring(idx, match.range.first))
-                    }
-                    val tag = match.groupValues[1]
-                    val tagColor = if (tag == "原文") palette.pine else palette.amber
-                    withStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.Bold)) {
-                        append("[$tag]")
-                    }
-                    idx = match.range.last + 1
-                }
-                if (idx < displayText.length) {
-                    append(displayText.substring(idx))
-                }
-            }
+            val annotated = inlineMarkdownAnnotatedString(
+                text = cleanLine,
+                tagColor = { tag -> if (tag == "原文") palette.pine else palette.amber },
+                codeBackground = palette.paperDeep,
+            )
 
             Text(
                 text = annotated,

@@ -31,7 +31,7 @@ internal data class PersistedSyncConfig(
 
 internal class SyncConfigStore(
     private val configFile: File,
-    initialDeviceId: DeviceId? = null,
+    private val initialDeviceId: DeviceId? = null,
 ) {
     private val rwLock = ReentrantReadWriteLock()
     private val json = Json {
@@ -41,7 +41,11 @@ internal class SyncConfigStore(
     }
 
     @Volatile
-    private var cached: PersistedSyncConfig = loadOrInit(initialDeviceId)
+    private var cached: PersistedSyncConfig? = null
+
+    private fun ensureLoaded(initialDeviceId: DeviceId?): PersistedSyncConfig = synchronized(this) {
+        cached ?: loadOrInit(initialDeviceId).also { cached = it }
+    }
 
     private fun loadOrInit(initialDeviceId: DeviceId?): PersistedSyncConfig {
         val loaded = if (configFile.isFile) {
@@ -61,11 +65,12 @@ internal class SyncConfigStore(
         return config
     }
 
-    fun read(): PersistedSyncConfig = rwLock.read { cached }
+    fun read(): PersistedSyncConfig = rwLock.read { ensureLoaded(initialDeviceId) }
 
     fun update(transform: (PersistedSyncConfig) -> PersistedSyncConfig): PersistedSyncConfig =
         rwLock.write {
-            val next = transform(cached)
+            val current = ensureLoaded(initialDeviceId)
+            val next = transform(current)
             cached = next
             writeAtomic(next)
             next
@@ -106,7 +111,7 @@ internal class SyncConfigStore(
         fun shared(configFile: File, initialDeviceId: DeviceId? = null): SyncConfigStore {
             val key = runCatching { configFile.canonicalFile.path }.getOrElse { configFile.absolutePath }
             return instances.compute(key) { _, existing ->
-                if (existing != null && configFile.isFile) {
+                if (existing != null && (existing.cached == null || configFile.isFile)) {
                     existing
                 } else {
                     SyncConfigStore(configFile, initialDeviceId)

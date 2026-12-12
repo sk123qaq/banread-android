@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -1006,7 +1008,16 @@ private fun LanDirectShareCard(
     val palette = BanReadTheme.palette
     val activeUrl = sendState.activeLanSession?.baseUrl
     val pairingCode = sendState.activeLanSession?.pairingCode
-    val qrBitmap = remember(activeUrl) { activeUrl?.let { QrCodeGenerator.encodeBitmap(it, 420) } }
+    var qrBitmap by remember(activeUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(activeUrl) {
+        qrBitmap = if (activeUrl == null) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                QrCodeGenerator.encodeBitmap(activeUrl, 420)?.asImageBitmap()
+            }
+        }
+    }
 
     BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
         Column(
@@ -1045,7 +1056,8 @@ private fun LanDirectShareCard(
 
             MultiBookScanHint(summary = summary)
 
-            if (qrBitmap != null && activeUrl != null) {
+            val currentQrBitmap = qrBitmap
+            if (currentQrBitmap != null && activeUrl != null) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1057,7 +1069,7 @@ private fun LanDirectShareCard(
                         border = BorderStroke(1.dp, palette.line),
                     ) {
                         Image(
-                            bitmap = qrBitmap.asImageBitmap(),
+                            bitmap = currentQrBitmap,
                             contentDescription = "分享二维码",
                             modifier = Modifier
                                 .size(180.dp)

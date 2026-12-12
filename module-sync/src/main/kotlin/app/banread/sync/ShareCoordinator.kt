@@ -10,6 +10,7 @@ import app.banread.model.DeviceProgressShard
 import app.banread.model.LibraryVault
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReaderEngine
+import app.banread.model.ReadingAnchor
 import app.banread.model.SecretVaultPort
 import app.banread.model.SharedCompanionArtifact
 import app.banread.model.SharedCompanionPayload
@@ -30,6 +31,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.source
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
@@ -133,9 +136,9 @@ class ShareCoordinator internal constructor(
     suspend fun estimateShareManifest(
         workId: WorkId,
         selection: ShareScopeSelection,
-    ): ShareManifest {
-        val prepared = prepareShareData(workId, selection, shareId = generateShareId())
-        return prepared.manifest
+    ): ShareManifest = withContext(ioDispatcher) {
+        val prepared = prepareShareData(workId, selection, shareId = generateShareId(), estimateOnly = true)
+        prepared.manifest
     }
 
 
@@ -169,9 +172,21 @@ class ShareCoordinator internal constructor(
             if (selection.includeBookFile) {
                 val bookFile = prepared.bookFile
                     ?: throw AppFailureException(AppFailure.UnsupportedDrmOrFormat("找不到原书文件：${workId.raw}"))
-                val encBook = ShareAesGcmCrypto.encrypt(bookFile.readBytes(), aesKey, shareId, "book")
-                uploadRelayPart("$relayBaseUrl/s/$shareId/book", encBook, uploadToken)
-                totalUploaded += encBook.size
+                if (bookFile.length() > MAX_R2_BOOK_BYTES) {
+                    throw AppFailureException(AppFailure.CapacityPreflightBlocked(MAX_R2_BOOK_BYTES.toLong(), "原书超过 R2 64 MiB 上限"))
+                }
+                val encryptedBook = File.createTempFile("banread-r2-book", ".enc", context?.cacheDir)
+                try {
+                    val cipherLength = encryptedBook.outputStream().use { encryptedOut ->
+                        bookFile.inputStream().buffered().use { plainIn ->
+                            ShareAesGcmCrypto.encryptStream(plainIn, encryptedOut, aesKey, shareId, "book")
+                        }
+                    }
+                    uploadRelayFile("$relayBaseUrl/s/$shareId/book", encryptedBook, uploadToken)
+                    totalUploaded += cipherLength
+                } finally {
+                    encryptedBook.delete()
+                }
             }
 
             val shareUrl = "${relayBaseUrl.trimEnd('/')}/s/$shareId#k=$keyFrag"
@@ -461,6 +476,7 @@ class ShareCoordinator internal constructor(
         workId: WorkId,
         selection: ShareScopeSelection,
         shareId: String,
+        estimateOnly: Boolean = false,
     ): PreparedShareData {
         val summary = libraryVault.getWorkSummary(workId)
             ?: throw NoSuchElementException("Work not found: ${workId.raw}")
@@ -469,11 +485,20 @@ class ShareCoordinator internal constructor(
             ?: bookFile?.let { sha256Hex(it) }
             ?: "0".repeat(64)
 
-        val companionPayload = companionEngine.exportShareCompanionData(
-            workId = workId,
-            includeMaps = selection.includeMaps,
-            includeQa = selection.includeQa,
-        )
+        val companionEstimate = if (estimateOnly) {
+            companionEngine.estimateShareCompanionData(workId, selection.includeMaps, selection.includeQa)
+        } else {
+            null
+        }
+        val companionPayload = if (companionEstimate == null) {
+            companionEngine.exportShareCompanionData(
+                workId = workId,
+                includeMaps = selection.includeMaps,
+                includeQa = selection.includeQa,
+            )
+        } else {
+            null
+        }
         val notes = if (selection.includeNotes) {
             readerEngine.listNoteLogEntries(workId, includeDeleted = false)
         } else {
@@ -485,14 +510,33 @@ class ShareCoordinator internal constructor(
             null
         }
 
-        val bundle = ShareCompanionBundle(
-            schemaVersion = 1,
-            artifacts = companionPayload.artifacts,
-            notes = notes,
-            qaTurns = companionPayload.qaTurns,
-            progress = progress,
-        )
-        val companionBytes = json.encodeToString(ShareCompanionBundle.serializer(), bundle).toByteArray(Charsets.UTF_8)
+        val companionBytes = if (estimateOnly && companionEstimate != null) {
+            ByteArray(0)
+        } else {
+            val bundle = ShareCompanionBundle(
+                schemaVersion = 1,
+                artifacts = companionPayload!!.artifacts,
+                notes = notes,
+                qaTurns = companionPayload.qaTurns,
+                progress = progress,
+            )
+            json.encodeToString(ShareCompanionBundle.serializer(), bundle).toByteArray(Charsets.UTF_8)
+        }
+
+        val estimatedCompanionSizeBytes = if (estimateOnly && companionEstimate != null) {
+            val notesBytes = notes.sumOf { entry ->
+                val anchorBytes = when (val anchor = entry.anchor) {
+                    is ReadingAnchor.BlockOffset -> anchor.snippet.toByteArray(Charsets.UTF_8).size
+                    is ReadingAnchor.ReflowCfi -> anchor.textQuote.exact.toByteArray(Charsets.UTF_8).size + anchor.cfi.length
+                    is ReadingAnchor.PdfPage -> 32
+                }
+                128L + entry.comment.toByteArray(Charsets.UTF_8).size + anchorBytes
+            }
+            val progressBytes = if (progress != null) 256L else 0L
+            companionEstimate.jsonBytes + notesBytes + progressBytes
+        } else {
+            companionBytes.size.toLong()
+        }
 
         val defaultFileName = bookFile?.name ?: "${workId.raw}.${summary.format.lowercase()}"
         val bookSize = bookFile?.length() ?: 0L
@@ -510,15 +554,15 @@ class ShareCoordinator internal constructor(
             bookFormat = summary.format,
             bookFileName = defaultFileName,
             bookSizeBytes = bookSize,
-            companionSizeBytes = companionBytes.size.toLong(),
+            companionSizeBytes = estimatedCompanionSizeBytes,
             includeMaps = selection.includeMaps,
             includeNotes = selection.includeNotes,
             includeQa = selection.includeQa,
             includeProgress = selection.includeProgress,
             includeBookFile = selection.includeBookFile,
-            mapCount = companionPayload.artifacts.size,
+            mapCount = companionEstimate?.mapCount ?: companionPayload!!.artifacts.size,
             noteCount = notes.size,
-            qaCount = companionPayload.qaTurns.map { it.threadId }.distinct().size,
+            qaCount = companionEstimate?.qaThreadCount ?: companionPayload!!.qaTurns.map { it.threadId }.distinct().size,
             senderDeviceId = configStore.currentDeviceId(),
             createdAtEpochMs = System.currentTimeMillis(),
         )
@@ -557,6 +601,61 @@ class ShareCoordinator internal constructor(
         }
     }
 
+    private fun uploadRelayFile(url: String, file: File, uploadToken: String?) {
+        val builder = Request.Builder().url(url)
+        if (!uploadToken.isNullOrBlank()) builder.header("Authorization", "Bearer $uploadToken")
+        val request = builder.put(object : RequestBody() {
+            override fun contentType() = OCTET_MEDIA_TYPE
+            override fun contentLength() = file.length()
+            override fun writeTo(channel: okio.BufferedSink) {
+                file.inputStream().use { input -> channel.writeAll(input.source()) }
+            }
+        }).build()
+        val response = try {
+            r2HttpClient.newCall(request).execute()
+        } catch (ex: IOException) {
+            throw AppFailureException(AppFailure.NetworkOrSyncConflict("R2 中转上传失败：${ex.message ?: "IO error"}"))
+        }
+        response.use { resp ->
+            if (resp.code in 300..399 || !resp.isSuccessful) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("R2 中转上传被拒绝 (HTTP ${resp.code})"))
+            }
+        }
+    }
+
+    private fun downloadR2Book(url: String, parsed: ShareAesGcmCrypto.ParsedR2ShareLink, manifest: ShareManifest, dest: File) {
+        val request = Request.Builder().url(url).get().build()
+        val response = try {
+            r2HttpClient.newCall(request).execute()
+        } catch (ex: IOException) {
+            throw AppFailureException(AppFailure.NetworkOrSyncConflict("R2 原书下载失败：${ex.message ?: "IO error"}"))
+        }
+        response.use { resp ->
+            if (resp.code in 300..399 || !resp.isSuccessful) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("R2 原书下载被拒绝 (HTTP ${resp.code})"))
+            }
+            val body = resp.body ?: throw AppFailureException(AppFailure.NetworkOrSyncConflict("R2 原书响应为空"))
+            val encrypted = File.createTempFile("banread-r2-download", ".enc", context?.cacheDir)
+            try {
+                val maxEncrypted = MAX_R2_BOOK_BYTES.toLong() + 20L +
+                    ((MAX_R2_BOOK_BYTES.toLong() / 65_536L) + 1L) * 20L
+                FileOutputStream(encrypted).use { encryptedOut ->
+                    ShardRedLineGuard.copyStreamBounded(body.byteStream(), encryptedOut, maxEncrypted, url)
+                }
+                encrypted.inputStream().use { input ->
+                    FileOutputStream(dest).use { output ->
+                        ShareAesGcmCrypto.decryptStream(input, output, parsed.keyBytes, parsed.shareId, "book", MAX_R2_BOOK_BYTES.toLong())
+                    }
+                }
+            } catch (ex: Throwable) {
+                dest.delete()
+                throw ex
+            } finally {
+                encrypted.delete()
+            }
+        }
+    }
+
     private fun fetchR2ManifestOnly(rawLink: String): ShareManifest {
         val parsed = ShareAesGcmCrypto.parseShareLink(rawLink)
         val fetchBase = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(parsed.fetchBaseUrl)
@@ -579,15 +678,9 @@ class ShareCoordinator internal constructor(
 
         var bookFile: File? = null
         if (!skipBook && manifest.includeBookFile) {
-            val encBook = httpGetBytes(
-                "$fetchBase/book",
-                headers = emptyMap(),
-                maxBytes = MAX_R2_BOOK_BYTES,
-                client = r2HttpClient,
-            )
-            val plainBook = ShareAesGcmCrypto.decrypt(encBook, parsed.keyBytes, parsed.shareId, "book")
             val safeName = sanitizeFileName(manifest.bookFileName.ifBlank { "${manifest.workId.raw}.bcbook" })
-            bookFile = File(tempDir, safeName).apply { writeBytes(plainBook) }
+            bookFile = File(tempDir, safeName)
+            downloadR2Book("$fetchBase/book", parsed, manifest, bookFile)
         }
         return bundle to bookFile
     }
@@ -859,6 +952,7 @@ class ShareCoordinator internal constructor(
         const val LAN_SESSION_TTL_MS = 15L * 60L * 1000L
         private const val TEMP_EXPORT_MAX_AGE_MS = 5L * 60L * 1000L
         const val MAX_RETAINED_SHARE_EXPORTS = 20
+        private val OCTET_MEDIA_TYPE = "application/octet-stream".toMediaType()
         private const val MAX_R2_BOOK_BYTES = 64 * 1024 * 1024
         private const val MAX_OFFLINE_BOOK_BYTES = 256L * 1024L * 1024L
 

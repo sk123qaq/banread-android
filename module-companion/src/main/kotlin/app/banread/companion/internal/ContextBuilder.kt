@@ -44,12 +44,20 @@ internal class ContextBuilder(
         scope: ToolScope,
     ): ContextBuildOutcome {
         val outline = libraryVault.getWorkOutline(workId)
-        val slice: BookSlice = libraryVault.loadBookInputs(workId)
-
-        return when (scope) {
-            is ToolScope.Selection -> buildSelectionContext(outline.title, slice, scope)
-            is ToolScope.Chapter -> buildChapterContext(workId, outline.title, slice, scope.ordinal)
+        val outcome: ContextBuildOutcome = when (scope) {
+            is ToolScope.Selection -> {
+                val anchorOrdinal = scope.anchor.ordinal
+                val slice = libraryVault.loadChapterInputs(workId, anchorOrdinal)
+                    ?: return ContextBuildOutcome.Unavailable("Chapter ${anchorOrdinal.value} is unavailable")
+                buildSelectionContext(outline.title, slice, scope)
+            }
+            is ToolScope.Chapter -> {
+                val slice = libraryVault.loadChapterInputs(workId, scope.ordinal)
+                    ?: return ContextBuildOutcome.Unavailable("Chapter ${scope.ordinal.value} is unavailable")
+                buildChapterContext(workId, outline.title, slice, scope.ordinal)
+            }
         }
+        return outcome
     }
 
     private fun buildSelectionContext(

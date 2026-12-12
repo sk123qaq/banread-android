@@ -455,9 +455,9 @@ class ByokEnhancementsTest {
         }
 
         try {
-            val infiniteStreamClient = app.banread.ai.internal.HttpStreamingSupport.defaultClient()
-            assertEquals(0, infiniteStreamClient.readTimeoutMillis)
-            assertEquals(0, infiniteStreamClient.callTimeoutMillis)
+            val defaultStreamClient = app.banread.ai.internal.HttpStreamingSupport.defaultClient()
+            assertEquals(90_000, defaultStreamClient.readTimeoutMillis)
+            assertEquals(0, defaultStreamClient.callTimeoutMillis)
 
             val shortTimeoutClient = OkHttpClient.Builder()
                 .connectTimeout(1, TimeUnit.SECONDS)
