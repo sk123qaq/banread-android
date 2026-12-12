@@ -8,7 +8,11 @@ import app.banread.model.LlmStreamEvent
 import app.banread.model.TokenUsage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -42,6 +46,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.DisposableHandle
 import kotlin.coroutines.resume
 import kotlin.random.Random
 
@@ -100,6 +105,8 @@ internal class UsageAccumulator {
     }
 }
 
+internal const val DEFAULT_STREAM_IDLE_READ_TIMEOUT_SECONDS = 90L
+
 internal object HttpStreamingSupport {
     val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     val jsonParser = Json {
@@ -107,18 +114,30 @@ internal object HttpStreamingSupport {
         isLenient = true
     }
 
-    fun defaultClient(): OkHttpClient =
-        OkHttpClient.Builder()
+    fun defaultClient(idleReadTimeoutSeconds: Long = DEFAULT_STREAM_IDLE_READ_TIMEOUT_SECONDS): OkHttpClient =
+        defaultClient(baseClient = null, idleReadTimeoutSeconds = idleReadTimeoutSeconds)
+
+    fun defaultClient(
+        baseClient: OkHttpClient? = null,
+        idleReadTimeoutSeconds: Long = DEFAULT_STREAM_IDLE_READ_TIMEOUT_SECONDS,
+        idleReadTimeoutMs: Long? = null,
+    ): OkHttpClient {
+        val readTimeoutMillis = idleReadTimeoutMs ?: TimeUnit.SECONDS.toMillis(idleReadTimeoutSeconds)
+        val base: OkHttpClient = baseClient ?: OkHttpClient()
+        return base.newBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMillis, TimeUnit.MILLISECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
             .followSslRedirects(false)
+            .followRedirects(false)
             .proxySelector(CleartextGuardProxySelector)
             .addNetworkInterceptor { chain ->
                 EndpointUrlPolicy.checkTransportAllowed(chain.request().url.scheme, chain.request().url.host)
                 chain.proceed(chain.request())
             }
             .build()
+    }
 
     private object CleartextGuardProxySelector : ProxySelector() {
         override fun select(uri: URI?): List<Proxy> {
@@ -317,7 +336,7 @@ internal object HttpStreamingSupport {
                     cancelled.set(true)
                     sourceRef.get()?.cancel()
                 }
-            }
+            }.buffer(Channel.UNLIMITED)
 
             attemptFlow.collect { event ->
                 when (event) {
@@ -347,6 +366,7 @@ internal object HttpStreamingSupport {
         }
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     fun streamNdjsonWithRetry(
         client: OkHttpClient,
         providerId: String,
@@ -376,9 +396,14 @@ internal object HttpStreamingSupport {
             var completed = false
             val fullContent = StringBuilder()
             val usageAccumulator = UsageAccumulator()
+            var cancelHandle: DisposableHandle? = null
 
             try {
                 coroutineScope {
+                    val job = currentCoroutineContext()[Job]
+                    if (job != null) {
+                        cancelHandle = job.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { call.cancel() }
+                    }
                     val response = call.execute()
                     response.use { resp ->
                         val code = resp.code
@@ -468,6 +493,9 @@ internal object HttpStreamingSupport {
                         message = Redactor.redact(ex.message ?: "Stream error", apiKey),
                     ),
                 )
+            } finally {
+                cancelHandle?.dispose()
+                if (!currentCoroutineContext().isActive) call.cancel()
             }
 
             val delayMs = retryDelayMs

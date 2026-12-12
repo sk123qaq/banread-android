@@ -18,6 +18,8 @@ interface LibraryVault {
     suspend fun resolveFootnote(workId: WorkId, currentOrdinal: ChapterOrdinal, markerOrHref: String): FootnoteDetail?
     suspend fun overrideProfile(workId: WorkId, profile: ReadProfileId, literatureSubKind: String?)
     suspend fun loadBookInputs(workId: WorkId): BookSlice
+    suspend fun loadChapterInputs(workId: WorkId, ordinal: ChapterOrdinal): BookSlice? = loadBookInputs(workId)
+    suspend fun loadChapterInputsForBlock(workId: WorkId, blockId: BlockId): BookSlice? = loadBookInputs(workId)
     suspend fun listWorks(): List<WorkSummary>
     fun observeWorks(): Flow<List<WorkSummary>>
     suspend fun getWorkSummary(workId: WorkId): WorkSummary?
@@ -255,6 +257,12 @@ enum class PaginationMode {
 }
 
 
+data class CompanionShareEstimate(
+    val mapCount: Int,
+    val qaThreadCount: Int,
+    val jsonBytes: Long,
+)
+
 interface CompanionEngine {
     suspend fun recommendedTools(workId: WorkId): ProfileToolbox
     fun runTool(request: CompanionRequest): Flow<CompanionEvent>
@@ -273,6 +281,12 @@ interface CompanionEngine {
     ): Flow<CompanionEvent>
     suspend fun estimateTokenCost(request: CompanionRequest): TokenEstimate
     suspend fun importDesktopPrecomputedCache(workId: WorkId, bundleCacheDir: String)
+    suspend fun estimateShareCompanionData(
+        workId: WorkId,
+        includeMaps: Boolean,
+        includeQa: Boolean,
+    ): CompanionShareEstimate? = null
+
     suspend fun exportShareCompanionData(
         workId: WorkId,
         includeMaps: Boolean,
@@ -569,6 +583,7 @@ data class LlmPromptRequest(
      * turn of a thread; `null` falls back to a provider-level id.
      */
     val conversationId: String? = null,
+    val userCapabilities: ProviderCapabilities? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -580,7 +595,8 @@ data class LlmPromptRequest(
             expectJson == other.expectJson &&
             maxOutputTokens == other.maxOutputTokens &&
             thinkingLevel == other.thinkingLevel &&
-            conversationId == other.conversationId
+            conversationId == other.conversationId &&
+            userCapabilities == other.userCapabilities
     }
 
     override fun hashCode(): Int {
@@ -592,6 +608,7 @@ data class LlmPromptRequest(
         result = 31 * result + (maxOutputTokens ?: 0)
         result = 31 * result + thinkingLevel.hashCode()
         result = 31 * result + (conversationId?.hashCode() ?: 0)
+        result = 31 * result + (userCapabilities?.hashCode() ?: 0)
         return result
     }
 }

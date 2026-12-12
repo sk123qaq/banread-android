@@ -302,13 +302,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (::appContainer.isInitialized) {
-            runCatching {
-                kotlinx.coroutines.runBlocking {
-                    kotlinx.coroutines.withTimeoutOrNull(500L) {
-                        appContainer.flushPendingProgressIfInitialized()
-                    }
-                }
-            }
+            appContainer.flushPendingProgressAsyncIfInitialized()
         }
     }
 

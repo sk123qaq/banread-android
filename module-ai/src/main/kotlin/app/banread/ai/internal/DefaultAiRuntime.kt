@@ -508,6 +508,7 @@ internal class DefaultAiRuntime(
         val effectiveRequest = request.copy(
             providerId = config.id,
             thinkingLevel = effectiveThinking,
+            userCapabilities = config.capabilities,
         )
 
         semaphore.withPermit {

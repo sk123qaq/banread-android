@@ -357,9 +357,9 @@ class SettingsViewModel(
 
     init {
         appPreferences.state.value.deviceName.takeIf { it.isNotBlank() }?.let {
-            syncCoordinator?.updateDeviceName(it)
+            viewModelScope.launch(ioDispatcher) { syncCoordinator?.updateDeviceName(it) }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             appPreferences.state.collect { prefs ->
                 _uiState.update { state ->
                     state.copy(
@@ -378,7 +378,7 @@ class SettingsViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             val list = aiRuntime.listProviderProfiles()
             val fonts = runCatching { fontManager?.listFonts().orEmpty() }.getOrDefault(emptyList())
             val syncSnap = runCatching { syncCoordinator?.getSyncStatus() }.getOrNull()
@@ -421,7 +421,7 @@ class SettingsViewModel(
     }
 
     fun setDefaultCompanion(providerId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             aiRuntime.setDefaultCompanion(providerId)
             refresh()
             _uiState.value = _uiState.value.copy(snackbarMessage = "已设为默认伴读模型")
@@ -429,7 +429,7 @@ class SettingsViewModel(
     }
 
     fun setDefaultVision(providerId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             runCatching { aiRuntime.setDefaultVision(providerId) }
                 .onSuccess {
                     refresh()
@@ -442,7 +442,7 @@ class SettingsViewModel(
     }
 
     fun testProviderConnection(providerId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 testingProviderIds = _uiState.value.testingProviderIds + providerId,
             )
@@ -459,7 +459,7 @@ class SettingsViewModel(
     }
 
     fun deleteProvider(providerId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             val snapshot = aiRuntime.deleteProviderConfig(providerId) ?: return@launch
             val list = aiRuntime.listProviderProfiles()
             _uiState.value = _uiState.value.copy(
@@ -472,7 +472,7 @@ class SettingsViewModel(
 
     fun undoDeleteProvider() {
         val snap = _uiState.value.pendingUndoSnapshot ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             aiRuntime.restoreDeletedProvider(snap)
             val list = aiRuntime.listProviderProfiles()
             _uiState.value = _uiState.value.copy(
@@ -679,7 +679,7 @@ class SettingsViewModel(
             )
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 editor = cur.copy(
                     isFetchingModels = true,
@@ -745,7 +745,7 @@ class SettingsViewModel(
             return
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(editor = cur.copy(isSaving = true))
             val existing = cur.editingProviderId?.let { id ->
                 _uiState.value.providers.firstOrNull { it.id == id }
@@ -812,7 +812,7 @@ class SettingsViewModel(
             return
         }
         appPreferences.setDeviceName(clean)
-        syncCoordinator?.updateDeviceName(clean)
+        viewModelScope.launch(ioDispatcher) { syncCoordinator?.updateDeviceName(clean) }
         _uiState.value = _uiState.value.copy(
             deviceName = clean,
             snackbarMessage = "已更新本机名称：$clean",
@@ -831,7 +831,7 @@ class SettingsViewModel(
     fun selectDefaultFont(fontFamily: String, displayName: String) {
         val current = appPreferences.state.value.typography
         appPreferences.updateTypography(current.copy(fontFamily = fontFamily))
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             readerEngine?.invalidateFontCache()
         }
         _uiState.value = _uiState.value.copy(
@@ -850,7 +850,7 @@ class SettingsViewModel(
 
     fun importCustomFont(sourceUri: String) {
         val fm = fontManager ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             fm.importFontDetailed(sourceUri).fold(
                 onSuccess = { outcome ->
                     readerEngine?.invalidateFontCache()
@@ -885,7 +885,7 @@ class SettingsViewModel(
 
     fun deleteCustomFont(fontId: String) {
         val fm = fontManager ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             val target = _uiState.value.customFonts.firstOrNull { it.fontId == fontId }
             fm.deleteFont(fontId)
             readerEngine?.invalidateFontCache()
@@ -912,7 +912,7 @@ class SettingsViewModel(
     }
 
     fun refreshStorageStats() {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.update { state ->
                 state.copy(storageStats = state.storageStats.copy(isLoading = true))
             }
@@ -952,7 +952,7 @@ class SettingsViewModel(
     }
 
     fun cleanStorage(kind: StorageCleanKind) {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.update { state ->
                 state.copy(storageStats = state.storageStats.copy(isCleaningKind = kind))
             }
@@ -1014,7 +1014,7 @@ class SettingsViewModel(
             _uiState.value = _uiState.value.copy(snackbarMessage = "请先粘贴 bc-pair://v1?... 配对链接")
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(isPairing = true),
             )
@@ -1048,7 +1048,7 @@ class SettingsViewModel(
 
     fun unpairDesktop() {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             coord.unpairDesktop()
             refresh()
             _uiState.value = _uiState.value.copy(
@@ -1060,7 +1060,7 @@ class SettingsViewModel(
 
     fun checkDesktopHealth() {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(isCheckingHealth = true),
             )
@@ -1118,7 +1118,7 @@ class SettingsViewModel(
     fun loadDesktopCatalog() {
         val coord = syncCoordinator ?: return
         val cur = _uiState.value.desktopSync
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = cur.copy(isLoadingCatalog = true),
             )
@@ -1146,7 +1146,7 @@ class SettingsViewModel(
 
     fun pullDesktopOutbox() {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(
                     isPullingBundles = true,
@@ -1215,7 +1215,7 @@ class SettingsViewModel(
 
     fun pullSelectedStudyPacks(workIds: List<WorkId>) {
         if (workIds.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             pullStudyPackList(workIds)
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(
@@ -1227,7 +1227,7 @@ class SettingsViewModel(
 
     fun refreshDesktopOutboxPreview() {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             coord.fetchDesktopOutbox().fold(
                 onSuccess = { tickets ->
                     _uiState.value = _uiState.value.copy(
@@ -1244,7 +1244,7 @@ class SettingsViewModel(
     }
 
     fun pullSingleStudyPack(workId: WorkId) {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             pullStudyPackList(listOf(workId))
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(
@@ -1257,7 +1257,7 @@ class SettingsViewModel(
     fun updateDesktopCompanionCache(workId: WorkId) {
         val cur = _uiState.value.desktopSync
         if (workId in cur.updatingCacheWorkIds) return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(
                     updatingCacheWorkIds = _uiState.value.desktopSync.updatingCacheWorkIds + workId,
@@ -1428,7 +1428,7 @@ class SettingsViewModel(
 
     fun disableCloudSyncNow() {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             runCatching { coord.disableCloudSync() }.onSuccess {
                 refresh()
                 _uiState.value = _uiState.value.copy(
@@ -1453,7 +1453,7 @@ class SettingsViewModel(
             )
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             runCatching {
                 when (effectiveBackend) {
                     CloudSyncBackend.NONE -> coord.disableCloudSync()
@@ -1503,7 +1503,7 @@ class SettingsViewModel(
             )
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             runCatching {
                 when (cfg.selectedCloudBackend) {
                     CloudSyncBackend.NONE -> coord.disableCloudSync()
@@ -1607,7 +1607,7 @@ class SettingsViewModel(
             )
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(
                     cloudConfigFieldErrors = emptyMap(),
@@ -1648,7 +1648,7 @@ class SettingsViewModel(
 
     fun refreshPendingSyncDetails() {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             val snap = runCatching { coord.getSyncStatus() }.getOrNull()
             val details = coord.listPendingSyncDetails()
             _uiState.value = _uiState.value.copy(
@@ -1660,7 +1660,7 @@ class SettingsViewModel(
 
     fun retryPendingSyncOp(opId: String) {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(
                     retryingOpIds = _uiState.value.desktopSync.retryingOpIds + opId,
@@ -1686,7 +1686,7 @@ class SettingsViewModel(
 
     fun clearPendingSyncQueue() {
         val coord = syncCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             coord.clearPendingQueue()
             val snap = runCatching { coord.getSyncStatus() }.getOrNull()
             _uiState.value = _uiState.value.copy(
@@ -1700,7 +1700,7 @@ class SettingsViewModel(
     fun syncAllBooksNow() {
         val coord = syncCoordinator ?: return
         val vault = libraryVault ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 desktopSync = _uiState.value.desktopSync.copy(isSyncingAll = true),
             )
@@ -1734,7 +1734,7 @@ class SettingsViewModel(
         channel: ShareChannel = ShareChannel.LAN_DIRECT,
         preselectedWorkIds: List<WorkId> = emptyList(),
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             val works = runCatching { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }.getOrDefault(_uiState.value.shareWorks)
             val validPreselected = preselectedWorkIds.filter { id -> works.any { it.workId == id } }
             val chosenWork = validPreselected.firstOrNull()
@@ -1910,7 +1910,7 @@ class SettingsViewModel(
             _uiState.value = _uiState.value.copy(snackbarMessage = "请先填写自定义 R2 / Worker 中转地址")
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             runCatching {
                 share.configureR2Relay(
                     relayBaseUrl = url,
@@ -1932,7 +1932,7 @@ class SettingsViewModel(
 
     fun clearCustomR2Relay() {
         val share = shareCoordinator ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             share.clearR2Relay()
             refresh()
             val cur = _uiState.value.shareSend
@@ -1952,7 +1952,7 @@ class SettingsViewModel(
         val share = shareCoordinator ?: return
         val cur = _uiState.value.shareSend
         val workId = cur.selectedWorkId ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 shareSend = cur.copy(isBusy = true, errorMessage = null),
             )
@@ -2020,7 +2020,7 @@ class SettingsViewModel(
         val covered = works.isNotEmpty() && works.all { cur.bookManifests.containsKey(it.workId) }
         if (covered && bookManifestsScopeKey == scopeKey) return
         bookManifestsJob?.cancel()
-        bookManifestsJob = viewModelScope.launch {
+        bookManifestsJob = viewModelScope.launch(ioDispatcher) {
             val map = withContext(ioDispatcher) {
                 LinkedHashMap<WorkId, ShareManifest>().also { map ->
                     for (w in works) {
@@ -2058,7 +2058,7 @@ class SettingsViewModel(
             ShareChannel.LAN_DIRECT -> cur.includeBody || cur.lanIncludeBook
             ShareChannel.OFFLINE_PACKAGE -> cur.includeBody || cur.exportAsBcShare
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             runCatching {
                 share.estimateShareManifest(
                     workId = workId,
@@ -2082,7 +2082,7 @@ class SettingsViewModel(
         val share = shareCoordinator ?: return
         val cur = _uiState.value.shareSend
         val workId = cur.selectedWorkId ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 shareSend = _uiState.value.shareSend.copy(isBusy = true, errorMessage = null),
             )
@@ -2135,7 +2135,7 @@ class SettingsViewModel(
                 val wid = cur.selectedWorkId ?: return
                 listOf(wid to cur.exportAsBcShare)
             }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 shareSend = _uiState.value.shareSend.copy(isBusy = true, errorMessage = null),
             )
@@ -2271,7 +2271,7 @@ class SettingsViewModel(
             )
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 shareReceive = _uiState.value.shareReceive.copy(
                     linkOrUriInput = target,
@@ -2314,7 +2314,7 @@ class SettingsViewModel(
         val share = shareCoordinator ?: return
         val cur = _uiState.value.shareReceive
         val preview = cur.preview ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = _uiState.value.copy(
                 shareReceive = cur.copy(isImporting = true, errorMessage = null),
             )

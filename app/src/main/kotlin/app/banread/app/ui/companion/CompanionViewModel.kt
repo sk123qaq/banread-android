@@ -112,6 +112,8 @@ class CompanionViewModel(
     private val readerEngine: ReaderEngine,
     private val profileRegistry: ProfileRegistry,
     private val vizHostController: VizHostController,
+    private val streamingThrottleMs: Long = 60L,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val deduplicatedProfiles = profileRegistry.profiles.distinctBy { it.readType }
@@ -634,6 +636,19 @@ class CompanionViewModel(
             val self = coroutineContext[Job]
             val thinkingBuf = StringBuilder()
             val answerBuf = StringBuilder()
+            var lastStreamEmitAt = 0L
+            fun flushStream(final: Boolean, finalAnswer: String = answerBuf.toString()) {
+                val now = nowMs()
+                if (!final && lastStreamEmitAt != 0L && now - lastStreamEmitAt < streamingThrottleMs) return
+                lastStreamEmitAt = now
+                updateQaMessage(msgId) {
+                    it.copy(
+                        thinkingText = thinkingBuf.toString(),
+                        answerMarkdown = if (final) finalAnswer else answerBuf.toString(),
+                        isStreaming = !final,
+                    )
+                }
+            }
             try {
                 companionEngine.askFollowUp(
                     threadId = currentThreadId,
@@ -645,17 +660,12 @@ class CompanionViewModel(
                     when (event) {
                         is CompanionEvent.StreamingDelta -> {
                             if (event.isThinking) thinkingBuf.append(event.delta) else answerBuf.append(event.delta)
-                            updateQaMessage(msgId) {
-                                it.copy(
-                                    thinkingText = thinkingBuf.toString(),
-                                    answerMarkdown = answerBuf.toString(),
-                                    isStreaming = true,
-                                )
-                            }
+                            flushStream(final = false)
                         }
                         is CompanionEvent.Done -> {
-                            val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
-                                ?: answerBuf.toString()
+                            val md = answerBuf.toString().ifBlank {
+                                (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown.orEmpty()
+                            }
                             updateQaMessage(msgId) {
                                 it.copy(
                                     thinkingText = thinkingBuf.toString(),
@@ -663,6 +673,7 @@ class CompanionViewModel(
                                     isStreaming = false,
                                 )
                             }
+                            flushStream(final = true, finalAnswer = md)
                             if (questionScope is ToolScope.Selection) {
                                 refreshPinnedBlocks(wId, questionScope.anchor.ordinal)
                             }
@@ -676,26 +687,24 @@ class CompanionViewModel(
                             }
                         }
                         is CompanionEvent.Failure -> {
+                            flushStream(final = true)
                             updateQaMessage(msgId) {
-                                it.copy(
-                                    isStreaming = false,
-                                    errorText = formatFailureMessage(event.error),
-                                )
+                                it.copy(errorText = formatFailureMessage(event.error))
                             }
                         }
                     }
                 }
             } catch (e: CancellationException) {
+                flushStream(final = true)
                 throw e
             } catch (e: Throwable) {
+                flushStream(final = true)
                 updateQaMessage(msgId) {
-                    it.copy(isStreaming = false, errorText = formatFailureMessage(INTERRUPTED_FAILURE))
+                    it.copy(errorText = formatFailureMessage(INTERRUPTED_FAILURE))
                 }
             } finally {
                 synchronized(activeQaJobs) { activeQaJobs.remove(self) }
-                updateQaMessage(msgId) {
-                    if (it.isStreaming) it.copy(isStreaming = false) else it
-                }
+                flushStream(final = true)
             }
         }
         synchronized(activeQaJobs) { activeQaJobs.add(job) }

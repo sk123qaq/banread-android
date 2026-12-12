@@ -21,6 +21,9 @@ import app.banread.model.ToolId
 import app.banread.model.WorkId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -266,6 +269,35 @@ class W24CompanionLoopTest {
         assertTrue(stale.isActiveArtifactStale)
         assertTrue(stale.isActiveArtifactPinned)
         assertEquals(256L, stale.activeArtifactTokenCost)
+    }
+
+    @Test
+    fun `streaming throttle coalesces bursts and terminal done flushes every token`() = runTest {
+        val vault = FakeLibraryVault().apply {
+            worksFlow.value = listOf(sampleWorkSummary("w_loop", "明清贸易史", profileId = "history"))
+        }
+        val registry = loadTestProfileRegistry()
+        val companion = FakeCompanionEngine(registry)
+        val tokens = (1..100).map { "t$it " }
+        companion.askHandler = { _ ->
+            flow {
+                tokens.forEach { emit(CompanionEvent.StreamingDelta(it, isThinking = false)) }
+                emit(CompanionEvent.Done(AuditedArtifact.MarkdownReadCard(caption = "回答", markdown = tokens.joinToString(""))))
+            }
+        }
+        val vm = CompanionViewModel(companion, vault, FakeReaderEngine(), registry, FakeVizHostController(), streamingThrottleMs = 60L, nowMs = { 0L })
+        val emissions = mutableListOf<String>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect { state ->
+                state.qaMessages.lastOrNull()?.let { if (it.answerMarkdown.isNotEmpty() && (it.isStreaming || it.answerMarkdown == tokens.joinToString(""))) emissions += it.answerMarkdown }
+            }
+        }
+        vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
+        vm.askFollowUp("完整输出")
+        runCurrent()
+        assertTrue("burst must coalesce intermediate UI emissions", emissions.size in 1..2)
+        assertEquals(tokens.joinToString(""), vm.uiState.value.qaMessages.single().answerMarkdown)
+        assertFalse(vm.uiState.value.qaMessages.single().isStreaming)
     }
 
     @Test

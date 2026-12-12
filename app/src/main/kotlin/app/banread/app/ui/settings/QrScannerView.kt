@@ -73,6 +73,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.app.ui.components.BanReadIcons
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -183,10 +189,17 @@ internal fun QrCameraScannerStage(
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
                                     .also { imageAnalysis ->
+                                        val frameDecoder = ReusableQrFrameDecoder()
                                         imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
                                             try {
                                                 if (!latestPaused) {
-                                                    val decoded = decodeQrFromImageProxy(imageProxy)
+                                                    val decoded = frameDecoder.decode(
+                                                        imageProxy.planes.firstOrNull()?.buffer ?: return@setAnalyzer,
+                                                        imageProxy.width,
+                                                        imageProxy.height,
+                                                        imageProxy.planes.first().rowStride,
+                                                        imageProxy.planes.first().pixelStride,
+                                                    )
                                                     if (!decoded.isNullOrBlank()) {
                                                         val now = System.currentTimeMillis()
                                                         if (decoded != lastDecodedPayload.get() || now - lastDecodedAtMs.get() > 2_500L) {
@@ -455,25 +468,45 @@ private fun ScannerViewfinderOverlay(accentColor: Color) {
     }
 }
 
-private fun decodeQrFromImageProxy(imageProxy: ImageProxy): String? {
-    val plane = imageProxy.planes.firstOrNull() ?: return null
-    val buffer = plane.buffer
-    val rowStride = plane.rowStride
-    val width = imageProxy.width
-    val height = imageProxy.height
-    val bytes = ByteArray(width * height)
-    if (rowStride == width) {
-        buffer.get(bytes, 0, bytes.size)
-    } else {
-        val rowBuf = ByteArray(rowStride)
-        for (row in 0 until height) {
-            buffer.position(row * rowStride)
-            val toRead = minOf(rowStride, buffer.remaining())
-            buffer.get(rowBuf, 0, toRead)
-            System.arraycopy(rowBuf, 0, bytes, row * width, width)
+internal class ReusableQrFrameDecoder(
+    private val hints: Map<DecodeHintType, Any> = QrCodeGenerator.qrDecodeHints,
+) {
+    private val reader = MultiFormatReader().apply { setHints(hints) }
+    private var yBuffer = ByteArray(0)
+    private var rowBuffer = ByteArray(0)
+
+    fun decode(buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int = 1): String? {
+        require(width > 0 && height > 0 && rowStride >= width * pixelStride)
+        if (yBuffer.size < width * height) yBuffer = ByteArray(width * height)
+        if (rowBuffer.size < rowStride) rowBuffer = ByteArray(rowStride)
+        if (pixelStride == 1) {
+            if (rowStride == width) {
+                buffer.position(0)
+                buffer.get(yBuffer, 0, width * height)
+            } else {
+                for (row in 0 until height) {
+                    buffer.position(row * rowStride)
+                    buffer.get(yBuffer, row * width, width)
+                }
+            }
+        } else {
+            for (row in 0 until height) {
+                buffer.position(row * rowStride)
+                buffer.get(rowBuffer, 0, rowStride)
+                for (column in 0 until width) {
+                    yBuffer[row * width + column] = rowBuffer[column * pixelStride]
+                }
+            }
+        }
+        return try {
+            val source = PlanarYUVLuminanceSource(yBuffer, width, height, 0, 0, width, height, false)
+            reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+        } catch (_: com.google.zxing.ReaderException) {
+            null
+        } finally {
+            reader.reset()
         }
     }
-    return QrCodeGenerator.decodeFromYuv(bytes, width, height)
 }
 
 private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {

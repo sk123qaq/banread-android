@@ -48,6 +48,7 @@ class CloudSyncConfigValidationTest {
             aiRuntime = AiRuntimeFactory.createInMemory(),
             fontManager = null,
             appPreferences = InMemoryAppPreferencesStore(),
+            ioDispatcher = mainRule.dispatcher,
             syncCoordinator = syncCoord,
             libraryVault = vault,
         )

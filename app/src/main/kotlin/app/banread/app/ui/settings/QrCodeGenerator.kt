@@ -13,7 +13,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
 
 internal object QrCodeGenerator {
-    private val decodeHints: Map<DecodeHintType, Any> = mapOf(
+    internal val qrDecodeHints: Map<DecodeHintType, Any> = mapOf(
         DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
         DecodeHintType.CHARACTER_SET to "UTF-8",
         DecodeHintType.TRY_HARDER to true,
@@ -49,7 +49,7 @@ internal object QrCodeGenerator {
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         val source = RGBLuminanceSource(w, h, pixels)
         val binary = BinaryBitmap(HybridBinarizer(source))
-        MultiFormatReader().apply { setHints(decodeHints) }.decodeWithState(binary).text
+        MultiFormatReader().apply { setHints(qrDecodeHints) }.decodeWithState(binary).text
     }.getOrNull()
 
     fun decodeFromYuv(
@@ -68,6 +68,6 @@ internal object QrCodeGenerator {
             false,
         )
         val binary = BinaryBitmap(HybridBinarizer(source))
-        MultiFormatReader().apply { setHints(decodeHints) }.decodeWithState(binary).text
+        MultiFormatReader().apply { setHints(qrDecodeHints) }.decodeWithState(binary).text
     }.getOrNull()
 }

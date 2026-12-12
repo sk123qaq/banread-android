@@ -157,15 +157,14 @@ class W14AiSecurityTest {
     }
 
     @Test
-    fun `defaultClient disables ssl redirects and blocks a redirect to public cleartext`() {
+    fun `defaultClient disables redirects including redirects to public cleartext`() {
         val client = HttpStreamingSupport.defaultClient()
         assertFalse(client.followSslRedirects)
+        assertFalse(client.followRedirects)
 
         RedirectServer().use { server ->
-            val error = runCatching {
-                client.newCall(Request.Builder().url(server.startUrl).build()).execute().use { it.code }
-            }.exceptionOrNull()
-            assertTrue("expected transport rejection, got $error", error is IOException)
+            val response = client.newCall(Request.Builder().url(server.startUrl).build()).execute().use { it.code }
+            assertEquals(302, response)
         }
     }
 

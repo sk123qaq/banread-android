@@ -244,7 +244,8 @@ class OpenAiCompatAdapter(
                 )
             },
         )
-        if (payload.expectJson && capabilities.supportsJsonSchema) {
+        if (payload.expectJson && capabilities.supportsJsonSchema &&
+            (payload.userCapabilities?.supportsJsonSchema ?: capabilities.supportsJsonSchema)) {
             put(
                 "response_format",
                 buildJsonObject {
@@ -472,7 +473,8 @@ class GeminiAdapter(
             put(
                 "generationConfig",
                 buildJsonObject {
-                    if (payload.expectJson) {
+                    if (payload.expectJson && capabilities.supportsJsonSchema &&
+                        (payload.userCapabilities?.supportsJsonSchema ?: capabilities.supportsJsonSchema)) {
                         put("responseMimeType", "application/json")
                     }
                     payload.maxOutputTokens?.let { put("maxOutputTokens", it) }
@@ -821,7 +823,8 @@ class OllamaAdapter(
         if (payload.thinkingLevel != ThinkingLevel.OFF) {
             put("think", true)
         }
-        if (payload.expectJson) {
+        if (payload.expectJson && capabilities.supportsJsonSchema &&
+            (payload.userCapabilities?.supportsJsonSchema ?: capabilities.supportsJsonSchema)) {
             put("format", "json")
         }
         payload.maxOutputTokens?.let { maxTok ->

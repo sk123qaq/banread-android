@@ -228,6 +228,9 @@ internal interface LibraryDao {
     @Query("SELECT * FROM chapter_blocks WHERE workId = :workId AND ordinal = :ordinal AND blockId = :blockId LIMIT 1")
     suspend fun getBlock(workId: String, ordinal: Int, blockId: String): ChapterBlockEntity?
 
+    @Query("SELECT * FROM chapter_blocks WHERE workId = :workId AND blockId = :blockId ORDER BY ordinal ASC LIMIT 1")
+    suspend fun findBlock(workId: String, blockId: String): ChapterBlockEntity?
+
     @Query("SELECT * FROM chapter_blocks WHERE workId = :workId AND ordinal = :ordinal ORDER BY blockIndex ASC")
     suspend fun getBlocksForChapter(workId: String, ordinal: Int): List<ChapterBlockEntity>
 
@@ -255,6 +258,12 @@ internal interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBlocks(blocks: List<ChapterBlockEntity>)
+
+    @Query(
+        "SELECT * FROM footnotes WHERE workId = :workId AND sourceChapterOrdinal = :ordinal AND isTranslatorOrBib = 0 " +
+            "ORDER BY sourceChapterOrdinal ASC, footnoteId ASC",
+    )
+    suspend fun getFootnotesForChapter(workId: String, ordinal: Int): List<FootnoteEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFootnotes(footnotes: List<FootnoteEntity>)

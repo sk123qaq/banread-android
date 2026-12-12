@@ -8,6 +8,7 @@ import app.banread.model.BlockId
 import app.banread.model.CachedToolSummary
 import app.banread.model.ChapterOrdinal
 import app.banread.model.CompanionArchiveItem
+import app.banread.model.CompanionShareEstimate
 import app.banread.model.CompanionCacheStats
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
@@ -31,9 +32,11 @@ import app.banread.model.ToolId
 import app.banread.model.ToolScope
 import app.banread.model.WorkId
 import app.banread.model.registry.ProfileRegistry
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -51,6 +54,7 @@ internal class RoomCompanionEngine(
     @Suppress("UNUSED_PARAMETER") syncCoordinator: SyncCoordinator? = null,
     private val db: CompanionDatabase,
     private val ownsDatabase: Boolean,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : CompanionEngine, Closeable {
 
     private val dao = db.companionDao()
@@ -234,7 +238,7 @@ internal class RoomCompanionEngine(
         )
 
         emit(CompanionEvent.Done(artifact = artifact, isPinned = previousPin, tokenCost = tokenCost))
-    }
+    }.flowOn(ioDispatcher)
 
     override fun askFollowUp(
         threadId: String?,
@@ -349,7 +353,7 @@ internal class RoomCompanionEngine(
                 ),
             ),
         )
-    }
+    }.flowOn(ioDispatcher)
 
     override fun askScannedRegion(
         workId: WorkId,
@@ -418,7 +422,7 @@ internal class RoomCompanionEngine(
                 ),
             ),
         )
-    }
+    }.flowOn(ioDispatcher)
 
     override suspend fun estimateTokenCost(request: CompanionRequest): TokenEstimate {
         val (profileId, subKind) = resolveWorkProfile(request.workId)
@@ -684,6 +688,21 @@ internal class RoomCompanionEngine(
         }
     }
 
+    override suspend fun estimateShareCompanionData(
+        workId: WorkId,
+        includeMaps: Boolean,
+        includeQa: Boolean,
+    ): CompanionShareEstimate = withContext(ioDispatcher) {
+        val size = dao.getShareSize(workId.raw)
+        CompanionShareEstimate(
+            mapCount = if (includeMaps) size.mapCount else 0,
+            qaThreadCount = if (includeQa) size.qaThreadCount else 0,
+            jsonBytes = 128L +
+                (if (includeMaps) size.artifactBytes + size.mapCount * 160L else 0L) +
+                (if (includeQa) size.qaBytes else 0L),
+        )
+    }
+
     override suspend fun exportShareCompanionData(
         workId: WorkId,
         includeMaps: Boolean,
@@ -910,6 +929,7 @@ internal class RoomCompanionEngine(
             context: Context,
             filesRoot: File,
             allowInMemoryDb: Boolean,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         ): RoomCompanionEngine {
             filesRoot.mkdirs()
             val db = CompanionDatabase.build(context, allowInMemory = allowInMemoryDb)
@@ -919,6 +939,7 @@ internal class RoomCompanionEngine(
                 profileRegistry = profileRegistry,
                 db = db,
                 ownsDatabase = allowInMemoryDb,
+                ioDispatcher = ioDispatcher,
             )
         }
     }

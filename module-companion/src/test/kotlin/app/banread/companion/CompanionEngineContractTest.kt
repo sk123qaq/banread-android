@@ -20,7 +20,11 @@ import app.banread.model.BlockId
 import app.banread.model.BookSourceHash
 import app.banread.model.BundleTransferState
 import app.banread.model.ChapterContentHash
+import app.banread.model.BookSlice
 import app.banread.model.ChapterOrdinal
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.newFixedThreadPoolContext
 import app.banread.model.ChapterRole
 import app.banread.model.CompanionEngine
 import app.banread.model.CompanionEvent
@@ -142,16 +146,19 @@ class CompanionEngineContractTest {
     private suspend fun createEngine(
         supportsVision: Boolean = true,
         syncCoordinator: SyncCoordinator? = null,
+        engineVault: LibraryVault = libraryVault,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): CompanionEngine {
         val ai = createRuntimeAndConfigure(supportsVision = supportsVision)
         return CompanionEngineFactory.create(
-            libraryVault = libraryVault,
+            libraryVault = engineVault,
             aiRuntime = ai,
             profileRegistry = profileRegistry,
             syncCoordinator = syncCoordinator,
             context = context,
             filesRoot = filesRoot,
             allowInMemoryDb = true,
+            ioDispatcher = ioDispatcher,
         ).also { engine ->
             (engine as? Closeable)?.let { closeables += it }
         }
@@ -237,6 +244,29 @@ class CompanionEngineContractTest {
     }
 
     @Test
+    fun `streaming Room context work runs on injected dispatcher`() = runTest {
+        val imported = libraryVault.ingestStudyPack(buildLongChapterBcBook(tempFolder.newFile("B0099.bcbook")).absolutePath).getOrThrow()
+        val dispatcher = newFixedThreadPoolContext(1, "companion-io-test")
+        val threads = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val vault = object : LibraryVault by libraryVault {
+            override suspend fun loadChapterInputs(workId: app.banread.model.WorkId, ordinal: ChapterOrdinal): BookSlice? {
+                threads += Thread.currentThread().name
+                return libraryVault.loadChapterInputs(workId, ordinal)
+            }
+        }
+        try {
+            val engine = createEngine(engineVault = vault, ioDispatcher = dispatcher)
+            fakeLlm.enqueueResponse("""{"blueprint":"argument_map","caption":"调度","reading_note":"IO","summary":"完成","data":{"nodes":[],"edges":[]}}""")
+            val events = engine.runTool(CompanionRequest(imported.workId, ToolId("argument_map"), ToolScope.Chapter(ChapterOrdinal(1)))).toList()
+            assertTrue(events.last() is CompanionEvent.Done)
+            assertTrue(threads.isNotEmpty())
+            assertTrue(threads.joinToString(), threads.all { it.startsWith("companion-io-test") })
+        } finally {
+            dispatcher.close()
+        }
+    }
+
+    @Test
     fun `ContextBuilder samples over-24k chapter, joins short lines, and caps isolated footnotes`() = runTest {
         val bcbook = buildLongChapterBcBook(tempFolder.newFile("B0099.bcbook"))
         val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
@@ -278,7 +308,7 @@ class CompanionEngineContractTest {
             add(app.banread.model.BookBlock(BlockId("B502"), "这是全章最终收尾段落。"))
         }
         val oversizedVault = object : LibraryVault by libraryVault {
-            override suspend fun loadBookInputs(workId: WorkId): app.banread.model.BookSlice {
+            override suspend fun loadChapterInputs(workId: WorkId, ordinal: ChapterOrdinal): app.banread.model.BookSlice {
                 val base = libraryVault.loadBookInputs(workId)
                 return base.copy(
                     chapters = listOf(

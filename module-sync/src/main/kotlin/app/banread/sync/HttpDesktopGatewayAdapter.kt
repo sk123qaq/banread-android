@@ -503,7 +503,7 @@ class HttpDesktopGatewayAdapter(
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val WORK_ID_REGEX = Regex("^[A-Za-z0-9_-]+$")
 
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultHttpClient(baseHttpClient: OkHttpClient? = null): OkHttpClient = (baseHttpClient ?: OkHttpClient()).newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

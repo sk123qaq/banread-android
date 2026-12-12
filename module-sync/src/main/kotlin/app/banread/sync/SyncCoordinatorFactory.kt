@@ -16,6 +16,7 @@ import app.banread.sync.internal.WorkManagerSyncScheduler
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import java.io.File
+import okhttp3.OkHttpClient
 
 /**
  * Public factory entry point for `:module-sync`.
@@ -35,23 +36,26 @@ object SyncCoordinatorFactory {
         companionEngineProvider: () -> CompanionEngine?,
         secretVault: SecretVaultPort,
         deviceId: DeviceId? = null,
-        desktopBridge: DesktopBridgePort = HttpDesktopGatewayAdapter(),
+        desktopBridge: DesktopBridgePort? = null,
+        baseHttpClient: OkHttpClient? = null,
     ): DefaultSyncCoordinator {
         val appContext = context.applicationContext ?: context
         val syncDir = File(filesRoot, "sync").apply { mkdirs() }
         val configStore = SyncConfigStore.shared(File(syncDir, "sync_config.json"), deviceId)
         val pendingQueue = PendingSyncQueue(File(syncDir, "pending_ops.json"))
+        val client = HttpDesktopGatewayAdapter.defaultHttpClient(baseHttpClient)
         return DefaultSyncCoordinator(
             filesRoot = filesRoot,
             libraryVault = libraryVault,
             readerEngine = readerEngine,
             companionEngineProvider = companionEngineProvider,
             secretVault = secretVault,
-            desktopBridge = desktopBridge,
+            desktopBridge = desktopBridge ?: HttpDesktopGatewayAdapter(client),
             configStore = configStore,
             pendingQueue = pendingQueue,
             workScheduler = WorkManagerSyncScheduler(appContext),
             customStateSyncPort = null,
+            httpClient = client,
         )
     }
 
@@ -65,6 +69,7 @@ object SyncCoordinatorFactory {
         deviceId: DeviceId? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         syncCoordinator: DefaultSyncCoordinator? = null,
+        baseHttpClient: OkHttpClient? = null,
     ): ShareCoordinator {
         val appContext = context?.applicationContext ?: context
         val syncDir = File(filesRoot, "sync").apply { mkdirs() }
@@ -78,6 +83,7 @@ object SyncCoordinatorFactory {
             companionEngine = companionEngine,
             secretVault = secretVault,
             configStore = configStore,
+            httpClient = HttpDesktopGatewayAdapter.defaultHttpClient(baseHttpClient),
             ioDispatcher = ioDispatcher,
         )
     }
