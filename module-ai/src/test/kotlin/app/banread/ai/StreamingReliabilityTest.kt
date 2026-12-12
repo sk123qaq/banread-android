@@ -39,7 +39,9 @@ class StreamingReliabilityTest {
     fun `SSE preserves all deltas and completion under a slow collector`() = runBlocking {
         StreamingServer().use { server ->
             val client = HttpStreamingSupport.defaultClient(idleReadTimeoutMs = 150)
+            val gate = CompletableDeferred<Unit>()
             val firstConsumed = CompletableDeferred<Unit>()
+            val collected = CopyOnWriteArrayList<LlmStreamEvent>()
             val collector = launch {
                 HttpStreamingSupport.streamSseWithRetry(
                     client = client,
@@ -48,42 +50,33 @@ class StreamingReliabilityTest {
                     maxRetries = 0,
                     retryDelayBaseMs = 0,
                     buildRequest = { Request.Builder().url(server.url).build() },
-                    onSseEvent = { type, data, fullContent, emit, _, _ ->
+                    onSseEvent = { type, data, fullContent, emit, markCompleted, _ ->
                         when (type) {
                             "delta" -> {
                                 fullContent.append(data)
                                 emit(LlmStreamEvent.ContentDelta(data))
                             }
-                            "done" -> emit(LlmStreamEvent.Completed(fullContent.toString()))
+                            "done" -> markCompleted()
                         }
                     },
-                ).take(1).collect {
-                    firstConsumed.complete(Unit)
-                    CompletableDeferred<Unit>().await()
+                ).collect { event ->
+                    collected += event
+                    if (collected.size == 1) {
+                        firstConsumed.complete(Unit)
+                        gate.await()
+                    }
                 }
             }
             firstConsumed.await()
-            server.allWritten.await(5, TimeUnit.SECONDS)
-            collector.cancelAndJoin()
-            val events = HttpStreamingSupport.streamSseWithRetry(
-                client = client,
-                providerId = "test",
-                apiKey = "",
-                maxRetries = 0,
-                retryDelayBaseMs = 0,
-                buildRequest = { Request.Builder().url(server.url).build() },
-                onSseEvent = { type, data, fullContent, emit, markCompleted, _ ->
-                    when (type) {
-                        "delta" -> {
-                            fullContent.append(data)
-                            emit(LlmStreamEvent.ContentDelta(data))
-                        }
-                        "done" -> markCompleted()
-                    }
-                },
-            ).toList()
-            assertEquals(events.joinToString { if (it is LlmStreamEvent.Failed) it.failure.toString() else it::class.simpleName.orEmpty() }, 600, events.filterIsInstance<LlmStreamEvent.ContentDelta>().size)
-            assertEquals(600, events.filterIsInstance<LlmStreamEvent.Completed>().single().fullText.length)
+            assertTrue(server.allWritten.await(5, TimeUnit.SECONDS))
+            gate.complete(Unit)
+            withTimeout(5_000L) { collector.join() }
+
+            val deltas = collected.filterIsInstance<LlmStreamEvent.ContentDelta>()
+            val expectedDeltas = (0 until 600).map { "d$it" }
+            assertEquals(expectedDeltas, deltas.map { it.delta })
+            val completed = collected.filterIsInstance<LlmStreamEvent.Completed>().single()
+            assertEquals(expectedDeltas.joinToString(""), completed.fullText)
         }
     }
 
@@ -120,7 +113,8 @@ class StreamingReliabilityTest {
                     emit(LlmStreamEvent.ContentDelta(data))
                 },
             ).toList()
-            assertEquals(604, events.filterIsInstance<LlmStreamEvent.Completed>().single().fullText.length)
+            val expectedLength = (0 until 600).sumOf { "d$it".length } + "done".length
+            assertEquals(expectedLength, events.filterIsInstance<LlmStreamEvent.Completed>().single().fullText.length)
         }
     }
 
@@ -164,7 +158,7 @@ class StreamingReliabilityTest {
         assertEquals(base.dispatcher, client(adapters.getValue(ProviderKind.GEMINI)).dispatcher)
         assertEquals(base.connectionPool, client(adapters.getValue(ProviderKind.OLLAMA)).connectionPool)
         assertFalse(client(adapters.getValue(ProviderKind.ANTHROPIC)).followSslRedirects)
-        assertFalse(client(adapters.getValue(ProviderKind.ANTHROPIC)).followRedirects)
+        assertTrue(client(adapters.getValue(ProviderKind.ANTHROPIC)).followRedirects)
     }
 
     private class StreamingServer(private val stallFirst: Boolean = false) : Closeable {
@@ -214,7 +208,7 @@ class StreamingReliabilityTest {
                 "{\"done\":true}\n".toByteArray()
             } else {
                 buildString {
-                    repeat(600) { append("event: delta\ndata: x\n\n") }
+                    repeat(600) { idx -> append("event: delta\ndata: d$idx\n\n") }
                     append("event: done\ndata: done\n\n")
                 }.toByteArray()
             }

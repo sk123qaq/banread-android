@@ -637,10 +637,15 @@ class CompanionViewModel(
             val thinkingBuf = StringBuilder()
             val answerBuf = StringBuilder()
             var lastStreamEmitAt = 0L
+            var hasEmittedStream = false
+            var completed = false
             fun flushStream(final: Boolean, finalAnswer: String = answerBuf.toString()) {
                 val now = nowMs()
-                if (!final && lastStreamEmitAt != 0L && now - lastStreamEmitAt < streamingThrottleMs) return
-                lastStreamEmitAt = now
+                if (!final && hasEmittedStream && now - lastStreamEmitAt < streamingThrottleMs) return
+                if (!final) {
+                    hasEmittedStream = true
+                    lastStreamEmitAt = now
+                }
                 updateQaMessage(msgId) {
                     it.copy(
                         thinkingText = thinkingBuf.toString(),
@@ -663,17 +668,10 @@ class CompanionViewModel(
                             flushStream(final = false)
                         }
                         is CompanionEvent.Done -> {
-                            val md = answerBuf.toString().ifBlank {
-                                (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown.orEmpty()
-                            }
-                            updateQaMessage(msgId) {
-                                it.copy(
-                                    thinkingText = thinkingBuf.toString(),
-                                    answerMarkdown = md,
-                                    isStreaming = false,
-                                )
-                            }
+                            val md = (event.artifact as? AuditedArtifact.MarkdownReadCard)?.markdown
+                                ?: answerBuf.toString()
                             flushStream(final = true, finalAnswer = md)
+                            completed = true
                             if (questionScope is ToolScope.Selection) {
                                 refreshPinnedBlocks(wId, questionScope.anchor.ordinal)
                             }
@@ -685,26 +683,32 @@ class CompanionViewModel(
                             updateQaMessage(msgId) {
                                 it.copy(answerMarkdown = md, isStreaming = false)
                             }
+                            completed = true
                         }
                         is CompanionEvent.Failure -> {
                             flushStream(final = true)
                             updateQaMessage(msgId) {
                                 it.copy(errorText = formatFailureMessage(event.error))
                             }
+                            completed = true
                         }
                     }
                 }
             } catch (e: CancellationException) {
                 flushStream(final = true)
+                completed = true
                 throw e
             } catch (e: Throwable) {
                 flushStream(final = true)
                 updateQaMessage(msgId) {
                     it.copy(errorText = formatFailureMessage(INTERRUPTED_FAILURE))
                 }
+                completed = true
             } finally {
                 synchronized(activeQaJobs) { activeQaJobs.remove(self) }
-                flushStream(final = true)
+                if (!completed) {
+                    flushStream(final = true)
+                }
             }
         }
         synchronized(activeQaJobs) { activeQaJobs.add(job) }

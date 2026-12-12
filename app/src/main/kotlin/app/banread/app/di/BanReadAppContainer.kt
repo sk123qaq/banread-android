@@ -58,6 +58,8 @@ class BanReadAppContainer(
     private val warmupScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val flushMutex = Mutex()
     private val lifecycleObserverRegistered = AtomicBoolean(false)
+    @Volatile
+    private var processLifecycleObserver: DefaultLifecycleObserver? = null
 
     val sharedHttpClient: OkHttpClient by lazy { OkHttpClient.Builder().build() }
 
@@ -74,6 +76,7 @@ class BanReadAppContainer(
         }
         try {
             ProcessLifecycleOwner.get().lifecycle.addObserver(observer)
+            processLifecycleObserver = observer
         } catch (_: IllegalStateException) {
             lifecycleObserverRegistered.set(false)
         }
@@ -316,6 +319,14 @@ class BanReadAppContainer(
     }
 
     override fun close() {
+        processLifecycleObserver?.let { observer ->
+            try {
+                ProcessLifecycleOwner.get().lifecycle.removeObserver(observer)
+            } catch (_: IllegalStateException) {
+            }
+        }
+        processLifecycleObserver = null
+        lifecycleObserverRegistered.set(false)
         warmupScope.cancel()
         if (shareCoordinatorInitialized.get()) runCatching { shareCoordinator.close() }
         if (webViewVizHostInitialized.get()) runCatching { webViewVizHost.release() }

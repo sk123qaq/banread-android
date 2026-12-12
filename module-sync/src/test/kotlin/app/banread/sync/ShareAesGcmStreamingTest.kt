@@ -1,5 +1,6 @@
 package app.banread.sync.internal
 
+import app.banread.model.AppFailureException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,11 +16,12 @@ class ShareAesGcmStreamingTest {
     private val key = ShareAesGcmCrypto.generateKey()
 
     @Test
-    fun `v2 round trips empty small and multichunk payloads`() {
-        for ((size, chunkSize) in listOf(0 to 65_536, 100 to 4_096, 220_000 to 65_536)) {
+    fun `v2 round trips empty small exact multiples and multichunk payloads`() {
+        for ((size, chunkSize) in listOf(0 to 65_536, 100 to 4_096, 4_096 to 4_096, 8_192 to 4_096, 220_000 to 65_536)) {
             val plaintext = ByteArray(size) { (it * 31).toByte() }
             val ciphertext = encrypt(plaintext, chunkSize)
-            assertEquals(20L + (size / chunkSize + if (size % chunkSize == 0) 0 else 1).coerceAtLeast(1) * 4 + size + 16 * (size / chunkSize + 1), ciphertext.size.toLong())
+            val chunkCount = size / chunkSize + 1
+            assertEquals(20L + chunkCount * 4L + size + 16L * chunkCount, ciphertext.size.toLong())
             assertArrayEquals(plaintext, decrypt(ciphertext, size.toLong()))
             if (size == 0) {
                 assertEquals(40, ciphertext.size)
@@ -43,21 +45,28 @@ class ShareAesGcmStreamingTest {
     fun `v2 rejects truncation reordering tampering AAD mismatch and trailing bytes`() {
         val ciphertext = encrypt(ByteArray(10_000) { it.toByte() }, 4_096)
         val chunks = records(ciphertext)
+        assertRejected(ciphertext.copyOf(0), "empty stream")
+        assertRejected(ciphertext.copyOf(8), "magic only")
+        assertRejected(ciphertext.copyOf(19), "truncated header")
+        assertRejected(ciphertext.copyOf(ciphertext.size - 10), "truncated final chunk body")
         assertRejected(ciphertext.copyOf(ciphertext.size - chunks.last().size), "truncated")
         assertRejected(byteArrayOf(*ciphertext.copyOfRange(0, 20), *chunks[1], *chunks[0], *chunks[2]), "reordered")
         val tampered = ciphertext.copyOf().also { it[24 + 4 + 5] = (it[29].toInt() xor 1).toByte() }
         assertRejected(tampered, "tampered")
-        assertRejected(ciphertext + byteArrayOf(1, 2, 3), "trailing")
-        assertTrue("share AAD mismatch should be rejected", runCatching { decryptWithContext(ciphertext, "other", "book") }.isFailure)
-        assertTrue("part AAD mismatch should be rejected", runCatching { decryptWithContext(ciphertext, "share", "other") }.isFailure)
+        assertRejected(ciphertext + byteArrayOf(1), "1-byte trailing garbage")
+        assertRejected(ciphertext + byteArrayOf(1, 2, 3), "3-byte trailing garbage")
+        assertTrue("share AAD mismatch should be rejected", runCatching { decryptWithContext(ciphertext, "other", "book") }.exceptionOrNull() is AppFailureException)
+        assertTrue("part AAD mismatch should be rejected", runCatching { decryptWithContext(ciphertext, "share", "other") }.exceptionOrNull() is AppFailureException)
     }
 
     @Test
     fun `decryption enforces plaintext bound and chunk size header bounds`() {
         val ciphertext = encrypt(ByteArray(10_000), 4_096)
         assertRejected(ciphertext, label = "plaintext bound", max = 9_999)
-        val invalidChunk = ciphertext.copyOf().also { ByteBuffer.wrap(it, 8, 4).putInt(1_048_577) }
-        assertRejected(invalidChunk, label = "chunk size", max = 20_000)
+        val tooSmallChunk = ciphertext.copyOf().also { ByteBuffer.wrap(it, 8, 4).putInt(1_024) }
+        assertRejected(tooSmallChunk, label = "chunk size below min", max = 20_000)
+        val tooLargeChunk = ciphertext.copyOf().also { ByteBuffer.wrap(it, 8, 4).putInt(2_097_152) }
+        assertRejected(tooLargeChunk, label = "chunk size above max", max = 20_000)
     }
 
     private fun encrypt(plaintext: ByteArray, chunkSize: Int): ByteArray =
@@ -88,7 +97,7 @@ class ShareAesGcmStreamingTest {
     }
 
     private fun assertRejected(ciphertext: ByteArray, label: String, max: Long = 20_000) {
-        val result = runCatching { decrypt(ciphertext, max) }
-        assertTrue("$label should be rejected: ${result.exceptionOrNull()}", result.isFailure)
+        val ex = runCatching { decrypt(ciphertext, max) }.exceptionOrNull()
+        assertTrue("$label should fail with AppFailureException, got $ex", ex is AppFailureException)
     }
 }

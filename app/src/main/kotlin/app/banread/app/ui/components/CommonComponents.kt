@@ -529,7 +529,7 @@ private val HEADING_PREFIX = Regex("^#{1,6} ")
 private val TAG_REGEX = Regex("""\[(原文|补充|举例)]""")
 private val DIVIDER_LINE = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
 private val INLINE_MARKDOWN_REGEX = Regex(
-    """\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*|${TAG_REGEX.pattern}""",
+    """\*\*([^*]+)\*\*|`([^`]+)`|(?<!\*)\*(?!\s)([^*]+?)(?<!\s)\*(?!\*)|${TAG_REGEX.pattern}""",
 )
 
 internal fun inlineMarkdownAnnotatedString(

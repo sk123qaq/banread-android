@@ -1,6 +1,8 @@
 package app.banread.app
 
 import android.content.Context
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.SharedPrefsAppPreferencesStore
@@ -40,10 +42,15 @@ class W33AppLifecycleTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val calls = AtomicInteger()
+        val lifecycle = runCatching { ProcessLifecycleOwner.get().lifecycle as? LifecycleRegistry }.getOrNull()
+        val observersBefore = lifecycle?.observerCount
         val container = BanReadAppContainer(ApplicationProvider.getApplicationContext(), StandardTestDispatcher(testScheduler)) {
             calls.incrementAndGet()
             started.complete(Unit)
             release.await()
+        }
+        if (observersBefore != null) {
+            assertEquals(observersBefore + 1, lifecycle!!.observerCount)
         }
         try {
             container.flushPendingProgressAsyncIfInitialized()
@@ -56,6 +63,13 @@ class W33AppLifecycleTest {
             assertEquals(2, calls.get())
         } finally {
             container.close()
+        }
+        if (observersBefore != null) {
+            assertEquals(observersBefore, lifecycle!!.observerCount)
+        }
+        container.close()
+        if (observersBefore != null) {
+            assertEquals(observersBefore, lifecycle!!.observerCount)
         }
     }
 

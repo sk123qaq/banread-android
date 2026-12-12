@@ -3,7 +3,6 @@ package app.banread.sync.internal
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import java.io.ByteArrayOutputStream
-import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PushbackInputStream
@@ -119,7 +118,7 @@ internal object ShareAesGcmCrypto {
         maxPlaintextBytes: Long,
     ): Long {
         val iv = ByteArray(IV_BYTES)
-        input.readFully(iv)
+        readStreamFully(input, iv, partName)
         val limit = maxPlaintextBytes + TAG_BYTES
         var cipherLength = 0
         val cipherBytes = ByteArrayOutputStream()
@@ -159,22 +158,28 @@ internal object ShareAesGcmCrypto {
         maxPlaintextBytes: Long,
     ): Long {
         val rest = ByteArray(12)
-        input.readFully(rest)
+        readStreamFully(input, rest, partName)
         val chunkSize = ByteBuffer.wrap(rest, 0, 4).int
-        require(chunkSize in MIN_CHUNK_SIZE..MAX_CHUNK_SIZE) { "chunkSize out of range" }
+        if (chunkSize !in MIN_CHUNK_SIZE..MAX_CHUNK_SIZE) {
+            throw AppFailureException(AppFailure.NetworkOrSyncConflict("密文分块大小无效 ($partName)"))
+        }
         val prefix = rest.copyOfRange(4, 12)
-        var nextLength = input.peekLength()
+        var nextLength = input.peekNextChunkLength(partName)
             ?: throw AppFailureException(AppFailure.NetworkOrSyncConflict("流缺少最终块 ($partName)"))
         var index = 0
         var total = 0L
         while (true) {
             val length = ByteArray(4)
-            input.readFully(length)
-            require(ByteBuffer.wrap(length).int == nextLength) { "Inconsistent chunk length" }
-            require(nextLength in TAG_BYTES..chunkSize + TAG_BYTES) { "cipherLen out of range" }
+            readStreamFully(input, length, partName)
+            if (ByteBuffer.wrap(length).int != nextLength) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("密文分块长度不一致 ($partName)"))
+            }
+            if (nextLength !in TAG_BYTES..chunkSize + TAG_BYTES) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("密文分块长度越界 ($partName)"))
+            }
             val encrypted = ByteArray(nextLength)
-            input.readFully(encrypted)
-            val followingLength = input.peekLength()
+            readStreamFully(input, encrypted, partName)
+            val followingLength = input.peekNextChunkLength(partName)
             val final = followingLength == null
             val plaintext = try {
                 val nonce = ByteArray(IV_BYTES)
@@ -201,11 +206,13 @@ internal object ShareAesGcmCrypto {
     private fun aad(shareId: String, partName: String, index: Int, final: Boolean): ByteArray =
         "banread-share-v2:$shareId:$partName:$index:${if (final) 1 else 0}".toByteArray(Charsets.UTF_8)
 
-    private fun InputStream.readFully(target: ByteArray) {
+    private fun readStreamFully(input: InputStream, target: ByteArray, partName: String) {
         var offset = 0
         while (offset < target.size) {
-            val count = readAtMost(target, offset, target.size - offset)
-            if (count < 0) throw EOFException("Truncated encrypted stream")
+            val count = input.readAtMost(target, offset, target.size - offset)
+            if (count < 0) {
+                throw AppFailureException(AppFailure.NetworkOrSyncConflict("密文数据损坏或被截断 ($partName)"))
+            }
             offset += count
         }
     }
@@ -222,11 +229,14 @@ internal object ShareAesGcmCrypto {
 
     private fun InputStream.readBounded(target: ByteArray): Int = readAtMost(target, 0, target.size)
 
-    private fun PushbackInputStream.peekLength(): Int? {
+    private fun PushbackInputStream.peekNextChunkLength(partName: String): Int? {
         val bytes = ByteArray(4)
         val count = readAtMost(bytes, 0, 4)
         if (count < 0) return null
-        unread(bytes, 0, count)
+        if (count < 4) {
+            throw AppFailureException(AppFailure.NetworkOrSyncConflict("密文流尾部存在截断或多余字节 ($partName)"))
+        }
+        unread(bytes, 0, 4)
         return ByteBuffer.wrap(bytes).int
     }
 

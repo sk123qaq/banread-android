@@ -10,6 +10,7 @@ import app.banread.model.DeviceProgressShard
 import app.banread.model.LibraryVault
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReaderEngine
+import app.banread.model.ReadingAnchor
 import app.banread.model.SecretVaultPort
 import app.banread.model.SharedCompanionArtifact
 import app.banread.model.SharedCompanionPayload
@@ -484,8 +485,12 @@ class ShareCoordinator internal constructor(
             ?: bookFile?.let { sha256Hex(it) }
             ?: "0".repeat(64)
 
-        val companionEstimate = companionEngine.estimateShareCompanionData(workId, selection.includeMaps, selection.includeQa)
-        val companionPayload = if (!estimateOnly || companionEstimate == null) {
+        val companionEstimate = if (estimateOnly) {
+            companionEngine.estimateShareCompanionData(workId, selection.includeMaps, selection.includeQa)
+        } else {
+            null
+        }
+        val companionPayload = if (companionEstimate == null) {
             companionEngine.exportShareCompanionData(
                 workId = workId,
                 includeMaps = selection.includeMaps,
@@ -518,6 +523,21 @@ class ShareCoordinator internal constructor(
             json.encodeToString(ShareCompanionBundle.serializer(), bundle).toByteArray(Charsets.UTF_8)
         }
 
+        val estimatedCompanionSizeBytes = if (estimateOnly && companionEstimate != null) {
+            val notesBytes = notes.sumOf { entry ->
+                val anchorBytes = when (val anchor = entry.anchor) {
+                    is ReadingAnchor.BlockOffset -> anchor.snippet.toByteArray(Charsets.UTF_8).size
+                    is ReadingAnchor.ReflowCfi -> anchor.textQuote.exact.toByteArray(Charsets.UTF_8).size + anchor.cfi.length
+                    is ReadingAnchor.PdfPage -> 32
+                }
+                128L + entry.comment.toByteArray(Charsets.UTF_8).size + anchorBytes
+            }
+            val progressBytes = if (progress != null) 256L else 0L
+            companionEstimate.jsonBytes + notesBytes + progressBytes
+        } else {
+            companionBytes.size.toLong()
+        }
+
         val defaultFileName = bookFile?.name ?: "${workId.raw}.${summary.format.lowercase()}"
         val bookSize = bookFile?.length() ?: 0L
 
@@ -534,15 +554,15 @@ class ShareCoordinator internal constructor(
             bookFormat = summary.format,
             bookFileName = defaultFileName,
             bookSizeBytes = bookSize,
-            companionSizeBytes = companionEstimate?.jsonBytes ?: companionBytes.size.toLong(),
+            companionSizeBytes = estimatedCompanionSizeBytes,
             includeMaps = selection.includeMaps,
             includeNotes = selection.includeNotes,
             includeQa = selection.includeQa,
             includeProgress = selection.includeProgress,
             includeBookFile = selection.includeBookFile,
-            mapCount = companionEstimate?.mapCount ?: companionPayload?.artifacts?.size ?: 0,
+            mapCount = companionEstimate?.mapCount ?: companionPayload!!.artifacts.size,
             noteCount = notes.size,
-            qaCount = companionEstimate?.qaThreadCount ?: companionPayload?.qaTurns.orEmpty().map { it.threadId }.distinct().size,
+            qaCount = companionEstimate?.qaThreadCount ?: companionPayload!!.qaTurns.map { it.threadId }.distinct().size,
             senderDeviceId = configStore.currentDeviceId(),
             createdAtEpochMs = System.currentTimeMillis(),
         )

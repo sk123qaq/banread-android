@@ -130,7 +130,6 @@ internal object HttpStreamingSupport {
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .followSslRedirects(false)
-            .followRedirects(false)
             .proxySelector(CleartextGuardProxySelector)
             .addNetworkInterceptor { chain ->
                 EndpointUrlPolicy.checkTransportAllowed(chain.request().url.scheme, chain.request().url.host)

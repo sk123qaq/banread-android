@@ -111,7 +111,11 @@ internal class SyncConfigStore(
         fun shared(configFile: File, initialDeviceId: DeviceId? = null): SyncConfigStore {
             val key = runCatching { configFile.canonicalFile.path }.getOrElse { configFile.absolutePath }
             return instances.compute(key) { _, existing ->
-                existing ?: SyncConfigStore(configFile, initialDeviceId)
+                if (existing != null && (existing.cached == null || configFile.isFile)) {
+                    existing
+                } else {
+                    SyncConfigStore(configFile, initialDeviceId)
+                }
             }!!
         }
     }

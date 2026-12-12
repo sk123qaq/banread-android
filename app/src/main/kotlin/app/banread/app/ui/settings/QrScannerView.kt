@@ -476,23 +476,32 @@ internal class ReusableQrFrameDecoder(
     private var rowBuffer = ByteArray(0)
 
     fun decode(buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int = 1): String? {
-        require(width > 0 && height > 0 && rowStride >= width * pixelStride)
+        val minRowBytes = if (pixelStride == 1) width else (width - 1) * pixelStride + 1
+        require(width > 0 && height > 0 && pixelStride > 0 && rowStride >= minRowBytes)
         if (yBuffer.size < width * height) yBuffer = ByteArray(width * height)
         if (rowBuffer.size < rowStride) rowBuffer = ByteArray(rowStride)
+        val limit = buffer.limit()
         if (pixelStride == 1) {
             if (rowStride == width) {
+                if (limit < width * height) return null
                 buffer.position(0)
                 buffer.get(yBuffer, 0, width * height)
             } else {
                 for (row in 0 until height) {
-                    buffer.position(row * rowStride)
+                    val rowStart = row * rowStride
+                    if (rowStart > limit || limit - rowStart < width) return null
+                    buffer.position(rowStart)
                     buffer.get(yBuffer, row * width, width)
                 }
             }
         } else {
             for (row in 0 until height) {
-                buffer.position(row * rowStride)
-                buffer.get(rowBuffer, 0, rowStride)
+                val rowStart = row * rowStride
+                if (rowStart > limit) return null
+                buffer.position(rowStart)
+                val toRead = minOf(rowStride, buffer.remaining())
+                if (toRead < minRowBytes) return null
+                buffer.get(rowBuffer, 0, toRead)
                 for (column in 0 until width) {
                     yBuffer[row * width + column] = rowBuffer[column * pixelStride]
                 }

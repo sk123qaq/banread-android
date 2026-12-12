@@ -35,6 +35,7 @@ const doc = {
     createElement: element, createTextNode: text => ({ nodeType: 3, textContent: String(text) }),
     querySelectorAll(sel) {
         if (sel === '[data-block-id]') return blocks;
+        if (sel === '.has-companion-pin') return blocks.filter(b => b.classList.contains('has-companion-pin'));
         if (sel.indexOf('.companion-pin-bar') >= 0) return container.children.filter(el => el.attrs['data-companion-pin-for']);
         return [];
     }
@@ -76,4 +77,31 @@ assert.strictEqual(removals - removalsAfterLoad, 1, 'only changed block bar shou
 assert.strictEqual(insertions - insertionsAfterLoad, 1, 'only changed block bar should be inserted');
 assert.strictEqual(container.children.length, 2);
 assert.strictEqual(container.children.find(el => el.attrs['data-companion-pin-for'] === 'B01'), firstBar);
+
+// Empty chips on a block must remove its bar and .has-companion-pin class
+state.companionPins = [
+    { blockId: 'B01', chips: [{ toolId: 'explain', label: '解读' }] },
+    { blockId: 'B02', chips: [] }
+];
+renderCompanionPins(doc, 1);
+assert.strictEqual(container.children.length, 1);
+assert.strictEqual(blocks[0].classList.contains('has-companion-pin'), true);
+assert.strictEqual(blocks[1].classList.contains('has-companion-pin'), false);
+
+// Clearing DOM externally must invalidate the fast-return guard so pins re-render
+container.children.length = 0;
+blocks.forEach(b => b.classes.clear());
+renderCompanionPins(doc, 1);
+assert.strictEqual(container.children.length, 1);
+assert.strictEqual(blocks[0].classList.contains('has-companion-pin'), true);
+
+// Clearing all pins removes bars and classes, and subsequent relocates fast-return cleanly
+state.companionPins = [];
+renderCompanionPins(doc, 2);
+assert.strictEqual(container.children.length, 0);
+assert.strictEqual(blocks[0].classList.contains('has-companion-pin'), false);
+const afterCleared = mutations;
+renderCompanionPins(doc, 3);
+assert.strictEqual(mutations, afterCleared, 'empty chapter relocate must fast-return without touching DOM');
+
 console.log('W33 bridge pin assertions passed');

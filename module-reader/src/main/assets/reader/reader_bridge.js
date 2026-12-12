@@ -748,13 +748,21 @@
     function renderCompanionPins(doc, sectionIndex) {
         if (!doc || typeof doc.querySelectorAll !== 'function') return;
         var pins = state.companionPins || [];
-        if (pins.length === 0 && !state.hasRenderedCompanionPins && !doc.__banreadHasCompanionPins) {
+        var oldBars = doc.querySelectorAll('.companion-pin-bar[data-companion-pin-for]');
+        var hasDomBars = oldBars.length > 0;
+        var hasPinClass = doc.querySelectorAll('.has-companion-pin').length > 0;
+        var signature = companionPinsSignature(pins);
+        if (pins.length === 0) {
+            if (!state.hasRenderedCompanionPins && !doc.__banreadHasCompanionPins && !hasDomBars && !hasPinClass) {
+                return;
+            }
+            if (doc.__banreadCompanionPinsSignature === signature && !doc.__banreadHasCompanionPins && !hasDomBars && !hasPinClass) {
+                return;
+            }
+        } else if (doc.__banreadCompanionPinsSignature === signature && doc.__banreadHasCompanionPins && hasDomBars) {
             return;
         }
-        var signature = companionPinsSignature(pins);
-        if (doc.__banreadCompanionPinsSignature === signature && doc.__banreadHasCompanionPins) return;
         doc.__banreadCompanionPinsSignature = signature;
-        var oldBars = doc.querySelectorAll('.companion-pin-bar[data-companion-pin-for]');
         var barsById = {};
         for (var i = 0; i < oldBars.length; i++) barsById[oldBars[i].getAttribute('data-companion-pin-for')] = oldBars[i];
         var desired = {};
@@ -768,13 +776,21 @@
             if (id) byId[id] = blocks[k];
         }
         var ord = getOrdinalFromDoc(doc, sectionIndex);
+        var activePinnedIds = {};
         var renderedAny = false;
         for (var blockId in desired) {
             if (!desired.hasOwnProperty(blockId) || !byId[blockId]) continue;
             var entry = desired[blockId];
             var target = byId[blockId];
-            var blockSignature = companionPinsSignature([entry]);
+            var chips = Array.isArray(entry.chips) ? entry.chips : [];
             var bar = barsById[blockId];
+            if (chips.length === 0) {
+                if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+                target.classList.remove('has-companion-pin');
+                continue;
+            }
+            activePinnedIds[blockId] = true;
+            var blockSignature = companionPinsSignature([entry]);
             if (bar && bar.getAttribute('data-companion-pin-signature') === blockSignature) {
                 target.classList.add('has-companion-pin');
                 renderedAny = true;
@@ -786,7 +802,6 @@
             bar.className = 'companion-pin-bar';
             bar.setAttribute('data-companion-pin-for', blockId);
             bar.setAttribute('data-companion-pin-signature', blockSignature);
-            var chips = Array.isArray(entry.chips) ? entry.chips : [];
             for (var c = 0; c < chips.length; c++) {
                 (function (blkId, chip) {
                     var btn = doc.createElement('button');
@@ -806,7 +821,7 @@
                     bar.appendChild(btn);
                 })(blockId, chips[c]);
             }
-            if (chips.length > 0 && typeof target.insertAdjacentElement === 'function') {
+            if (typeof target.insertAdjacentElement === 'function') {
                 target.insertAdjacentElement('afterend', bar);
             }
             renderedAny = true;
@@ -814,8 +829,15 @@
         for (var oldId in barsById) {
             if (!barsById.hasOwnProperty(oldId)) continue;
             var targetBlock = byId[oldId];
-            if (!desired[oldId] && targetBlock) targetBlock.classList.remove('has-companion-pin');
-            if (!desired[oldId] && barsById[oldId].parentNode) barsById[oldId].parentNode.removeChild(barsById[oldId]);
+            if (!activePinnedIds[oldId] && targetBlock) targetBlock.classList.remove('has-companion-pin');
+            if (!activePinnedIds[oldId] && barsById[oldId].parentNode) barsById[oldId].parentNode.removeChild(barsById[oldId]);
+        }
+        var markedBlocks = doc.querySelectorAll('.has-companion-pin');
+        for (var m = 0; m < markedBlocks.length; m++) {
+            var markedId = markedBlocks[m].getAttribute('data-block-id');
+            if (!markedId || !activePinnedIds[markedId]) {
+                markedBlocks[m].classList.remove('has-companion-pin');
+            }
         }
         doc.__banreadHasCompanionPins = renderedAny;
         state.hasRenderedCompanionPins = renderedAny;

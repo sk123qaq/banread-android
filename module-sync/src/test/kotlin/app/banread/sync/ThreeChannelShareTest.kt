@@ -424,6 +424,56 @@ class ThreeChannelShareTest {
         assertEquals(bcBook.length(), manifest.bookSizeBytes)
     }
 
+    @Test
+    fun `manifest estimate includes notes bytes while real export populates exact payload size`() = runTest {
+        val sender = createPeer("estimate-notes-sender", DeviceId("estimate-notes-device"))
+        val bcBook = writeBcBook(tempFolder.newFile("B0099.bcbook"), "B0099", "批注大小估算", "b".repeat(64))
+        val imported = sender.vault.ingestStudyPack(bcBook.absolutePath).getOrThrow()
+        val anchor = sender.vault.resolveAnchor(imported.workId, ChapterOrdinal(1), BlockId("B01"))
+        sender.reader.saveAnnotation(imported.workId, anchor, "YELLOW", "第一条长批注用于验证估算体积")
+
+        val delegate = sender.companion
+        var estimateCalls = 0
+        val trackedCompanion = object : CompanionEngine by delegate {
+            override suspend fun estimateShareCompanionData(
+                workId: WorkId,
+                includeMaps: Boolean,
+                includeQa: Boolean,
+            ): CompanionShareEstimate {
+                estimateCalls++
+                return CompanionShareEstimate(mapCount = 0, qaThreadCount = 0, jsonBytes = 0L)
+            }
+        }
+        val share = SyncCoordinatorFactory.createShareCoordinator(
+            context,
+            tempFolder.newFolder("estimate-notes-root"),
+            sender.vault,
+            sender.reader,
+            trackedCompanion,
+            InMemorySecretVaultAdapter(),
+            DeviceId("estimate-notes-device"),
+        ).also { closeables += it }
+
+        val notesOnlyEstimate = share.estimateShareManifest(
+            imported.workId,
+            ShareScopeSelection(includeMaps = false, includeQa = false, includeNotes = true, includeProgress = false),
+        )
+        assertEquals(1, estimateCalls)
+        assertEquals(1, notesOnlyEstimate.noteCount)
+        assertTrue("notes-only estimate must report non-zero companionSizeBytes", notesOnlyEstimate.companionSizeBytes > 0L)
+
+        val exported = share.exportOfflinePackage(
+            workId = imported.workId,
+            selection = ShareScopeSelection(includeMaps = false, includeQa = false, includeNotes = true, includeProgress = false),
+            exportAsBcShare = false,
+        ).getOrThrow()
+        assertEquals("real export must NOT call estimateShareCompanionData", 1, estimateCalls)
+        java.util.zip.ZipFile(exported.packageFilePath!!).use { zf ->
+            val companionEntryBytes = zf.getInputStream(zf.getEntry("companion.json")).use { it.readBytes() }
+            assertEquals(companionEntryBytes.size.toLong(), exported.manifest.companionSizeBytes)
+        }
+    }
+
     private fun createPeer(dirName: String, deviceId: DeviceId): PeerHarness {
         val root = tempFolder.newFolder(dirName)
         val vault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true).also { closeables += it as Closeable }

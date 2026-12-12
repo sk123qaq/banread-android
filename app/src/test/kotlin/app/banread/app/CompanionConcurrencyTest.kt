@@ -254,12 +254,12 @@ class CompanionConcurrencyTest {
 
         s.engine.qaGates[0].complete(Unit)
         assertFalse(s.vm.uiState.value.qaMessages[0].isStreaming)
-        assertEquals("回答", s.vm.uiState.value.qaMessages[0].answerMarkdown)
+        assertEquals("答案：Q1", s.vm.uiState.value.qaMessages[0].answerMarkdown)
         assertTrue(s.vm.uiState.value.qaMessages[1].isStreaming)
 
         s.engine.qaGates[1].complete(Unit)
         assertFalse(s.vm.uiState.value.qaMessages[1].isStreaming)
-        assertEquals("回答", s.vm.uiState.value.qaMessages[1].answerMarkdown)
+        assertEquals("答案：Q2", s.vm.uiState.value.qaMessages[1].answerMarkdown)
     }
 
     @Test
