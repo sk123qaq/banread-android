@@ -4,6 +4,8 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.SecretVaultPort
 import app.banread.model.StateSyncPort
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.sync.internal.SafeXmlPullParser
 import app.banread.sync.internal.ShardRedLineGuard
 import app.banread.sync.internal.SyncEndpointUrlPolicy
@@ -42,7 +44,7 @@ class S3R2ShardAdapter(
     private val normalizedEndpoint: String = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.endpointUrl)
     private val cleanKeyPrefix: String = config.keyPrefix.trim().trim('/').let { if (it.isEmpty()) "" else "$it/" }
 
-    override suspend fun probeConnection(): Result<Unit> = runCatching {
+    override suspend fun probeConnection(): Result<Unit> = runCatchingCancellable {
         val secretKey = requireSecretKey()
         withContext(Dispatchers.IO) {
             val queryParams = buildList {

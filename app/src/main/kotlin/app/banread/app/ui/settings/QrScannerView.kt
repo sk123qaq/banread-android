@@ -20,6 +20,8 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -145,9 +147,9 @@ internal fun QrCameraScannerStage(
     }
 
     LaunchedEffect(cameraRef, torchEnabled) {
-        runCatching {
+        runCatchingCancellable {
             cameraRef?.cameraControl?.enableTorch(torchEnabled)
-        }
+        }.logFailure("QrScannerView", "enableTorch")
     }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -157,6 +159,7 @@ internal fun QrCameraScannerStage(
             // 否则相机在其他界面继续打开（耗电/占用相机）。
             scannerDisposed.set(true)
             runCatching { cameraProviderRef?.unbindAll() }
+                .logFailure("QrScannerView", "unbindAll")
             cameraRef = null
             cameraProviderRef = null
             analysisExecutor.shutdown()
@@ -224,7 +227,7 @@ internal fun QrCameraScannerStage(
                                     analysis,
                                 )
                                 cameraRef = cam
-                            }
+                            }.logFailure("QrScannerView", "bindCamera")
                         },
                         ContextCompat.getMainExecutor(ctx),
                     )

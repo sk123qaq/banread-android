@@ -4,6 +4,8 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.SecretVaultPort
 import app.banread.model.StateSyncPort
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.sync.internal.SafeXmlPullParser
 import app.banread.sync.internal.ShardRedLineGuard
 import app.banread.sync.internal.SyncEndpointUrlPolicy
@@ -36,7 +38,7 @@ class WebDavShardAdapter(
     private val normalizedBaseUrl: String = SyncEndpointUrlPolicy.normalizeHttpBaseUrl(config.baseUrl)
     private val basePathPrefix: String = URI(normalizedBaseUrl).path.orEmpty().trimEnd('/')
 
-    override suspend fun probeConnection(): Result<Unit> = runCatching {
+    override suspend fun probeConnection(): Result<Unit> = runCatchingCancellable {
         val authHeader = resolveAuthHeader()
         withContext(Dispatchers.IO) {
             val targetUrl = "$normalizedBaseUrl/"
@@ -65,7 +67,7 @@ class WebDavShardAdapter(
                 }
             }
         }
-    }
+    }.logFailure("WebDavShardAdapter", "probeConnection")
 
     override suspend fun putShard(relativePath: String, contentBytes: ByteArray) {
         val cleanPath = ShardRedLineGuard.normalizeAndValidateShardPath(relativePath)

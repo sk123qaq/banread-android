@@ -3,6 +3,9 @@
     <files-path
         name="share_exports"
         path="banread/share_exports/" />
+    <files-path
+        name="diagnostic_logs"
+        path="banread/diagnostics/" />
     <cache-path
         name="share_cache"
         path="share_exports/" />

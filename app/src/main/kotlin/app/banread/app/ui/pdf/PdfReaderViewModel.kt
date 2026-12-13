@@ -22,6 +22,9 @@ import app.banread.model.RemoteCursorBanner
 import app.banread.model.SyncCoordinator
 import app.banread.sync.DefaultSyncCoordinator
 import app.banread.model.WorkId
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.reader.PdfViewportState
 import app.banread.reader.RenderedPdfPage
 import kotlinx.coroutines.CancellationException
@@ -267,7 +270,8 @@ class PdfReaderViewModel(
             readerEngine.listNoteLogEntries(workId, includeDeleted = false)
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            BanReadLog.w("PdfReaderViewModel", "listNoteLogEntries failed workId=${workId.raw}", t)
             emptyList()
         }
         return buildMap {
@@ -507,7 +511,9 @@ class PdfReaderViewModel(
         zoomRenderJob?.cancel()
         zoomRenderJob = viewModelScope.launch {
             delay(180)
-            val page = runCatching { pdfSurfaceController.renderCurrentPage(targetWidthPx) }.getOrNull()
+            val page = runCatchingCancellable { pdfSurfaceController.renderCurrentPage(targetWidthPx) }
+                .logFailure("PdfReaderViewModel", "renderCurrentPage zoom workId=${workId.raw}")
+                .getOrNull()
             if (page != null && page.pageIndex == _uiState.value.viewportState.pageIndex) {
                 lastRenderedPixelWidth = page.bitmap.width
                 _uiState.value = _uiState.value.copy(renderedPage = page)
@@ -557,7 +563,8 @@ class PdfReaderViewModel(
         val existingNoteId = bookmarkNoteIds[pageIndex]
         bookmarkJob = viewModelScope.launch {
             if (existingNoteId != null) {
-                runCatching { readerEngine.deleteAnnotation(workId, existingNoteId) }
+                runCatchingCancellable { readerEngine.deleteAnnotation(workId, existingNoteId) }
+                    .logFailure("PdfReaderViewModel", "deleteAnnotation bookmark workId=${workId.raw}")
                 bookmarkNoteIds.remove(pageIndex)
                 _uiState.value = _uiState.value.copy(
                     bookmarkedPages = bookmarkNoteIds.keys.toSet(),
@@ -566,14 +573,14 @@ class PdfReaderViewModel(
                 )
             } else {
                 val anchor = ReadingAnchor.PdfPage(ChapterOrdinal(pageIndex + 1), pageIndex, emptyList())
-                val result = runCatching {
+                val result = runCatchingCancellable {
                     readerEngine.saveAnnotation(
                         workId = workId,
                         anchor = anchor,
                         colorToken = BOOKMARK_COLOR_TOKEN,
                         comment = "第 ${pageIndex + 1} 页书签",
                     )
-                }
+                }.logFailure("PdfReaderViewModel", "saveAnnotation bookmark workId=${workId.raw}")
                 if (result.isSuccess) {
                     val reloaded = loadBookmarkNoteIds()
                     bookmarkNoteIds.clear()
@@ -864,9 +871,9 @@ class PdfReaderViewModel(
             listOfNotNull(state.lastSubmittedCropRect),
         )
         viewModelScope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 readerEngine.saveAnnotation(workId, anchor, "YELLOW", formattedNote)
-            }
+            }.logFailure("PdfReaderViewModel", "saveAnnotation VLM note workId=${workId.raw}")
             if (result.isSuccess) {
                 val overlays = pdfSurfaceController.annotationsForPage(pageIndex)
                 val rendered = _uiState.value.renderedPage
@@ -901,7 +908,8 @@ class PdfReaderViewModel(
             viewModelScope.launch {
                 withContext(NonCancellable) {
                     val seqBefore = (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId)
-                    runCatching { readerEngine.flushPendingProgress() }
+                    runCatchingCancellable { readerEngine.flushPendingProgress() }
+                        .logFailure("PdfReaderViewModel", "flushPendingProgress on exit workId=${workId.raw}")
                     val alreadyScheduledByFlush = seqBefore != null &&
                         (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId) != seqBefore
                     dispatchExitSync(alreadyScheduledByFlush)

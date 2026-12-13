@@ -8,6 +8,8 @@ import app.banread.model.ByteSizeFormatter
 import app.banread.model.LibraryVault
 import app.banread.model.WorkId
 import app.banread.model.WorkSummary
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.sync.LanShareSession
 import app.banread.sync.R2RelayConfig
 import app.banread.sync.ShareChannel
@@ -122,8 +124,12 @@ class ShareHubViewModel(
 
     private suspend fun refreshInternal() {
         val (works, r2Config) = withContext(ioDispatcher) {
-            val workList = runCatching { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }.getOrDefault(emptyList())
-            val relay = runCatching { shareCoordinator?.currentR2RelayConfig() }.getOrNull()
+            val workList = runCatchingCancellable { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }
+                .logFailure("ShareHubViewModel", "observeWorks on refresh")
+                .getOrDefault(emptyList())
+            val relay = runCatchingCancellable { shareCoordinator?.currentR2RelayConfig() }
+                .logFailure("ShareHubViewModel", "currentR2RelayConfig on refresh")
+                .getOrNull()
             workList to relay
         }
         val r2Url = r2Config?.relayBaseUrl.orEmpty()
@@ -153,8 +159,12 @@ class ShareHubViewModel(
             val fallbackWorks = _uiState.value.shareWorks
             val fallbackR2 = _uiState.value.r2RelayConfig
             val (works, r2Config) = withContext(ioDispatcher) {
-                val w = runCatching { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }.getOrDefault(fallbackWorks)
-                val relay = runCatching { shareCoordinator?.currentR2RelayConfig() }.getOrNull() ?: fallbackR2
+                val w = runCatchingCancellable { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }
+                    .logFailure("ShareHubViewModel", "observeWorks on openShareSendDialog")
+                    .getOrDefault(fallbackWorks)
+                val relay = runCatchingCancellable { shareCoordinator?.currentR2RelayConfig() }
+                    .logFailure("ShareHubViewModel", "currentR2RelayConfig on openShareSendDialog")
+                    .getOrNull() ?: fallbackR2
                 w to relay
             }
             _uiState.update { state ->
@@ -333,14 +343,18 @@ class ShareHubViewModel(
             return
         }
         viewModelScope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(ioDispatcher) {
                     share.configureR2Relay(
                         relayBaseUrl = url,
                         uploadToken = cur.r2RelayTokenInput.takeIf { it.isNotBlank() },
                     )
                 }
-            }
+            }.logFailure(
+                "ShareHubViewModel",
+                "configureCustomR2Relay",
+                extraSecrets = listOfNotNull(cur.r2RelayTokenInput.takeIf { it.isNotBlank() }),
+            )
             result.onSuccess {
                 refreshInternal()
                 _uiState.update { state ->
@@ -461,7 +475,7 @@ class ShareHubViewModel(
                 LinkedHashMap<WorkId, ShareManifest>().also { map ->
                     for (w in works) {
                         if (!isActive) break
-                        runCatching {
+                        runCatchingCancellable {
                             share.estimateShareManifest(
                                 workId = w.workId,
                                 selection = ShareScopeSelection(
@@ -472,7 +486,8 @@ class ShareHubViewModel(
                                     includeBookFile = true,
                                 ),
                             )
-                        }.onSuccess { m -> map[w.workId] = m }
+                        }.logFailure("ShareHubViewModel", "estimateShareManifest book=${w.workId.raw}")
+                            .onSuccess { m -> map[w.workId] = m }
                     }
                 }
             }
@@ -495,7 +510,7 @@ class ShareHubViewModel(
             ShareChannel.OFFLINE_PACKAGE -> cur.includeBody || cur.exportAsBcShare
         }
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 withContext(ioDispatcher) {
                     share.estimateShareManifest(
                         workId = workId,
@@ -508,7 +523,8 @@ class ShareHubViewModel(
                         ),
                     )
                 }
-            }.onSuccess { manifest ->
+            }.logFailure("ShareHubViewModel", "refreshShareManifestPreview workId=${workId.raw}")
+                .onSuccess { manifest ->
                 _uiState.update { state ->
                     state.copy(shareSend = state.shareSend.copy(previewManifest = manifest))
                 }

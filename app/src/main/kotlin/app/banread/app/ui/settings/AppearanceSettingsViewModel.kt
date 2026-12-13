@@ -1,15 +1,20 @@
 package app.banread.app.ui.settings
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import app.banread.app.BuildConfig
 import app.banread.app.data.AppPreferencesPort
+import app.banread.app.diagnostics.FileDiagnosticLogSink
 import app.banread.app.ui.common.userFacingErrorText
 import app.banread.model.CompanionEngine
 import app.banread.model.LibraryVault
 import app.banread.model.ReaderEngine
 import app.banread.model.ReaderTheme
 import app.banread.model.TextAlignment
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.reader.FontManager
 import app.banread.reader.RegisteredFont
 import app.banread.sync.DefaultSyncCoordinator
@@ -68,6 +73,9 @@ data class AppearanceSettingsUiState(
     val customFonts: List<RegisteredFont> = emptyList(),
     val fontFeedback: FontFeedbackBanner? = null,
     val storageStats: StorageStatsState = StorageStatsState(),
+    val diagnosticLogBytes: Long = 0L,
+    val isExportingDiagnostics: Boolean = false,
+    val pendingDiagnosticExportPath: String? = null,
     val snackbarMessage: String? = null,
 )
 
@@ -80,6 +88,7 @@ class AppearanceSettingsViewModel(
     private val syncCoordinator: DefaultSyncCoordinator? = null,
     private val filesRoot: File? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val diagnosticLogSink: FileDiagnosticLogSink? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -267,9 +276,13 @@ class AppearanceSettingsViewModel(
         _uiState.update { state ->
             state.copy(storageStats = state.storageStats.copy(isLoading = true))
         }
-        val (booksCount, l3Stats, sizes) = withContext(ioDispatcher) {
-            val count = runCatching { libraryVault?.observeWorks()?.firstOrNull()?.size }.getOrNull() ?: 0
-            val l3 = runCatching { companionEngine?.getL3CacheStats() }.getOrNull()
+        val (booksCount, l3Stats, sizes, diagBytes) = withContext(ioDispatcher) {
+            val count = runCatchingCancellable { libraryVault?.observeWorks()?.firstOrNull()?.size }
+                .onFailure { BanReadLog.w("AppearanceSettings", "Failed to observe works count", it) }
+                .getOrNull() ?: 0
+            val l3 = runCatchingCancellable { companionEngine?.getL3CacheStats() }
+                .onFailure { BanReadLog.w("AppearanceSettings", "Failed to read L3 cache stats", it) }
+                .getOrNull()
             val root = filesRoot
             val diskSizes = if (root == null) {
                 Triple(0L, 0L, 0L)
@@ -282,11 +295,13 @@ class AppearanceSettingsViewModel(
                         dirSizeBytes(File(root, "share_exports")),
                 )
             }
-            Triple(count, l3, diskSizes)
+            val logBytes = diagnosticLogSink?.currentLogBytes() ?: 0L
+            Quad(count, l3, diskSizes, logBytes)
         }
         val (booksBytes, compiledBytes, tempBytes) = sizes
         _uiState.update { state ->
             state.copy(
+                diagnosticLogBytes = diagBytes,
                 storageStats = StorageStatsState(
                     isLoading = false,
                     booksCount = booksCount,
@@ -299,6 +314,82 @@ class AppearanceSettingsViewModel(
                     tempResidualBytes = tempBytes,
                 ),
             )
+        }
+    }
+
+    fun exportDiagnosticLogs(
+        appVersion: String = BuildConfig.VERSION_NAME,
+        buildType: String = BuildConfig.BUILD_TYPE,
+        apiLevel: Int = Build.VERSION.SDK_INT,
+        deviceModel: String = listOfNotNull(Build.MANUFACTURER, Build.MODEL)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" ")
+            .ifBlank { "Android" },
+    ) {
+        val sink = diagnosticLogSink ?: run {
+            _uiState.update { it.copy(snackbarMessage = "诊断日志服务尚未就绪") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExportingDiagnostics = true) }
+            val result = withContext(ioDispatcher) {
+                runCatchingCancellable {
+                    sink.exportDiagnosticBundle(
+                        appVersion = appVersion,
+                        buildType = buildType,
+                        apiLevel = apiLevel,
+                        deviceModel = deviceModel,
+                    )
+                }
+            }
+            val updatedBytes = withContext(ioDispatcher) { sink.currentLogBytes() }
+            result.fold(
+                onSuccess = { exported ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isExportingDiagnostics = false,
+                            diagnosticLogBytes = updatedBytes,
+                            pendingDiagnosticExportPath = exported.absolutePath,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    BanReadLog.w("AppearanceSettings", "Failed to export diagnostic logs", err)
+                    _uiState.update { state ->
+                        state.copy(
+                            isExportingDiagnostics = false,
+                            diagnosticLogBytes = updatedBytes,
+                            snackbarMessage = "导出诊断日志失败：${userFacingErrorText(err, "请稍后重试")}",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun consumePendingDiagnosticExport() {
+        _uiState.update { it.copy(pendingDiagnosticExportPath = null) }
+    }
+
+    fun notifyDiagnosticShareFailed(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun clearDiagnosticLogs() {
+        val sink = diagnosticLogSink ?: return
+        viewModelScope.launch {
+            val remainingBytes = withContext(ioDispatcher) {
+                sink.clearLogs()
+                sink.currentLogBytes()
+            }
+            _uiState.update { state ->
+                state.copy(
+                    diagnosticLogBytes = remainingBytes,
+                    snackbarMessage = "已清空本地诊断日志",
+                )
+            }
         }
     }
 
@@ -360,6 +451,7 @@ class AppearanceSettingsViewModel(
             libraryVault: LibraryVault? = null,
             syncCoordinator: DefaultSyncCoordinator? = null,
             filesRoot: File? = null,
+            diagnosticLogSink: FileDiagnosticLogSink? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -371,7 +463,15 @@ class AppearanceSettingsViewModel(
                     libraryVault = libraryVault,
                     syncCoordinator = syncCoordinator,
                     filesRoot = filesRoot,
+                    diagnosticLogSink = diagnosticLogSink,
                 ) as T
         }
     }
 }
+
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)

@@ -17,8 +17,11 @@ import app.banread.model.ProviderKind
 import app.banread.model.ProviderSummary
 import app.banread.model.SecretVaultPort
 import app.banread.model.ThinkingLevel
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -161,12 +164,14 @@ internal class DefaultAiRuntime(
                 configs.putAll(prevConfigs)
                 defaultCompanionId = prevCompanionId
                 defaultVisionId = prevVisionId
-                runCatching {
-                    if (prevSecret != null) {
-                        secretVault.putSecret(alias, prevSecret)
-                    } else if (existing == null) {
-                        secretVault.deleteSecret(alias)
-                    }
+                withContext(NonCancellable) {
+                    runCatchingCancellable {
+                        if (prevSecret != null) {
+                            secretVault.putSecret(alias, prevSecret)
+                        } else if (existing == null) {
+                            secretVault.deleteSecret(alias)
+                        }
+                    }.logFailure("DefaultAiRuntime", "rollback secretVault after saveProviderConfig failure")
                 }
                 throw ex
             }
@@ -581,7 +586,7 @@ internal class DefaultAiRuntime(
         val storeFile = configFile() ?: return
         if (!storeFile.isFile) return
         withContext(Dispatchers.IO) {
-            runCatching {
+            runCatchingCancellable {
                 val text = storeFile.readText(Charsets.UTF_8)
                 val dto = json.decodeFromString(ProviderStoreSnapshotDto.serializer(), text)
                 configs.clear()
@@ -612,7 +617,7 @@ internal class DefaultAiRuntime(
                     ?: configs.values.firstOrNull { it.isDefaultVision && it.capabilities.supportsVision }?.id
                     ?: configs.values.firstOrNull { it.capabilities.supportsVision }?.id
                 syncDefaultFlagsLocked()
-            }
+            }.logFailure("DefaultAiRuntime", "load providers_meta.json")
         }
     }
 

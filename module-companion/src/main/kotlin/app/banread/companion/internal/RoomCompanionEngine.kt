@@ -31,6 +31,8 @@ import app.banread.model.TokenEstimate
 import app.banread.model.ToolId
 import app.banread.model.ToolScope
 import app.banread.model.WorkId
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.model.registry.ProfileRegistry
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -120,9 +122,9 @@ internal class RoomCompanionEngine(
                     promptVersion = PromptCatalog.PROMPT_VERSION,
                     nowMs = System.currentTimeMillis(),
                 )
-                val artifact = runCatching {
+                val artifact = runCatchingCancellable {
                     json.decodeFromString(AuditedArtifact.serializer(), exact.artifactJson)
-                }.getOrNull()
+                }.logFailure("RoomCompanionEngine", "decode cached AuditedArtifact scope=$scopeKey tool=$effectiveToolId").getOrNull()
                 if (artifact != null) {
                     val isStale = !isContentHashCompatible(exact.chapterContentSha256, ctx.chapterContentSha256)
                     emit(
@@ -136,14 +138,14 @@ internal class RoomCompanionEngine(
                     return@flow
                 }
                 evictedPinned = exact.isPinned
-                runCatching {
+                runCatchingCancellable {
                     dao.deleteResult(
                         workId = request.workId.raw,
                         scopeKey = scopeKey,
                         toolId = effectiveToolId,
                         promptVersion = PromptCatalog.PROMPT_VERSION,
                     )
-                }
+                }.logFailure("RoomCompanionEngine", "evict corrupt cached AuditedArtifact scope=$scopeKey")
             }
         }
 
@@ -473,9 +475,10 @@ internal class RoomCompanionEngine(
     override suspend fun listArchiveItems(workId: WorkId): List<CompanionArchiveItem> =
         withContext(Dispatchers.IO) {
             val decoded = dao.getResultsForWork(workId.raw).mapNotNull { row ->
-                val artifact = runCatching {
+                val artifact = runCatchingCancellable {
                     json.decodeFromString(AuditedArtifact.serializer(), row.artifactJson)
-                }.getOrNull() ?: return@mapNotNull null
+                }.logFailure("RoomCompanionEngine", "decode archive AuditedArtifact scope=${row.scopeKey}").getOrNull()
+                    ?: return@mapNotNull null
                 CompanionArchiveItem(
                     workId = workId,
                     scopeKey = row.scopeKey,
@@ -615,9 +618,10 @@ internal class RoomCompanionEngine(
             val ordinalRaw = row.scopeKey.removePrefix(NOTE_SCOPE_PREFIX).substringBefore(':')
             val noteOrdinal = ordinalRaw.toIntOrNull() ?: return@mapNotNull null
             val noteId = row.scopeKey.substringAfterLast(':').takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val artifact = runCatching {
+            val artifact = runCatchingCancellable {
                 json.decodeFromString(AuditedArtifact.serializer(), row.artifactJson)
-            }.getOrNull() ?: return@mapNotNull null
+            }.logFailure("RoomCompanionEngine", "decode desktop note AuditedArtifact scope=${row.scopeKey}").getOrNull()
+                ?: return@mapNotNull null
             DesktopCompanionNote(
                 noteId = noteId,
                 ordinal = ChapterOrdinal(noteOrdinal),
@@ -710,7 +714,7 @@ internal class RoomCompanionEngine(
     ): SharedCompanionPayload = withContext(Dispatchers.IO) {
         val artifacts = if (includeMaps) {
             dao.getResultsForWork(workId.raw).mapNotNull { row ->
-                runCatching {
+                runCatchingCancellable {
                     val decoded = json.decodeFromString(AuditedArtifact.serializer(), row.artifactJson)
                     SharedCompanionArtifact(
                         scopeKey = row.scopeKey,
@@ -721,7 +725,7 @@ internal class RoomCompanionEngine(
                         isPinned = row.isPinned,
                         createdAtMs = row.createdAtMs,
                     )
-                }.getOrNull()
+                }.logFailure("RoomCompanionEngine", "decode share AuditedArtifact scope=${row.scopeKey}").getOrNull()
             }
         } else {
             emptyList()

@@ -17,6 +17,8 @@ import app.banread.model.SharedCompanionArtifact
 import app.banread.model.SharedCompanionPayload
 import app.banread.model.SharedQaTurn
 import app.banread.model.WorkId
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.sync.internal.EphemeralLanHttpServer
 import app.banread.sync.internal.ShardRedLineGuard
 import app.banread.sync.internal.ShareAesGcmCrypto
@@ -148,7 +150,7 @@ class ShareCoordinator internal constructor(
         selection: ShareScopeSelection,
         shareIdOverride: String? = null,
     ): Result<ShareSendResult> = withContext(ioDispatcher) {
-        runCatching {
+        runCatchingCancellable {
             val rawRelayBaseUrl = configStore.read().r2RelayBaseUrl?.takeIf { it.isNotBlank() }
                 ?: throw AppFailureException(
                     AppFailure.NetworkOrSyncConflict("未配置 R2 / Worker 中转端点，请改用微信 .bcnote 离线包或先配置 R2 地址"),
@@ -200,7 +202,7 @@ class ShareCoordinator internal constructor(
                 shareUrl = shareUrl,
                 uploadedBytes = totalUploaded,
             )
-        }
+        }.logFailure("ShareCoordinator", "sendViaR2Relay workId=${workId.raw}")
     }
 
 
@@ -210,7 +212,7 @@ class ShareCoordinator internal constructor(
         bindHost: String = "0.0.0.0",
         preferredPort: Int = 9721,
     ): Result<LanShareSession> = withContext(ioDispatcher) {
-        runCatching {
+        runCatchingCancellable {
             stopLanShareServer()
             val shareId = generateShareId()
             val prepared = prepareShareData(workId, selection, shareId)
@@ -242,7 +244,7 @@ class ShareCoordinator internal constructor(
             }
             runCatching { superseded?.close() }
             session
-        }
+        }.logFailure("ShareCoordinator", "startLanShareServer workId=${workId.raw}")
     }
 
     fun currentLanSession(): LanShareSession? {
@@ -278,7 +280,7 @@ class ShareCoordinator internal constructor(
         exportAsBcShare: Boolean,
         outputFile: File? = null,
     ): Result<ShareSendResult> = withContext(ioDispatcher) {
-        runCatching {
+        runCatchingCancellable {
             val effectiveSelection = selection.copy(includeBookFile = exportAsBcShare)
             val shareId = generateShareId()
             val prepared = prepareShareData(workId, effectiveSelection, shareId)
@@ -338,7 +340,7 @@ class ShareCoordinator internal constructor(
                 packageFilePath = targetFile.absolutePath,
                 uploadedBytes = targetFile.length(),
             )
-        }
+        }.logFailure("ShareCoordinator", "exportOfflinePackage workId=${workId.raw}")
     }
 
 
@@ -346,7 +348,7 @@ class ShareCoordinator internal constructor(
         sourceInput: String,
         lanCodeOverride: String? = null,
     ): Result<SharePreview> = withContext(ioDispatcher) {
-        runCatching {
+        runCatchingCancellable {
             val trimmed = sourceInput.trim()
             if (trimmed.isEmpty()) {
                 throw AppFailureException(AppFailure.NetworkOrSyncConflict("请输入分享链接或选择 .bcnote / .bcshare 文件"))
@@ -373,7 +375,11 @@ class ShareCoordinator internal constructor(
                 matchedLocalTitle = matchedWork?.title,
                 willSkipBookDownload = matchedWork != null,
             )
-        }
+        }.logFailure(
+            "ShareCoordinator",
+            "previewIncomingShare",
+            extraSecrets = listOfNotNull(lanCodeOverride),
+        )
     }
 
     suspend fun confirmReceiveShare(
@@ -381,7 +387,7 @@ class ShareCoordinator internal constructor(
         lanCodeOverride: String? = null,
         importProgress: Boolean = true,
     ): Result<ShareReceiveResult> = withContext(ioDispatcher) {
-        runCatching {
+        runCatchingCancellable {
             val manifest = preview.manifest
             val tempDir = File(filesRoot, "tmp/share_rx_${UUID.randomUUID()}").apply { mkdirs() }
             try {

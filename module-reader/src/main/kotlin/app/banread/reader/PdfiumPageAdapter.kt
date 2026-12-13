@@ -10,6 +10,8 @@ import app.banread.model.ChapterOrdinal
 import app.banread.model.NormalizedRect
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReadingAnchor
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
@@ -67,12 +69,12 @@ class PdfiumPageAdapter : BookRendererPort, Closeable {
                 closeLocked()
                 val pdfFile = File(compiledAssetRoot)
                 if (pdfFile.isFile) {
-                    runCatching {
+                    runCatchingCancellable {
                         val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
                         val renderer = pfd.closingOnFailure { PdfRenderer(it) }
                         fileDescriptor = pfd
                         pdfRenderer = renderer
-                    }
+                    }.logFailure("PdfiumPageAdapter", "open PDF file=${pdfFile.name}")
                 }
                 val count = pdfRenderer?.pageCount ?: 0
                 val initialPage = when (initialAnchor) {

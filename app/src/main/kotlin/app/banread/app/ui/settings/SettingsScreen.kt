@@ -1,8 +1,11 @@
 package app.banread.app.ui.settings
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.runCatchingCancellable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -222,6 +225,35 @@ fun SettingsScreen(
             }
         }
         shareViewModel.consumePendingSystemSharePaths()
+    }
+
+    LaunchedEffect(appearanceState.pendingDiagnosticExportPath) {
+        val exportPath = appearanceState.pendingDiagnosticExportPath ?: return@LaunchedEffect
+        val file = File(exportPath)
+        if (file.isFile) {
+            val uri = runCatchingCancellable {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.onFailure { err ->
+                BanReadLog.w("SettingsScreen", "Failed to build FileProvider URI for diagnostic export", err)
+            }.getOrNull()
+            if (uri != null) {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri("banread_diagnostics", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                try {
+                    context.startActivity(Intent.createChooser(sendIntent, "导出诊断日志"))
+                } catch (e: ActivityNotFoundException) {
+                    BanReadLog.w("SettingsScreen", "No activity found to share diagnostic log bundle", e)
+                    appearanceViewModel.notifyDiagnosticShareFailed("未找到可接收文本日志的分享应用，文件已保存至应用诊断目录")
+                }
+            } else {
+                appearanceViewModel.notifyDiagnosticShareFailed("诊断日志导出 URI 创建失败")
+            }
+        }
+        appearanceViewModel.consumePendingDiagnosticExport()
     }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
@@ -518,6 +550,10 @@ fun SettingsScreen(
                     stats = appearanceState.storageStats,
                     contentPadding = innerPadding,
                     onCleanStorage = appearanceViewModel::cleanStorage,
+                    diagnosticLogBytes = appearanceState.diagnosticLogBytes,
+                    isExportingDiagnostics = appearanceState.isExportingDiagnostics,
+                    onExportDiagnostics = { appearanceViewModel.exportDiagnosticLogs() },
+                    onClearDiagnostics = appearanceViewModel::clearDiagnosticLogs,
                 )
             }
             SettingsSubPage.DESKTOP -> {

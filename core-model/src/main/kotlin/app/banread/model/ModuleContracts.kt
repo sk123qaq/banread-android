@@ -1,5 +1,6 @@
 package app.banread.model
 
+import app.banread.model.observability.runCatchingCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -700,7 +701,7 @@ interface StateSyncPort {
     suspend fun putShard(relativePath: String, contentBytes: ByteArray)
     suspend fun listShards(prefix: String): List<String>
     suspend fun getShard(relativePath: String): ByteArray?
-    suspend fun probeConnection(): Result<Unit> = runCatching {
+    suspend fun probeConnection(): Result<Unit> = runCatchingCancellable {
         listShards("progress/")
         Unit
     }

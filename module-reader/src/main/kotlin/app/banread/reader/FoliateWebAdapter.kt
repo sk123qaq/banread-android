@@ -7,7 +7,7 @@ import android.net.Uri
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import app.banread.model.observability.BanReadLog
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -22,6 +22,7 @@ import app.banread.model.BookSearchHit
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReaderTheme
 import app.banread.model.ReadingAnchor
+import app.banread.model.observability.logFailure
 import app.banread.reader.internal.JsAnchorPayload
 import app.banread.reader.internal.JsAnnotationClickPayload
 import app.banread.reader.internal.JsAnnotationPayload
@@ -259,7 +260,7 @@ class FoliateWebAdapter(
                 existing.removeJavascriptInterface("BanReadNative")
                 existing.stopLoading()
                 existing.destroy()
-            }
+            }.logFailure(TAG, "destroyPooledWebView")
         }
         contextWrapper.baseContext = appContext
     }
@@ -552,7 +553,7 @@ class FoliateWebAdapter(
             runCatching {
                 val parsed = json.decodeFromString(JsRelocatePayload.serializer(), payloadJson)
                 _locationEvents.tryEmit(parsed.toDomain())
-            }
+            }.logFailure(TAG, "parse onRelocated payload")
         }
 
         @JavascriptInterface
@@ -561,7 +562,7 @@ class FoliateWebAdapter(
             runCatching {
                 val parsed = json.decodeFromString(JsFootnoteClickPayload.serializer(), payloadJson)
                 _footnoteEvents.tryEmit(parsed.toDomain())
-            }
+            }.logFailure(TAG, "parse onFootnoteClicked payload")
         }
 
         @JavascriptInterface
@@ -570,7 +571,7 @@ class FoliateWebAdapter(
             runCatching {
                 val parsed = json.decodeFromString(JsSelectionPayload.serializer(), payloadJson)
                 _selectionEvents.tryEmit(parsed.toDomain())
-            }
+            }.logFailure(TAG, "parse onSelectionChanged payload")
         }
 
         @JavascriptInterface
@@ -588,7 +589,7 @@ class FoliateWebAdapter(
                     )
                 }
             }.onFailure { err ->
-                Log.w(TAG, "Failed to parse companion pin payload: ${err.message}")
+                BanReadLog.w(TAG, "Failed to parse companion pin payload", err)
             }
         }
 
@@ -597,7 +598,7 @@ class FoliateWebAdapter(
             if (!isLive(webView)) return
             val zone = runCatching {
                 json.decodeFromString(JsTapZonePayload.serializer(), payloadJson).toDomain()
-            }.getOrNull() ?: return
+            }.logFailure(TAG, "parse onTapZone payload").getOrNull() ?: return
             _tapZoneEvents.tryEmit(zone)
         }
 
@@ -606,7 +607,7 @@ class FoliateWebAdapter(
             if (!isLive(webView)) return
             val payload = runCatching {
                 json.decodeFromString(JsAnnotationClickPayload.serializer(), payloadJson)
-            }.getOrNull() ?: return
+            }.logFailure(TAG, "parse onAnnotationClicked payload").getOrNull() ?: return
             val noteId = payload.noteId.trim()
             if (noteId.isEmpty()) return
             _annotationClickEvents.tryEmit(AnnotationClickEvent(noteId = noteId))
@@ -617,15 +618,14 @@ class FoliateWebAdapter(
             if (!isLive(webView)) return
             val payload = runCatching {
                 json.decodeFromString(JsSearchResultsPayload.serializer(), payloadJson)
-            }.getOrNull() ?: return
+            }.logFailure(TAG, "parse onSearchResults payload").getOrNull() ?: return
             pendingSearches[payload.requestId]?.complete(payload)
         }
 
         @JavascriptInterface
         fun onError(message: String) {
             if (!isLive(webView)) return
-            // 只记录错误，不抛异常，避免拖垮 WebView renderer
-            Log.e(TAG, "JS error: $message")
+            BanReadLog.e(TAG, "JS error: $message")
         }
     }
 

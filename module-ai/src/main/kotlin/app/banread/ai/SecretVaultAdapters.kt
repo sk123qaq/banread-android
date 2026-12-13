@@ -3,6 +3,7 @@ package app.banread.ai
 import android.content.Context
 import android.util.Base64
 import app.banread.model.SecretVaultPort
+import app.banread.model.observability.BanReadLog
 import com.google.crypto.tink.Aead
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.RegistryConfiguration
@@ -77,6 +78,7 @@ class TinkKeystoreVaultAdapter(
                 getOrCreateAead()
             } catch (ex: Exception) {
                 if (ex !is GeneralSecurityException && ex !is IOException) throw ex
+                BanReadLog.w("SecretVault", "Tink keyset corrupted on putSecret; resetting vault", ex)
                 resetCorruptedKeysetLocked()
                 storageDir.mkdirs()
                 getOrCreateAead()
@@ -105,7 +107,8 @@ class TinkKeystoreVaultAdapter(
             if (encoded.isEmpty()) return@withLock null
             val ciphertext = try {
                 Base64.decode(encoded, Base64.NO_WRAP)
-            } catch (_: IllegalArgumentException) {
+            } catch (ex: IllegalArgumentException) {
+                BanReadLog.w("SecretVault", "Corrupt base64 secret blob deleted", ex)
                 target.delete()
                 return@withLock null
             }
@@ -113,13 +116,15 @@ class TinkKeystoreVaultAdapter(
                 getOrCreateAead()
             } catch (ex: Exception) {
                 if (ex !is GeneralSecurityException && ex !is IOException) throw ex
+                BanReadLog.w("SecretVault", "Tink keyset corrupted on getSecret; resetting vault", ex)
                 resetCorruptedKeysetLocked()
                 return@withLock null
             }
             try {
                 val plaintext = aead.decrypt(ciphertext, alias.toByteArray(Charsets.UTF_8))
                 String(plaintext, Charsets.UTF_8)
-            } catch (_: GeneralSecurityException) {
+            } catch (ex: GeneralSecurityException) {
+                BanReadLog.w("SecretVault", "Failed to decrypt secret; deleting stale blob", ex)
                 target.delete()
                 null
             }

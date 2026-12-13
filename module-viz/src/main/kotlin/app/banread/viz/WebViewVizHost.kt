@@ -11,6 +11,7 @@ import app.banread.model.AuditedArtifact
 import app.banread.model.ReaderTheme
 import app.banread.model.VizHost
 import app.banread.model.VizHostEvent
+import app.banread.model.observability.logFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -249,7 +250,9 @@ class WebViewVizHost(
             suspendCancellableCoroutine { continuation ->
                 postToMain {
                     webView.evaluateJavascript(script) { raw ->
-                        val decoded = runCatching { JSONTokener(raw).nextValue() }.getOrNull()
+                        val decoded = runCatching { JSONTokener(raw).nextValue() }
+                            .logFailure("WebViewVizHost", "evaluateInt parse")
+                            .getOrNull()
                         val value = when (decoded) {
                             is Number -> decoded.toInt()
                             is String -> decoded.trim().toDoubleOrNull()?.roundToInt()
@@ -272,7 +275,7 @@ class WebViewVizHost(
                             is JSONObject -> decoded
                             else -> null
                         }
-                    }.getOrNull()
+                    }.logFailure("WebViewVizHost", "evaluateJson parse").getOrNull()
                     if (continuation.isActive) continuation.resume(parsed)
                 }
             }

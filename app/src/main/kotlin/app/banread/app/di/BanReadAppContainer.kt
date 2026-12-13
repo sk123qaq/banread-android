@@ -6,8 +6,10 @@ import app.banread.ai.TinkKeystoreVaultAdapter
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.banread.app.BuildConfig
 import app.banread.app.data.AppPreferencesPort
 import app.banread.app.data.SharedPrefsAppPreferencesStore
+import app.banread.app.diagnostics.FileDiagnosticLogSink
 import app.banread.app.reader.FoliateReflowSurfaceController
 import app.banread.app.reader.PdfSurfaceController
 import app.banread.app.reader.PdfiumSurfaceController
@@ -23,6 +25,9 @@ import app.banread.model.LibraryVault
 import app.banread.model.ReaderEngine
 import app.banread.model.SecretVaultPort
 import app.banread.model.WorkId
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.model.registry.ProfileRegistry
 import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.FontManager
@@ -52,6 +57,7 @@ import okhttp3.OkHttpClient
 class BanReadAppContainer(
     context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    providedDiagnosticLogSink: FileDiagnosticLogSink? = null,
     private val progressFlusher: (suspend () -> Unit)? = null,
 ) : Closeable {
     private val appContext: Context = context.applicationContext ?: context
@@ -77,7 +83,8 @@ class BanReadAppContainer(
         try {
             ProcessLifecycleOwner.get().lifecycle.addObserver(observer)
             processLifecycleObserver = observer
-        } catch (_: IllegalStateException) {
+        } catch (ex: IllegalStateException) {
+            BanReadLog.w("BanReadAppContainer", "Failed to register ProcessLifecycleOwner observer", ex)
             lifecycleObserverRegistered.set(false)
         }
     }
@@ -95,6 +102,13 @@ class BanReadAppContainer(
 
     val filesRoot: File by lazy {
         File(appContext.filesDir, "banread").apply { mkdirs() }
+    }
+
+    val diagnosticLogSink: FileDiagnosticLogSink by lazy {
+        providedDiagnosticLogSink ?: FileDiagnosticLogSink(
+            diagnosticsRoot = File(filesRoot, "diagnostics"),
+            isDebugBuild = BuildConfig.DEBUG,
+        )
     }
 
     val appPreferences: AppPreferencesPort by lazy {
@@ -249,14 +263,18 @@ class BanReadAppContainer(
             appPreferences
             profileRegistry
             libraryVault
-            runCatching { ShareCoordinator.pruneExpiredShareExports(filesRoot) }
+            runCatchingCancellable { ShareCoordinator.pruneExpiredShareExports(filesRoot) }
+                .logFailure("BanReadAppContainer", "pruneExpiredShareExports")
         }
     }
 
     suspend fun purgeDeletedWorkState(workId: WorkId) {
-        runCatching { readerEngine.deleteWorkState(workId) }
-        runCatching { companionEngine.deleteWorkData(workId) }
-        runCatching { syncCoordinator.purgeWorkSyncState(workId) }
+        runCatchingCancellable { readerEngine.deleteWorkState(workId) }
+            .logFailure("BanReadAppContainer", "purgeDeletedWorkState readerEngine workId=${workId.raw}")
+        runCatchingCancellable { companionEngine.deleteWorkData(workId) }
+            .logFailure("BanReadAppContainer", "purgeDeletedWorkState companionEngine workId=${workId.raw}")
+        runCatchingCancellable { syncCoordinator.purgeWorkSyncState(workId) }
+            .logFailure("BanReadAppContainer", "purgeDeletedWorkState syncCoordinator workId=${workId.raw}")
     }
 
     fun bookshelfDepsIfReady(): Pair<LibraryVault, ProfileRegistry>? {
@@ -283,7 +301,8 @@ class BanReadAppContainer(
                 }
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
+            } catch (ex: Exception) {
+                BanReadLog.w("BanReadAppContainer", "flushPendingProgressAsync failed", ex)
             }
         }
     }
@@ -302,9 +321,11 @@ class BanReadAppContainer(
         warmupScope.launch {
             val counter = persistedWorkSeq.computeIfAbsent(workId.raw) { AtomicLong(0L) }
             val seqBefore = counter.get()
-            runCatching { readerEngine.flushPendingProgress() }
+            runCatchingCancellable { readerEngine.flushPendingProgress() }
+                .logFailure("BanReadAppContainer", "scheduleExitSync flushPendingProgress workId=${workId.raw}")
             if (counter.get() == seqBefore) {
-                runCatching { syncCoordinator.scheduleWorkSync(workId) }
+                runCatchingCancellable { syncCoordinator.scheduleWorkSync(workId) }
+                    .logFailure("BanReadAppContainer", "scheduleExitSync scheduleWorkSync workId=${workId.raw}")
             }
         }
     }
@@ -312,9 +333,11 @@ class BanReadAppContainer(
     fun releaseActivityViews() {
         if (foliateAdapterInitialized.get()) {
             runCatching { foliateWebAdapter.destroyPooledWebView() }
+                .logFailure("BanReadAppContainer", "releaseActivityViews destroyPooledWebView")
         }
         if (webViewVizHostInitialized.get()) {
             runCatching { webViewVizHost.release() }
+                .logFailure("BanReadAppContainer", "releaseActivityViews webViewVizHost")
         }
     }
 
@@ -322,19 +345,36 @@ class BanReadAppContainer(
         processLifecycleObserver?.let { observer ->
             try {
                 ProcessLifecycleOwner.get().lifecycle.removeObserver(observer)
-            } catch (_: IllegalStateException) {
+            } catch (ex: IllegalStateException) {
+                BanReadLog.w("BanReadAppContainer", "Failed to remove ProcessLifecycleOwner observer", ex)
             }
         }
         processLifecycleObserver = null
         lifecycleObserverRegistered.set(false)
         warmupScope.cancel()
-        if (shareCoordinatorInitialized.get()) runCatching { shareCoordinator.close() }
-        if (webViewVizHostInitialized.get()) runCatching { webViewVizHost.release() }
-        if (foliateAdapterInitialized.get()) runCatching { foliateWebAdapter.destroyPooledWebView() }
-        if (pdfiumAdapterInitialized.get()) runCatching { pdfiumPageAdapter.close() }
-        if (readerEngineInitialized.get()) runCatching { (readerEngine as? Closeable)?.close() }
-        if (fontManagerInitialized.get()) runCatching { fontManager.close() }
-        if (companionEngineInitialized.get()) runCatching { (companionEngine as? Closeable)?.close() }
-        if (libraryVaultInitialized.get()) runCatching { (libraryVault as? Closeable)?.close() }
+        if (shareCoordinatorInitialized.get()) {
+            runCatching { shareCoordinator.close() }.logFailure("BanReadAppContainer", "close shareCoordinator")
+        }
+        if (webViewVizHostInitialized.get()) {
+            runCatching { webViewVizHost.release() }.logFailure("BanReadAppContainer", "close webViewVizHost")
+        }
+        if (foliateAdapterInitialized.get()) {
+            runCatching { foliateWebAdapter.destroyPooledWebView() }.logFailure("BanReadAppContainer", "close foliateWebAdapter")
+        }
+        if (pdfiumAdapterInitialized.get()) {
+            runCatching { pdfiumPageAdapter.close() }.logFailure("BanReadAppContainer", "close pdfiumPageAdapter")
+        }
+        if (readerEngineInitialized.get()) {
+            runCatching { (readerEngine as? Closeable)?.close() }.logFailure("BanReadAppContainer", "close readerEngine")
+        }
+        if (fontManagerInitialized.get()) {
+            runCatching { fontManager.close() }.logFailure("BanReadAppContainer", "close fontManager")
+        }
+        if (companionEngineInitialized.get()) {
+            runCatching { (companionEngine as? Closeable)?.close() }.logFailure("BanReadAppContainer", "close companionEngine")
+        }
+        if (libraryVaultInitialized.get()) {
+            runCatching { (libraryVault as? Closeable)?.close() }.logFailure("BanReadAppContainer", "close libraryVault")
+        }
     }
 }

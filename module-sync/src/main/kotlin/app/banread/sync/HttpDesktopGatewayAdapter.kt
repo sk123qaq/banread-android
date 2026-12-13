@@ -12,6 +12,8 @@ import app.banread.model.DeviceProgressShard
 import app.banread.model.OutboxTicket
 import app.banread.model.ReadingAnchor
 import app.banread.model.WorkId
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.sync.internal.CatalogResponseDto
 import app.banread.sync.internal.CrossSearchRequestDto
 import app.banread.sync.internal.CrossSearchResponseDto
@@ -418,7 +420,7 @@ class HttpDesktopGatewayAdapter(
             .header("Authorization", "Bearer $token")
             .head()
             .build()
-        return runCatching {
+        return runCatchingCancellable {
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 HeadProbe(
@@ -426,7 +428,7 @@ class HttpDesktopGatewayAdapter(
                     contentLength = resp.header("Content-Length")?.toLongOrNull(),
                 )
             }
-        }.getOrNull()
+        }.logFailure("HttpDesktopGatewayAdapter", "probeHead", extraSecrets = listOf(token)).getOrNull()
     }
 
     private inline fun <T> executeChecked(request: Request, onSuccess: (String) -> T): T {
