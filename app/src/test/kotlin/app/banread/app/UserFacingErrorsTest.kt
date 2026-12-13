@@ -1,9 +1,10 @@
 package app.banread.app
 
+import app.banread.app.ui.common.friendlyConflictText
+import app.banread.app.ui.common.unwrapFailureText
+import app.banread.app.ui.common.userFacingErrorText
 import app.banread.app.ui.common.userFacingErrorText as commonUserFacingErrorText
 import app.banread.app.ui.common.userFacingFailureText
-import app.banread.app.ui.settings.friendlyConflictText
-import app.banread.app.ui.settings.userFacingErrorText
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.WorkId
@@ -98,7 +99,7 @@ class UserFacingErrorsTest {
     fun `raw wrapper text is unwrapped even when no typed failure is available`() {
         assertEquals(
             "Bucket 不能为空",
-            app.banread.app.ui.settings.unwrapFailureText("NetworkOrSyncConflict(message=Bucket 不能为空)"),
+            unwrapFailureText("NetworkOrSyncConflict(message=Bucket 不能为空)"),
         )
     }
 

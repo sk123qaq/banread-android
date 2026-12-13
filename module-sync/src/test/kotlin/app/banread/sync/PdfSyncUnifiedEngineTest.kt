@@ -95,7 +95,7 @@ class PdfSyncUnifiedEngineTest {
 
         val cloudSync = InMemoryStateSyncAdapter()
         val desktopGw = InMemoryDesktopGatewayAdapter(expectedToken = "tok-pdf", isOnline = true)
-        val coord = SyncCoordinatorFactory.createForTest(
+        val coord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = root,
             libraryVault = vault,
             readerEngine = unifiedEngine,

@@ -4,6 +4,7 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.SecretVaultPort
 import app.banread.model.StateSyncPort
+import app.banread.sync.internal.SafeXmlPullParser
 import app.banread.sync.internal.ShardRedLineGuard
 import app.banread.sync.internal.SyncEndpointUrlPolicy
 import kotlinx.coroutines.Dispatchers
@@ -13,17 +14,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.w3c.dom.Element
-import org.xml.sax.InputSource
 import java.io.IOException
-import java.io.StringReader
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLDecoder
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
-import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * WebDAV [StateSyncPort] adapter for lightweight per-device progress & note-log shards.
@@ -224,15 +221,10 @@ class WebDavShardAdapter(
 
     private fun parsePropfindHrefs(xml: String, cleanPrefix: String): List<String> {
         if (xml.isBlank()) return emptyList()
-        val doc = newSecureDocumentBuilder().parse(InputSource(StringReader(xml)))
-        val hrefNodes = doc.getElementsByTagNameNS("*", "href").let { list ->
-            if (list.length > 0) list else doc.getElementsByTagName("href")
-        }
+        val hrefTexts = SafeXmlPullParser.extractElementTexts(xml, "href")
         val expectedPrefix = cleanPrefix.trimEnd('/') + "/"
         val results = linkedSetOf<String>()
-        for (i in 0 until hrefNodes.length) {
-            val node = hrefNodes.item(i) as? Element ?: continue
-            val rawHref = node.textContent?.trim().orEmpty()
+        for (rawHref in hrefTexts) {
             if (rawHref.isEmpty() || rawHref.endsWith("/")) continue
             val pathPart = runCatching { URI(rawHref).path }.getOrNull() ?: rawHref
             val decoded = runCatching { URLDecoder.decode(pathPart, "UTF-8") }.getOrDefault(pathPart)
@@ -281,13 +273,6 @@ class WebDavShardAdapter(
         val hint = retryAfter?.takeIf { it.isNotBlank() }?.let { "，请 ${it}s 后重试" }.orEmpty()
         return AppFailureException(AppFailure.NetworkOrSyncConflict("WebDAV 请求限流 (HTTP 429)$hint"))
     }
-
-    private fun newSecureDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-        runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-        runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-    }.newDocumentBuilder()
 
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()

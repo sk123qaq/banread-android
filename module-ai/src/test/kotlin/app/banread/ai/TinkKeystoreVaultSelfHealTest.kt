@@ -59,7 +59,7 @@ class TinkKeystoreVaultSelfHealTest {
             keysetName = keysetName,
             prefFileName = prefFileName,
         ) { originalAead }
-        val runtime1 = AiRuntimeFactory.createInMemory(configDir = aiMetaDir, secretVault = initialVault)
+        val runtime1 = AiRuntimeTestFactory.createInMemory(configDir = aiMetaDir, secretVault = initialVault)
         runtime1.saveProviderConfig(
             ProviderConfig(
                 id = "openai-main",
@@ -92,7 +92,7 @@ class TinkKeystoreVaultSelfHealTest {
             }
             healedAead
         }
-        val runtime2 = AiRuntimeFactory.createInMemory(configDir = aiMetaDir, secretVault = restoredVault)
+        val runtime2 = AiRuntimeTestFactory.createInMemory(configDir = aiMetaDir, secretVault = restoredVault)
 
         val profiles = runtime2.listProviderProfiles()
         assertEquals(1, profiles.size)

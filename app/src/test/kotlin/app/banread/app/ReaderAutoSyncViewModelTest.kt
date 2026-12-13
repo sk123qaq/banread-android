@@ -23,7 +23,7 @@ import app.banread.reader.SelectionRect
 import app.banread.reader.TextSelectionEvent
 import app.banread.sync.DefaultSyncCoordinator
 import app.banread.sync.InMemoryDesktopGatewayAdapter
-import app.banread.sync.SyncCoordinatorFactory
+import app.banread.sync.SyncCoordinatorTestFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -253,7 +253,7 @@ class ReaderAutoSyncViewModelTest {
         val engine = FakeReaderEngine(
             onLocalWorkStatePersisted = { w -> realCoord.scheduleWorkSync(w) },
         )
-        realCoord = SyncCoordinatorFactory.createForTest(
+        realCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = root,
             libraryVault = vault,
             readerEngine = engine,

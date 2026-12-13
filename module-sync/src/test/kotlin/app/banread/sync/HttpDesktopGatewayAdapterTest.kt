@@ -192,7 +192,7 @@ class HttpDesktopGatewayAdapterTest {
     @Test
     fun `pairs via bc-pair URI without leaking token, handles 401, catalog, Range 206 resume, ETag restart, post-ingest ACK, progress, and cross-search`() = runTest {
         val adapter = HttpDesktopGatewayAdapter()
-        val coordinator = SyncCoordinatorFactory.createForTest(
+        val coordinator = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = libraryVault,
             readerEngine = readerEngine,

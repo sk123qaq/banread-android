@@ -4,6 +4,7 @@ import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.SecretVaultPort
 import app.banread.model.StateSyncPort
+import app.banread.sync.internal.SafeXmlPullParser
 import app.banread.sync.internal.ShardRedLineGuard
 import app.banread.sync.internal.SyncEndpointUrlPolicy
 import kotlinx.coroutines.Dispatchers
@@ -12,9 +13,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.xml.sax.InputSource
 import java.io.IOException
-import java.io.StringReader
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -27,7 +26,6 @@ import java.time.format.DateTimeFormatter
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SSLException
-import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Pure-Kotlin AWS Signature V4 (`AWS4-HMAC-SHA256`) [StateSyncPort] adapter for Cloudflare R2 & S3-compatible buckets.
@@ -356,20 +354,10 @@ class S3R2ShardAdapter(
 
     private fun parseListObjectsV2(xml: String, cleanPrefix: String): List<String> {
         if (xml.isBlank()) return emptyList()
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-        }
-        val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
-        val keyNodes = doc.getElementsByTagNameNS("*", "Key").let { list ->
-            if (list.length > 0) list else doc.getElementsByTagName("Key")
-        }
+        val keyTexts = SafeXmlPullParser.extractElementTexts(xml, "Key")
         val expectedPrefix = cleanPrefix.trimEnd('/') + "/"
         val results = linkedSetOf<String>()
-        for (i in 0 until keyNodes.length) {
-            val rawKey = keyNodes.item(i).textContent?.trim().orEmpty()
+        for (rawKey in keyTexts) {
             val rel = if (cleanKeyPrefix.isNotEmpty() && rawKey.startsWith(cleanKeyPrefix)) {
                 rawKey.removePrefix(cleanKeyPrefix)
             } else {

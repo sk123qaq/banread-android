@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.WorkManagerTestInitHelper
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.companion.CompanionEngineFactory
 import app.banread.library.LibraryVaultFactory
@@ -138,7 +138,7 @@ class W11DataSafetyTest {
         val reader = ReaderEngineFactory.create(
             context, sharedRoot, vault, NoOpRenderer(), DeviceId("shared-dev"), allowInMemory = true,
         ).also { closeables += it as Closeable }
-        val ai = AiRuntimeFactory.createInMemory(configDir = File(sharedRoot, "ai"))
+        val ai = AiRuntimeTestFactory.createInMemory(configDir = File(sharedRoot, "ai"))
         val companion = CompanionEngineFactory.create(
             vault, ai, registry, null, context, sharedRoot, allowInMemoryDb = true,
         ).also { closeables += it as Closeable }
@@ -204,7 +204,7 @@ class W11DataSafetyTest {
         val bc1 = writeBcBook(tempFolder.newFile("B9010.bcbook"), w1.raw, "清理书籍一", "1".repeat(64))
         desktopGw.bundlesByWorkId[w1.raw] = bc1.readBytes()
 
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = root,
             libraryVault = vault,
             readerEngine = reader,
@@ -292,7 +292,7 @@ class W11DataSafetyTest {
         val reader = ReaderEngineFactory.create(
             context, root, vault, NoOpRenderer(), DeviceId(name), allowInMemory = true,
         ).also { closeables += it as Closeable }
-        val ai = AiRuntimeFactory.createInMemory(configDir = File(root, "ai"))
+        val ai = AiRuntimeTestFactory.createInMemory(configDir = File(root, "ai"))
         val companion = CompanionEngineFactory.create(
             vault, ai, registry, null, context, root, allowInMemoryDb = true,
         ).also { closeables += it as Closeable }

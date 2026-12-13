@@ -1,8 +1,6 @@
 package app.banread.app
 
-import app.banread.ai.AiRuntimeFactory
-import app.banread.app.data.InMemoryAppPreferencesStore
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.ShareHubViewModel
 import app.banread.model.WorkId
 import app.banread.sync.ShareChannel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,7 +21,7 @@ class W31QuickShareConvergenceTest {
 
     private val settingsScreen = "app/src/main/kotlin/app/banread/app/ui/settings/SettingsScreen.kt"
     private val transferHubScreen = "app/src/main/kotlin/app/banread/app/ui/settings/TransferHubScreen.kt"
-    private val settingsViewModel = "app/src/main/kotlin/app/banread/app/ui/settings/SettingsViewModel.kt"
+    private val shareHubViewModel = "app/src/main/kotlin/app/banread/app/ui/settings/ShareHubViewModel.kt"
     private val mainActivity = "app/src/main/kotlin/app/banread/app/MainActivity.kt"
 
     @Test
@@ -70,7 +68,7 @@ class W31QuickShareConvergenceTest {
 
     @Test
     fun `entry dependent share presentation mode is fully removed`() {
-        listOf(settingsScreen, transferHubScreen, settingsViewModel, mainActivity).forEach { path ->
+        listOf(settingsScreen, transferHubScreen, shareHubViewModel, mainActivity).forEach { path ->
             assertFalse("$path still references SharePresentationMode", text(path).contains("SharePresentationMode"))
             assertFalse("$path still references presentationMode", text(path).contains("presentationMode"))
         }
@@ -85,10 +83,7 @@ class W31QuickShareConvergenceTest {
                 sampleWorkSummary("w3", "第三本"),
             )
         }
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val vm = ShareHubViewModel(
             shareCoordinator = null,
             libraryVault = vault,
             ioDispatcher = mainRule.dispatcher,
@@ -112,10 +107,7 @@ class W31QuickShareConvergenceTest {
 
     @Test
     fun `receive entry closes the send sheet and opens receive`() = runTest {
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val vm = ShareHubViewModel(
             ioDispatcher = mainRule.dispatcher,
         )
 

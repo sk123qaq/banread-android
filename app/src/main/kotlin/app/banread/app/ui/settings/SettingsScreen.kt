@@ -2,7 +2,6 @@ package app.banread.app.ui.settings
 
 import android.content.ClipData
 import android.content.Intent
-import android.graphics.Typeface
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,8 +34,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -45,7 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -53,12 +48,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,7 +67,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,17 +81,15 @@ import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.IconAdd
 import app.banread.app.ui.components.MainTab
-import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.components.SmallIconPillButton
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.model.ByteSizeFormatter
 import app.banread.model.ProviderSummary
 import app.banread.model.ReaderTheme
 import app.banread.model.TextAlignment
-import app.banread.reader.RegisteredFont
 import app.banread.sync.CloudSyncBackend
 import java.io.File
-import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -117,25 +106,20 @@ private enum class SettingsSubPage {
     BOOK_PICKER,
 }
 
-internal data class SystemFontOption(
-    val fontFamily: String,
-    val title: String,
-    val subtitle: String,
-)
-
-internal val SYSTEM_FONT_OPTIONS: List<SystemFontOption> = listOf(
-    SystemFontOption("", "系统默认", "跟随系统与阅读主题渲染"),
-    SystemFontOption("Noto Serif CJK SC", "系统宋体", "适合文学、历史与长篇精读"),
-    SystemFontOption("Noto Sans CJK SC", "系统黑体", "适合教材、文档与快速浏览"),
-)
-
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    viewModel: SettingsViewModel,
+    byokViewModel: ByokSettingsViewModel,
+    syncViewModel: SyncSettingsViewModel,
+    shareViewModel: ShareHubViewModel,
+    appearanceViewModel: AppearanceSettingsViewModel,
     onOpenBookshelf: () -> Unit,
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val viewModel = shareViewModel
+    val byokState by byokViewModel.uiState.collectAsState()
+    val syncState by syncViewModel.uiState.collectAsState()
+    val shareState by shareViewModel.uiState.collectAsState()
+    val appearanceState by appearanceViewModel.uiState.collectAsState()
     val palette = BanReadTheme.palette
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -145,7 +129,7 @@ fun SettingsScreen(
     var catalogSearchOpen by remember { mutableStateOf(false) }
     var healthStartScan by remember { mutableStateOf(false) }
 
-    val localWorkIds = remember(state.shareWorks) { state.shareWorks.map { it.workId }.toSet() }
+    val localWorkIds = syncState.localWorkIds
 
     fun openSendHub() {
         transferTab = TransferHubTab.SEND
@@ -160,16 +144,16 @@ fun SettingsScreen(
     }
 
     fun closeTransferHub() {
-        viewModel.dismissShareSendDialog()
-        viewModel.dismissShareReceiveDialog()
+        shareViewModel.dismissShareSendDialog()
+        shareViewModel.dismissShareReceiveDialog()
         subPage = SettingsSubPage.MAIN
     }
 
     fun openDesktopHome() {
         subPage = SettingsSubPage.DESKTOP
-        if (state.syncStatus?.desktop?.isPaired == true) {
-            viewModel.refreshDesktopOutboxPreview()
-            viewModel.loadDesktopCatalog()
+        if (syncState.syncStatus?.desktop?.isPaired == true) {
+            syncViewModel.refreshDesktopOutboxPreview()
+            syncViewModel.loadDesktopCatalog()
         }
     }
 
@@ -177,21 +161,27 @@ fun SettingsScreen(
         onDispose {
             val isConfigChange = (context as? android.app.Activity)?.isChangingConfigurations == true
             if (!isConfigChange) {
-                viewModel.dismissShareSendDialog()
-                viewModel.dismissShareReceiveDialog()
+                shareViewModel.dismissShareSendDialog()
+                shareViewModel.dismissShareReceiveDialog()
             }
         }
     }
 
-    LaunchedEffect(state.shareReceive.isOpen) {
-        if (state.shareReceive.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
+    LaunchedEffect(subPage) {
+        if (subPage == SettingsSubPage.STORAGE) {
+            appearanceViewModel.refreshStorageStats()
+        }
+    }
+
+    LaunchedEffect(shareState.shareReceive.isOpen) {
+        if (shareState.shareReceive.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
             transferTab = TransferHubTab.RECEIVE
             subPage = SettingsSubPage.TRANSFER_HUB
         }
     }
 
-    LaunchedEffect(state.shareSend.isOpen) {
-        if (state.shareSend.isOpen &&
+    LaunchedEffect(shareState.shareSend.isOpen) {
+        if (shareState.shareSend.isOpen &&
             subPage != SettingsSubPage.TRANSFER_HUB &&
             subPage != SettingsSubPage.BOOK_PICKER
         ) {
@@ -200,8 +190,8 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(state.shareSend.pendingSystemSharePaths) {
-        val paths = state.shareSend.pendingSystemSharePaths
+    LaunchedEffect(shareState.shareSend.pendingSystemSharePaths) {
+        val paths = shareState.shareSend.pendingSystemSharePaths
         if (paths.isEmpty()) return@LaunchedEffect
         val uris = paths.mapNotNull { path ->
             val file = File(path)
@@ -231,20 +221,20 @@ fun SettingsScreen(
                 context.startActivity(Intent.createChooser(sendIntent, "分享伴读资料包"))
             }
         }
-        viewModel.consumePendingSystemSharePaths()
+        shareViewModel.consumePendingSystemSharePaths()
     }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.importCustomFont(uri.toString())
+            appearanceViewModel.importCustomFont(uri.toString())
         }
     }
 
-    LaunchedEffect(state.pendingUndoSnapshot, state.snackbarMessage) {
-        val undoSnap = state.pendingUndoSnapshot
-        val msg = state.snackbarMessage ?: return@LaunchedEffect
+    LaunchedEffect(byokState.pendingUndoSnapshot, byokState.snackbarMessage) {
+        val undoSnap = byokState.pendingUndoSnapshot
+        val msg = byokState.snackbarMessage ?: return@LaunchedEffect
         if (undoSnap != null) {
             val timeoutJob = launch {
                 delay(5_000L)
@@ -257,36 +247,54 @@ fun SettingsScreen(
             )
             timeoutJob.cancel()
             if (res == SnackbarResult.ActionPerformed) {
-                viewModel.undoDeleteProvider()
+                byokViewModel.undoDeleteProvider()
             } else {
-                viewModel.clearUndoSnapshot()
+                byokViewModel.clearUndoSnapshot()
             }
-            viewModel.clearSnackbarMessage()
+            byokViewModel.clearSnackbarMessage()
         } else {
             snackbarHostState.showSnackbar(msg)
-            viewModel.clearSnackbarMessage()
+            byokViewModel.clearSnackbarMessage()
         }
     }
 
-    if (state.editor.isOpen) {
+    LaunchedEffect(syncState.snackbarMessage) {
+        val msg = syncState.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        syncViewModel.clearSnackbarMessage()
+    }
+
+    LaunchedEffect(shareState.snackbarMessage) {
+        val msg = shareState.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        shareViewModel.clearSnackbarMessage()
+    }
+
+    LaunchedEffect(appearanceState.snackbarMessage) {
+        val msg = appearanceState.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        appearanceViewModel.clearSnackbarMessage()
+    }
+
+    if (byokState.editor.isOpen) {
         ByokEditorPage(
-            editor = state.editor,
-            onApplyPreset = viewModel::applyPreset,
-            onKindChange = viewModel::updateEditorKind,
-            onEndpointChange = viewModel::updateEditorEndpoint,
-            onApiKeyChange = viewModel::updateEditorApiKey,
-            onToggleKeyVisibility = viewModel::toggleEditorApiKeyVisibility,
-            onModelIdChange = viewModel::updateEditorModelId,
-            onFetchModels = viewModel::fetchAvailableModels,
-            onSelectDiscoveredModel = viewModel::selectDiscoveredModel,
-            onThinkingLevelChange = viewModel::updateEditorThinkingLevel,
-            onDisplayNameChange = viewModel::updateEditorDisplayName,
-            onVisionChange = viewModel::updateEditorSupportsVision,
-            onDefaultCompanionChange = viewModel::updateEditorDefaultCompanion,
-            onDefaultVisionChange = viewModel::updateEditorDefaultVision,
-            onRemove = viewModel::removeEditingProvider,
-            onSave = viewModel::saveByokEditor,
-            onDismiss = viewModel::dismissByokDialog,
+            editor = byokState.editor,
+            onApplyPreset = byokViewModel::applyPreset,
+            onKindChange = byokViewModel::updateEditorKind,
+            onEndpointChange = byokViewModel::updateEditorEndpoint,
+            onApiKeyChange = byokViewModel::updateEditorApiKey,
+            onToggleKeyVisibility = byokViewModel::toggleEditorApiKeyVisibility,
+            onModelIdChange = byokViewModel::updateEditorModelId,
+            onFetchModels = byokViewModel::fetchAvailableModels,
+            onSelectDiscoveredModel = byokViewModel::selectDiscoveredModel,
+            onThinkingLevelChange = byokViewModel::updateEditorThinkingLevel,
+            onDisplayNameChange = byokViewModel::updateEditorDisplayName,
+            onVisionChange = byokViewModel::updateEditorSupportsVision,
+            onDefaultCompanionChange = byokViewModel::updateEditorDefaultCompanion,
+            onDefaultVisionChange = byokViewModel::updateEditorDefaultVision,
+            onRemove = byokViewModel::removeEditingProvider,
+            onSave = byokViewModel::saveByokEditor,
+            onDismiss = byokViewModel::dismissByokDialog,
         )
         return
     }
@@ -335,7 +343,7 @@ fun SettingsScreen(
                         onBack = { subPage = SettingsSubPage.MAIN },
                         actions = {
                             IconButton(
-                                onClick = viewModel::refreshStorageStats,
+                                onClick = appearanceViewModel::refreshStorageStats,
                                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Icon(
@@ -353,11 +361,11 @@ fun SettingsScreen(
                         title = "桌面连接",
                         onBack = { subPage = SettingsSubPage.MAIN },
                         actions = {
-                            if (state.syncStatus?.desktop?.isPaired == true) {
+                            if (syncState.syncStatus?.desktop?.isPaired == true) {
                                 IconButton(
                                     onClick = {
-                                        viewModel.checkDesktopHealth()
-                                        viewModel.refreshDesktopOutboxPreview()
+                                        syncViewModel.checkDesktopHealth()
+                                        syncViewModel.refreshDesktopOutboxPreview()
                                     },
                                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                                 ) {
@@ -380,7 +388,7 @@ fun SettingsScreen(
                             IconButton(
                                 onClick = {
                                     catalogSearchOpen = !catalogSearchOpen
-                                    if (!catalogSearchOpen) viewModel.updateDesktopCatalogQuery("")
+                                    if (!catalogSearchOpen) syncViewModel.updateDesktopCatalogQuery("")
                                 },
                                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
@@ -400,7 +408,7 @@ fun SettingsScreen(
                         onBack = { subPage = SettingsSubPage.DESKTOP },
                         actions = {
                             IconButton(
-                                onClick = viewModel::refreshDesktopOutboxPreview,
+                                onClick = syncViewModel::refreshDesktopOutboxPreview,
                                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Icon(
@@ -432,15 +440,15 @@ fun SettingsScreen(
                     )
                 }
                 SettingsSubPage.BOOK_PICKER -> {
-                    val selectedCount = state.shareWorks.count {
-                        state.shareSend.bookSelections[it.workId]?.selected == true
+                    val selectedCount = shareState.shareWorks.count {
+                        shareState.shareSend.bookSelections[it.workId]?.selected == true
                     }
                     BanReadTopBar(
                         title = "选择分享书籍",
                         onBack = { subPage = SettingsSubPage.TRANSFER_HUB },
                         actions = {
                             Text(
-                                text = "$selectedCount/${state.shareWorks.size}",
+                                text = "$selectedCount/${shareState.shareWorks.size}",
                                 color = palette.ink3,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -464,126 +472,128 @@ fun SettingsScreen(
         when (subPage) {
             SettingsSubPage.MAIN -> {
                 SettingsMainContent(
-                    state = state,
+                    byokState = byokState,
+                    syncState = syncState,
+                    appearanceState = appearanceState,
                     contentPadding = innerPadding,
                     onOpenScanReceive = ::openReceiveHub,
                     onOpenSendShare = ::openSendHub,
-                    onUpdateDeviceName = viewModel::updateDeviceName,
-                    onSelectTheme = viewModel::selectTheme,
-                    onToggleKeepScreenOn = viewModel::toggleKeepScreenOn,
-                    onSelectAlignment = viewModel::setDefaultAlignment,
-                    onToggleVolumeKey = viewModel::toggleVolumeKeyPageTurn,
+                    onUpdateDeviceName = appearanceViewModel::updateDeviceName,
+                    onSelectTheme = appearanceViewModel::selectTheme,
+                    onToggleKeepScreenOn = appearanceViewModel::toggleKeepScreenOn,
+                    onSelectAlignment = appearanceViewModel::setDefaultAlignment,
+                    onToggleVolumeKey = appearanceViewModel::toggleVolumeKeyPageTurn,
                     onOpenFonts = { subPage = SettingsSubPage.FONTS },
                     onOpenStorage = {
-                        viewModel.refreshStorageStats()
+                        appearanceViewModel.refreshStorageStats()
                         subPage = SettingsSubPage.STORAGE
                     },
                     onOpenDesktop = ::openDesktopHome,
                     onOpenCloudSync = {
-                        viewModel.openCloudSyncPage()
+                        syncViewModel.openCloudSyncPage()
                         subPage = SettingsSubPage.CLOUD_SYNC
                     },
-                    onAddModel = viewModel::openAddByokDialog,
-                    onSetDefaultCompanion = viewModel::setDefaultCompanion,
-                    onSetDefaultVision = viewModel::setDefaultVision,
-                    onEditModel = viewModel::openEditByokDialog,
-                    onTestModel = viewModel::testProviderConnection,
-                    onDeleteModel = viewModel::deleteProvider,
+                    onAddModel = byokViewModel::openAddByokDialog,
+                    onSetDefaultCompanion = byokViewModel::setDefaultCompanion,
+                    onSetDefaultVision = byokViewModel::setDefaultVision,
+                    onEditModel = byokViewModel::openEditByokDialog,
+                    onTestModel = byokViewModel::testProviderConnection,
+                    onDeleteModel = byokViewModel::deleteProvider,
                 )
             }
             SettingsSubPage.FONTS -> {
                 FontsManagementPage(
-                    defaultFontFamily = state.defaultFontFamily,
-                    customFonts = state.customFonts,
-                    feedback = state.fontFeedback,
+                    defaultFontFamily = appearanceState.defaultFontFamily,
+                    customFonts = appearanceState.customFonts,
+                    feedback = appearanceState.fontFeedback,
                     contentPadding = innerPadding,
-                    onSelectFont = viewModel::selectDefaultFont,
+                    onSelectFont = appearanceViewModel::selectDefaultFont,
                     onImportFont = { fontPickerLauncher.launch(arrayOf("font/*", "application/octet-stream", "*/*")) },
-                    onDeleteFont = viewModel::deleteCustomFont,
-                    onDismissFeedback = viewModel::clearFontFeedback,
+                    onDeleteFont = appearanceViewModel::deleteCustomFont,
+                    onDismissFeedback = appearanceViewModel::clearFontFeedback,
                 )
             }
             SettingsSubPage.STORAGE -> {
                 StorageManagementPage(
-                    stats = state.storageStats,
+                    stats = appearanceState.storageStats,
                     contentPadding = innerPadding,
-                    onCleanStorage = viewModel::cleanStorage,
+                    onCleanStorage = appearanceViewModel::cleanStorage,
                 )
             }
             SettingsSubPage.DESKTOP -> {
                 DesktopConnectionHomePage(
-                    state = state,
+                    state = syncState,
                     contentPadding = innerPadding,
-                    onPairUriChange = viewModel::updatePairUriInput,
-                    onPairDesktop = viewModel::pairDesktop,
+                    onPairUriChange = syncViewModel::updatePairUriInput,
+                    onPairDesktop = syncViewModel::pairDesktop,
                     onOpenPullPage = {
-                        viewModel.refreshDesktopOutboxPreview()
+                        syncViewModel.refreshDesktopOutboxPreview()
                         subPage = SettingsSubPage.DESKTOP_PULL
                     },
                     onOpenCatalogPage = {
-                        viewModel.loadDesktopCatalog()
+                        syncViewModel.loadDesktopCatalog()
                         subPage = SettingsSubPage.DESKTOP_CATALOG
                     },
                     onOpenHealthPage = { startScan ->
                         healthStartScan = startScan
                         subPage = SettingsSubPage.DESKTOP_HEALTH
                     },
-                    onUnpair = viewModel::unpairDesktop,
+                    onUnpair = syncViewModel::unpairDesktop,
                     onNotify = { msg -> uiScope.launch { snackbarHostState.showSnackbar(msg) } },
                 )
             }
             SettingsSubPage.DESKTOP_CATALOG -> {
                 DesktopCatalogPage(
-                    panel = state.desktopSync,
+                    panel = syncState.desktopSync,
                     localWorkIds = localWorkIds,
                     searchOpen = catalogSearchOpen,
                     contentPadding = innerPadding,
-                    onQueryChange = viewModel::updateDesktopCatalogQuery,
-                    onSearchSubmit = viewModel::loadDesktopCatalog,
-                    onSelectFilterTab = viewModel::setDesktopCatalogFilterTab,
-                    onToggleSelectBook = viewModel::toggleCatalogBookSelection,
-                    onSelectAllVisible = viewModel::selectAllCatalogBooks,
-                    onDeselectAllVisible = viewModel::deselectAllCatalogBooks,
-                    onPullSingleBook = viewModel::pullSingleStudyPack,
-                    onUpdateCompanionCache = viewModel::updateDesktopCompanionCache,
-                    onPullSelectedBooks = viewModel::pullSelectedStudyPacks,
+                    onQueryChange = syncViewModel::updateDesktopCatalogQuery,
+                    onSearchSubmit = syncViewModel::loadDesktopCatalog,
+                    onSelectFilterTab = syncViewModel::setDesktopCatalogFilterTab,
+                    onToggleSelectBook = syncViewModel::toggleCatalogBookSelection,
+                    onSelectAllVisible = syncViewModel::selectAllCatalogBooks,
+                    onDeselectAllVisible = syncViewModel::deselectAllCatalogBooks,
+                    onPullSingleBook = syncViewModel::pullSingleStudyPack,
+                    onUpdateCompanionCache = syncViewModel::updateDesktopCompanionCache,
+                    onPullSelectedBooks = syncViewModel::pullSelectedStudyPacks,
                 )
             }
             SettingsSubPage.DESKTOP_PULL -> {
                 DesktopPullOutboxPage(
-                    panel = state.desktopSync,
+                    panel = syncState.desktopSync,
                     localWorkIds = localWorkIds,
                     contentPadding = innerPadding,
-                    onRefreshOutbox = viewModel::refreshDesktopOutboxPreview,
-                    onPullOutboxAll = viewModel::pullDesktopOutbox,
+                    onRefreshOutbox = syncViewModel::refreshDesktopOutboxPreview,
+                    onPullOutboxAll = syncViewModel::pullDesktopOutbox,
                 )
             }
             SettingsSubPage.DESKTOP_HEALTH -> {
                 DesktopHealthAndPairPage(
-                    state = state,
+                    state = syncState,
                     initialScanMode = healthStartScan,
                     contentPadding = innerPadding,
-                    onPairUriChange = viewModel::updatePairUriInput,
-                    onPairDesktop = viewModel::pairDesktop,
-                    onCheckHealth = viewModel::checkDesktopHealth,
-                    onUnpair = viewModel::unpairDesktop,
+                    onPairUriChange = syncViewModel::updatePairUriInput,
+                    onPairDesktop = syncViewModel::pairDesktop,
+                    onCheckHealth = syncViewModel::checkDesktopHealth,
+                    onUnpair = syncViewModel::unpairDesktop,
                     onNotify = { msg -> uiScope.launch { snackbarHostState.showSnackbar(msg) } },
                 )
             }
             SettingsSubPage.CLOUD_SYNC -> {
                 CloudSyncConfigPage(
-                    state = state,
+                    state = syncState,
                     contentPadding = innerPadding,
-                    onSelectCategory = viewModel::selectCloudCategory,
-                    onSelectPreset = viewModel::applyCloudStoragePreset,
-                    onUpdateFields = viewModel::updateCloudConfigFields,
-                    onDisableCloud = viewModel::disableCloudSyncNow,
-                    onTestConnection = viewModel::testCloudConnection,
-                    onSaveAndSync = viewModel::saveCloudConfigAndSync,
-                    onSyncNow = viewModel::syncAllBooksNow,
-                    onRefreshPendingDetails = viewModel::refreshPendingSyncDetails,
-                    onRetryPendingOp = viewModel::retryPendingSyncOp,
-                    onClearPendingQueue = viewModel::clearPendingSyncQueue,
+                    onSelectCategory = syncViewModel::selectCloudCategory,
+                    onSelectPreset = syncViewModel::applyCloudStoragePreset,
+                    onUpdateFields = syncViewModel::updateCloudConfigFields,
+                    onDisableCloud = syncViewModel::disableCloudSyncNow,
+                    onTestConnection = syncViewModel::testCloudConnection,
+                    onSaveAndSync = syncViewModel::saveCloudConfigAndSync,
+                    onSyncNow = syncViewModel::syncAllBooksNow,
+                    onRefreshPendingDetails = syncViewModel::refreshPendingSyncDetails,
+                    onRetryPendingOp = syncViewModel::retryPendingSyncOp,
+                    onClearPendingQueue = syncViewModel::clearPendingSyncQueue,
                 )
             }
             SettingsSubPage.TRANSFER_HUB -> {
@@ -592,28 +602,28 @@ fun SettingsScreen(
                     onSelectTab = { nextTab ->
                         transferTab = nextTab
                         when (nextTab) {
-                            TransferHubTab.SEND -> viewModel.openShareSendDialog()
-                            TransferHubTab.RECEIVE -> viewModel.openShareReceiveDialog()
+                            TransferHubTab.SEND -> shareViewModel.openShareSendDialog()
+                            TransferHubTab.RECEIVE -> shareViewModel.openShareReceiveDialog()
                         }
                     },
-                    state = state,
+                    state = shareState,
                     contentPadding = innerPadding,
                     onOpenBookPicker = { subPage = SettingsSubPage.BOOK_PICKER },
-                    onUpdateSendOptions = viewModel::updateShareSendOptions,
-                    onToggleSendIncludeBody = viewModel::toggleSendIncludeBody,
-                    onStartLan = viewModel::startLanDirectShareNow,
-                    onStopLan = viewModel::stopLanDirectShare,
-                    onExportOffline = viewModel::exportOfflinePackageNow,
-                    onConfigureR2Relay = viewModel::configureCustomR2Relay,
-                    onClearR2Relay = viewModel::clearCustomR2Relay,
-                    onSendViaR2Relay = viewModel::sendViaR2RelayNow,
-                    onUpdateReceiveInput = viewModel::updateReceiveInput,
-                    onUpdateReceiveImportProgress = viewModel::updateReceiveImportProgress,
-                    onParseReceive = viewModel::parseIncomingShare,
-                    onConfirmImport = viewModel::confirmIncomingShareImport,
+                    onUpdateSendOptions = shareViewModel::updateShareSendOptions,
+                    onToggleSendIncludeBody = shareViewModel::toggleSendIncludeBody,
+                    onStartLan = shareViewModel::startLanDirectShareNow,
+                    onStopLan = shareViewModel::stopLanDirectShare,
+                    onExportOffline = shareViewModel::exportOfflinePackageNow,
+                    onConfigureR2Relay = shareViewModel::configureCustomR2Relay,
+                    onClearR2Relay = shareViewModel::clearCustomR2Relay,
+                    onSendViaR2Relay = shareViewModel::sendViaR2RelayNow,
+                    onUpdateReceiveInput = shareViewModel::updateReceiveInput,
+                    onUpdateReceiveImportProgress = shareViewModel::updateReceiveImportProgress,
+                    onParseReceive = shareViewModel::parseIncomingShare,
+                    onConfirmImport = shareViewModel::confirmIncomingShareImport,
                     onClearReceivePreview = {
-                        viewModel.dismissShareReceiveDialog()
-                        viewModel.openShareReceiveDialog()
+                        shareViewModel.dismissShareReceiveDialog()
+                        shareViewModel.openShareReceiveDialog()
                     },
                     onNotify = { msg ->
                         uiScope.launch { snackbarHostState.showSnackbar(msg) }
@@ -622,15 +632,15 @@ fun SettingsScreen(
             }
             SettingsSubPage.BOOK_PICKER -> {
                 ShareBookPickerPage(
-                    works = state.shareWorks,
-                    sendState = state.shareSend,
+                    works = shareState.shareWorks,
+                    sendState = shareState.shareSend,
                     contentPadding = innerPadding,
-                    onToggleAll = viewModel::toggleSelectAllShareBooks,
-                    onSetAllMode = viewModel::setAllSelectedShareBooksMode,
-                    onToggleBook = viewModel::toggleShareBook,
-                    onSetBookMode = viewModel::setShareBookMode,
+                    onToggleAll = shareViewModel::toggleSelectAllShareBooks,
+                    onSetAllMode = shareViewModel::setAllSelectedShareBooksMode,
+                    onToggleBook = shareViewModel::toggleShareBook,
+                    onSetBookMode = shareViewModel::setShareBookMode,
                     onConfirm = {
-                        viewModel.confirmShareBookSelection()
+                        shareViewModel.confirmShareBookSelection()
                         subPage = SettingsSubPage.TRANSFER_HUB
                     },
                 )
@@ -642,7 +652,9 @@ fun SettingsScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsMainContent(
-    state: SettingsUiState,
+    byokState: ByokUiState,
+    syncState: SyncSettingsUiState,
+    appearanceState: AppearanceSettingsUiState,
     contentPadding: PaddingValues,
     onOpenScanReceive: () -> Unit,
     onOpenSendShare: () -> Unit,
@@ -664,33 +676,33 @@ private fun SettingsMainContent(
 ) {
     val palette = BanReadTheme.palette
     var deviceDialogOpen by remember { mutableStateOf(false) }
-    var deviceNameDraft by remember(state.deviceName) { mutableStateOf(state.deviceName) }
+    var deviceNameDraft by remember(appearanceState.deviceName) { mutableStateOf(appearanceState.deviceName) }
 
-    val desktopSync = state.syncStatus?.desktop
+    val desktopSync = syncState.syncStatus?.desktop
     val isPaired = desktopSync?.isPaired == true
     val desktopSummary = when {
         isPaired && desktopSync?.isReachable == true -> "已连接"
         isPaired -> "已配对"
         else -> "未连接"
     }
-    val cloudSummary = when (state.syncStatus?.cloudBackend ?: CloudSyncBackend.NONE) {
+    val cloudSummary = when (syncState.syncStatus?.cloudBackend ?: CloudSyncBackend.NONE) {
         CloudSyncBackend.NONE -> "未配置"
         CloudSyncBackend.WEBDAV -> "WebDAV"
         CloudSyncBackend.S3_R2 -> "S3 / R2"
     }
-    val activeFontLabel = SYSTEM_FONT_OPTIONS.firstOrNull { it.fontFamily == state.defaultFontFamily }?.title
-        ?: state.customFonts.firstOrNull {
-            it.displayName == state.defaultFontFamily ||
-                it.fontId == state.defaultFontFamily ||
-                it.filePath == state.defaultFontFamily
+    val activeFontLabel = SYSTEM_FONT_OPTIONS.firstOrNull { it.fontFamily == appearanceState.defaultFontFamily }?.title
+        ?: appearanceState.customFonts.firstOrNull {
+            it.displayName == appearanceState.defaultFontFamily ||
+                it.fontId == appearanceState.defaultFontFamily ||
+                it.filePath == appearanceState.defaultFontFamily
         }?.displayName
         ?: "系统默认"
-    val fontSummary = if (state.customFonts.isEmpty()) {
+    val fontSummary = if (appearanceState.customFonts.isEmpty()) {
         activeFontLabel
     } else {
-        "$activeFontLabel · 已导入 ${state.customFonts.size}"
+        "$activeFontLabel · 已导入 ${appearanceState.customFonts.size}"
     }
-    val storageSummary = "${formatStorageBytes(state.storageStats.totalBytes)} · L3 ${formatStorageBytes(state.storageStats.l3TotalBytes)}"
+    val storageSummary = "${ByteSizeFormatter.formatCompact(appearanceState.storageStats.totalBytes)} · L3 ${ByteSizeFormatter.formatCompact(appearanceState.storageStats.l3TotalBytes)}"
 
     BanReadCenteredLazyColumn(
         modifier = Modifier
@@ -737,7 +749,7 @@ private fun SettingsMainContent(
                         SettingsRowIconBox(icon = BanReadIcons.Smartphone)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = state.deviceName.ifBlank { state.deviceId.ifBlank { "我的伴读设备" } },
+                                text = appearanceState.deviceName.ifBlank { appearanceState.deviceId.ifBlank { "我的伴读设备" } },
                                 color = palette.ink,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
@@ -745,7 +757,7 @@ private fun SettingsMainContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "本机名称 · 跨端进度提示显示此名（ID：${state.deviceId.ifBlank { "-" }}）",
+                                text = "本机名称 · 跨端进度提示显示此名（ID：${appearanceState.deviceId.ifBlank { "-" }}）",
                                 color = palette.ink3,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
@@ -755,7 +767,7 @@ private fun SettingsMainContent(
                     }
                     IconButton(
                         onClick = {
-                            deviceNameDraft = state.deviceName
+                            deviceNameDraft = appearanceState.deviceName
                             deviceDialogOpen = true
                         },
                         modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
@@ -781,7 +793,7 @@ private fun SettingsMainContent(
                 ) {
                     ReaderTheme.entries.forEach { themeOption ->
                         val pal = BanReadPalettes.forTheme(themeOption)
-                        val selected = state.theme == themeOption
+                        val selected = appearanceState.theme == themeOption
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -836,7 +848,7 @@ private fun SettingsMainContent(
                         )
                     }
                     Switch(
-                        checked = state.keepScreenOn,
+                        checked = appearanceState.keepScreenOn,
                         onCheckedChange = onToggleKeepScreenOn,
                     )
                 }
@@ -875,7 +887,7 @@ private fun SettingsMainContent(
                                 TextAlignment.JUSTIFY to "两端对齐",
                                 TextAlignment.LEFT to "左对齐",
                             ).forEach { (align, label) ->
-                                val selected = state.defaultAlignment == align
+                                val selected = appearanceState.defaultAlignment == align
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(7.dp))
@@ -917,7 +929,7 @@ private fun SettingsMainContent(
                         )
                     }
                     Switch(
-                        checked = state.volumeKeyPageTurn,
+                        checked = appearanceState.volumeKeyPageTurn,
                         onCheckedChange = onToggleVolumeKey,
                     )
                 }
@@ -952,7 +964,7 @@ private fun SettingsMainContent(
                     icon = BanReadIcons.CloudSync,
                     title = "云端同步",
                     value = cloudSummary,
-                    statusDotColor = if ((state.syncStatus?.cloudBackend ?: CloudSyncBackend.NONE) != CloudSyncBackend.NONE) {
+                    statusDotColor = if ((syncState.syncStatus?.cloudBackend ?: CloudSyncBackend.NONE) != CloudSyncBackend.NONE) {
                         palette.pine
                     } else {
                         null
@@ -995,7 +1007,7 @@ private fun SettingsMainContent(
             }
         }
 
-        if (state.providers.isEmpty()) {
+        if (byokState.providers.isEmpty()) {
             item(key = "byok_empty") {
                 BanReadSurfaceCard(padding = PaddingValues(18.dp)) {
                     Column(
@@ -1024,11 +1036,11 @@ private fun SettingsMainContent(
                 }
             }
         } else {
-            items(state.providers, key = { it.id }) { summary ->
+            items(byokState.providers, key = { it.id }) { summary ->
                 SwipeToDeleteProviderCard(
                     summary = summary,
-                    connectionStatus = state.connectionStatuses[summary.id],
-                    isTesting = summary.id in state.testingProviderIds,
+                    connectionStatus = byokState.connectionStatuses[summary.id],
+                    isTesting = summary.id in byokState.testingProviderIds,
                     onSetDefaultCompanion = { onSetDefaultCompanion(summary.id) },
                     onSetDefaultVision = { onSetDefaultVision(summary.id) },
                     onEdit = { onEditModel(summary) },
@@ -1087,526 +1099,6 @@ private fun SettingsMainContent(
             },
         )
     }
-}
-
-@Composable
-private fun FontsManagementPage(
-    defaultFontFamily: String,
-    customFonts: List<RegisteredFont>,
-    feedback: FontFeedbackBanner?,
-    contentPadding: PaddingValues,
-    onSelectFont: (fontFamily: String, displayName: String) -> Unit,
-    onImportFont: () -> Unit,
-    onDeleteFont: (String) -> Unit,
-    onDismissFeedback: () -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    var pendingDeleteFont by remember { mutableStateOf<RegisteredFont?>(null) }
-
-    val selectedCustom = remember(defaultFontFamily, customFonts) {
-        customFonts.firstOrNull {
-            it.displayName == defaultFontFamily ||
-                it.fontId == defaultFontFamily ||
-                it.filePath == defaultFontFamily
-        }
-    }
-    val previewFontFamily: FontFamily = remember(defaultFontFamily, selectedCustom?.filePath) {
-        val customPath = selectedCustom?.filePath.orEmpty()
-        if (customPath.isNotBlank() && File(customPath).isFile) {
-            runCatching { FontFamily(Typeface.createFromFile(customPath)) }.getOrDefault(FontFamily.Serif)
-        } else {
-            when (defaultFontFamily) {
-                "Noto Serif CJK SC" -> FontFamily.Serif
-                "Noto Sans CJK SC" -> FontFamily.SansSerif
-                else -> FontFamily.Default
-            }
-        }
-    }
-    val activeLabel = SYSTEM_FONT_OPTIONS.firstOrNull { it.fontFamily == defaultFontFamily }?.title
-        ?: selectedCustom?.displayName
-        ?: "系统默认"
-
-    BanReadCenteredLazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding)
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "font_preview") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = palette.paperReading,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(palette.borderWidth, palette.line),
-                shadowElevation = palette.cardElevation,
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "实时排版字样预览",
-                            color = palette.ink3,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        SingleLinePill(
-                            text = activeLabel,
-                            containerColor = palette.cinnabarSoft,
-                            contentColor = palette.cinnabar,
-                            borderColor = palette.cinnabar,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "春江潮水连海平，海上明月共潮生。文字承载思绪，慢读自有回甘。",
-                        color = palette.ink,
-                        fontFamily = previewFontFamily,
-                        fontSize = 16.sp,
-                        lineHeight = 25.sp,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Good typography preserves calm attention across long chapters and bilingual notes.",
-                        color = palette.ink2,
-                        fontFamily = previewFontFamily,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                    )
-                }
-            }
-        }
-
-        if (feedback != null) {
-            item(key = "font_feedback") {
-                val (fg, bg) = when (feedback.tone) {
-                    FeedbackTone.SUCCESS -> palette.pine to palette.pineSoft
-                    FeedbackTone.WARNING -> palette.amber to palette.amberSoft
-                    FeedbackTone.ERROR -> palette.danger to palette.danger.copy(alpha = 0.08f)
-                }
-                Surface(
-                    color = bg,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(palette.borderWidth, fg),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = feedback.message,
-                            color = fg,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        IconButton(
-                            onClick = onDismissFeedback,
-                            modifier = Modifier.sizeIn(minWidth = 36.dp, minHeight = 36.dp),
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "关闭提示", tint = fg, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "system_fonts_header") {
-            Text(
-                text = "系统内置字族",
-                color = palette.ink3,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        item(key = "system_fonts_card") {
-            BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
-                SYSTEM_FONT_OPTIONS.forEachIndexed { idx, opt ->
-                    if (idx > 0) {
-                        HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                    }
-                    val selected = defaultFontFamily == opt.fontFamily
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectFont(opt.fontFamily, opt.title) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text(opt.title, color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text(opt.subtitle, color = palette.ink3, fontSize = 11.5.sp)
-                        }
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = "已选中",
-                                tint = palette.cinnabar,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "custom_fonts_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "已导入自定义字体（${customFonts.size}）",
-                    color = palette.ink3,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                SmallIconPillButton(
-                    label = "导入 .ttf/.otf/.ttc",
-                    icon = IconAdd,
-                    onClick = onImportFont,
-                )
-            }
-        }
-
-        if (customFonts.isEmpty()) {
-            item(key = "custom_fonts_empty") {
-                BanReadSurfaceCard(padding = PaddingValues(16.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("尚未导入自定义字体", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "导入时将校验真实 SFNT 文件头并按 SHA-256 指纹与字族名自动去重。",
-                            color = palette.ink3,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                        CompactActionButton(
-                            label = "+ 从本机选择字体文件",
-                            primary = true,
-                            onClick = onImportFont,
-                        )
-                    }
-                }
-            }
-        } else {
-            items(customFonts, key = { it.fontId }) { font ->
-                val isSelected = defaultFontFamily == font.displayName ||
-                    defaultFontFamily == font.fontId ||
-                    defaultFontFamily == font.filePath
-                BanReadSurfaceCard(highlighted = isSelected, padding = PaddingValues(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onSelectFont(font.displayName, font.displayName) }
-                                .padding(end = 8.dp),
-                        ) {
-                            Text(
-                                text = font.displayName,
-                                color = palette.ink,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val meta = buildList {
-                                if (font.fileSizeBytes > 0L) add(formatStorageBytes(font.fileSizeBytes))
-                                if (font.sha256.isNotBlank()) add("SHA-256 ${font.sha256.take(8)}")
-                            }.joinToString(" · ")
-                            if (meta.isNotEmpty()) {
-                                Text(meta, color = palette.ink3, fontSize = 11.5.sp)
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SingleLinePill(
-                                text = if (isSelected) "使用中" else "选用",
-                                containerColor = if (isSelected) palette.cinnabarSoft else palette.surfaceSubtle,
-                                contentColor = if (isSelected) palette.cinnabar else palette.ink2,
-                                borderColor = if (isSelected) palette.cinnabar else palette.line,
-                                onClick = { onSelectFont(font.displayName, font.displayName) },
-                            )
-                            IconButton(
-                                onClick = { pendingDeleteFont = font },
-                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
-                            ) {
-                                Icon(
-                                    imageVector = BanReadIcons.Trash,
-                                    contentDescription = "删除字体 ${font.displayName}",
-                                    tint = palette.danger,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    pendingDeleteFont?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteFont = null },
-            containerColor = palette.surface,
-            titleContentColor = palette.ink,
-            textContentColor = palette.ink2,
-            title = { Text("删除自定义字体") },
-            text = {
-                Text("确定移除字体「${target.displayName}」？若当前正文正在使用该字体，将自动安全回退为「系统默认」。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteFont = null
-                        onDeleteFont(target.fontId)
-                    },
-                ) {
-                    Text("确认删除", color = palette.danger)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteFont = null }) {
-                    Text("取消")
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun StorageManagementPage(
-    stats: StorageStatsState,
-    contentPadding: PaddingValues,
-    onCleanStorage: (StorageCleanKind) -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    var pendingClean by remember { mutableStateOf<StorageCleanKind?>(null) }
-
-    BanReadCenteredLazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding)
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "storage_summary") {
-            BanReadSurfaceCard(padding = PaddingValues(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("伴读总存储占用", color = palette.ink3, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (stats.isLoading) "正在统计…" else formatStorageBytes(stats.totalBytes),
-                            color = palette.ink,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    SingleLinePill(
-                        text = "${stats.booksCount} 本书籍",
-                        containerColor = palette.surfaceSubtle,
-                        contentColor = palette.ink2,
-                        borderColor = palette.line,
-                    )
-                }
-            }
-        }
-
-        item(key = "storage_books") {
-            BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("原始书籍文件", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "占用 ${formatStorageBytes(stats.originalBooksBytes)} · 包含 EPUB / PDF / TXT / .bcbook 原件",
-                            color = palette.ink3,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    SingleLinePill(
-                        text = "只读受保护",
-                        containerColor = palette.pineSoft,
-                        contentColor = palette.pine,
-                        borderColor = palette.pine,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "为防止误删重要藏书，原文件不可从设置页批量清理；如需移除某本书，请在书架长按或进入详情页删除。",
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                )
-            }
-        }
-
-        item(key = "storage_compiled") {
-            BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("排版编译缓存（compiled）", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "占用 ${formatStorageBytes(stats.compiledCacheBytes)}",
-                            color = palette.cinnabar,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    CompactActionButton(
-                        label = if (stats.isCleaningKind == StorageCleanKind.COMPILED) "清理中…" else "安全清理",
-                        enabled = stats.isCleaningKind == null && stats.compiledCacheBytes > 0L,
-                        onClick = { pendingClean = StorageCleanKind.COMPILED },
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "清空后下次打开书籍时会自动无损重新编译，绝不丢失划线、笔记与当前阅读位置。",
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                )
-            }
-        }
-
-        item(key = "storage_l3") {
-            val limit = stats.l3LimitBytes.coerceAtLeast(1L)
-            val progress = (stats.l3TotalBytes.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
-            BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("L3 AI 伴读缓存", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "${formatStorageBytes(stats.l3TotalBytes)} / ${formatStorageBytes(stats.l3LimitBytes)} 上限",
-                            color = palette.ink2,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    CompactActionButton(
-                        label = if (stats.isCleaningKind == StorageCleanKind.L3_UNPINNED) "清理中…" else "清理未固定缓存",
-                        enabled = stats.isCleaningKind == null && stats.l3UnpinnedBytes > 0L,
-                        onClick = { pendingClean = StorageCleanKind.L3_UNPINNED },
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = palette.cinnabar,
-                    trackColor = palette.surfaceSubtle,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "已固定（Pin）保留 ${stats.l3PinnedCount} 条（${formatStorageBytes(stats.l3PinnedBytes)}）· 可安全清理 ${formatStorageBytes(stats.l3UnpinnedBytes)}",
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                )
-            }
-        }
-
-        item(key = "storage_temp") {
-            BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("临时下载与导出包残留", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "占用 ${formatStorageBytes(stats.tempResidualBytes)} · downloads / share_exports",
-                            color = palette.ink3,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    CompactActionButton(
-                        label = if (stats.isCleaningKind == StorageCleanKind.TEMP_RESIDUALS) "清理中…" else "一键清理",
-                        enabled = stats.isCleaningKind == null && stats.tempResidualBytes > 0L,
-                        onClick = { pendingClean = StorageCleanKind.TEMP_RESIDUALS },
-                    )
-                }
-            }
-        }
-    }
-
-    pendingClean?.let { kind ->
-        val (title, body) = when (kind) {
-            StorageCleanKind.COMPILED -> "清理排版编译缓存" to
-                "确定清理 ${formatStorageBytes(stats.compiledCacheBytes)} 编译缓存吗？打开书籍时会自动按需重建，不影响阅读进度和批注。"
-            StorageCleanKind.L3_UNPINNED -> "清理未固定 AI 缓存" to
-                "将清除所有未固定的 L3 伴读缓存（${formatStorageBytes(stats.l3UnpinnedBytes)}），已手动固定的 ${stats.l3PinnedCount} 条重要 AI 结果将完整保留。"
-            StorageCleanKind.TEMP_RESIDUALS -> "清理临时文件与导出包残留" to
-                "将移除未完成的下载分片及历史分享导出文件（${formatStorageBytes(stats.tempResidualBytes)}）。"
-        }
-        AlertDialog(
-            onDismissRequest = { pendingClean = null },
-            containerColor = palette.surface,
-            titleContentColor = palette.ink,
-            textContentColor = palette.ink2,
-            title = { Text(title) },
-            text = { Text(body) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingClean = null
-                        onCleanStorage(kind)
-                    },
-                ) {
-                    Text("确认清理", color = palette.cinnabar)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingClean = null }) {
-                    Text("取消")
-                }
-            },
-        )
-    }
-}
-
-private fun formatStorageBytes(bytes: Long): String = when {
-    bytes <= 0L -> "0 B"
-    bytes < 1024L -> "$bytes B"
-    bytes < 1024L * 1024L -> "${maxOf(1L, bytes / 1024L)} KB"
-    bytes < 1024L * 1024L * 1024L -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0))
-    else -> String.format(Locale.ROOT, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
 }
 
 @Composable
@@ -1735,160 +1227,6 @@ private fun SettingsNavRow(
                 tint = palette.ink3,
                 modifier = Modifier.size(16.dp),
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun SwipeToDeleteProviderCard(
-    summary: ProviderSummary,
-    connectionStatus: String?,
-    isTesting: Boolean,
-    onSetDefaultCompanion: () -> Unit,
-    onSetDefaultVision: () -> Unit,
-    onEdit: () -> Unit,
-    onTest: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                true
-            } else {
-                false
-            }
-        },
-    )
-
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = true,
-        backgroundContent = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.dangerSoft)
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "松手删除",
-                        color = palette.danger,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp,
-                    )
-                    Icon(
-                        imageVector = BanReadIcons.Trash,
-                        contentDescription = "左滑删除",
-                        tint = palette.danger,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        },
-    ) {
-        val (presetBadge, cleanTitle) = SettingsViewModel.formatProviderCardTitle(summary)
-        val metaParts = buildList {
-            if (presetBadge != null) add(presetBadge)
-            if (summary.capabilities.supportsVision) add("支持识图")
-            add("思考:${summary.thinkingLevel.labelZh}")
-        }.joinToString(" · ")
-
-        BanReadSurfaceCard(highlighted = summary.isDefaultCompanion) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(onClick = onEdit)
-                        .padding(end = 6.dp),
-                ) {
-                    Text(
-                        text = cleanTitle,
-                        color = palette.ink,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = metaParts,
-                        color = palette.ink3,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CompactActionButton(label = "编辑", onClick = onEdit)
-                    CompactActionButton(
-                        label = if (isTesting) "测试中" else "测速",
-                        enabled = !isTesting,
-                        onClick = onTest,
-                    )
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp),
-                    ) {
-                        Icon(
-                            imageVector = BanReadIcons.Trash,
-                            contentDescription = "删除 ${cleanTitle}",
-                            tint = palette.danger,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-            }
-
-            if (!connectionStatus.isNullOrBlank()) {
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = connectionStatus,
-                    color = if (connectionStatus.startsWith("连接失败")) palette.danger else palette.pine,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SingleLinePill(
-                    text = if (summary.isDefaultCompanion) "● 默认伴读" else "○ 默认伴读",
-                    containerColor = if (summary.isDefaultCompanion) palette.cinnabarSoft else palette.surfaceSubtle,
-                    contentColor = if (summary.isDefaultCompanion) palette.cinnabar else palette.ink2,
-                    borderColor = if (summary.isDefaultCompanion) palette.cinnabar else palette.line,
-                    onClick = onSetDefaultCompanion,
-                )
-                if (summary.capabilities.supportsVision) {
-                    SingleLinePill(
-                        text = if (summary.isDefaultVision) "● 默认识图" else "○ 默认识图",
-                        containerColor = if (summary.isDefaultVision) palette.pineSoft else palette.surfaceSubtle,
-                        contentColor = if (summary.isDefaultVision) palette.pine else palette.ink2,
-                        borderColor = if (summary.isDefaultVision) palette.pine else palette.line,
-                        onClick = onSetDefaultVision,
-                    )
-                }
-            }
         }
     }
 }

@@ -110,7 +110,7 @@ class ByokEnhancementsTest {
         }
         server.start()
 
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_disc"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_disc"))
 
         val openaiModels = runtime.listAvailableModels(
             kind = ProviderKind.OPENAI_COMPAT,
@@ -290,7 +290,7 @@ class ByokEnhancementsTest {
     fun `BYOK edit preserves secret, delete promotes defaults and wipes secret, undo restores atomically`() = runTest {
         val vault = InMemorySecretVaultAdapter()
         val cfgDir = tempFolder.newFolder("ai_crud")
-        val runtime = AiRuntimeFactory.createInMemory(secretVault = vault, configDir = cfgDir)
+        val runtime = AiRuntimeTestFactory.createInMemory(secretVault = vault, configDir = cfgDir)
 
         val deepseekKey = "sk-deepseek-plain-9876"
         val geminiKey = "AIzaSyGeminiSecretKey5432"
@@ -409,7 +409,7 @@ class ByokEnhancementsTest {
             ),
         )
 
-        val runtime = AiRuntimeFactory.createInMemory(
+        val runtime = AiRuntimeTestFactory.createInMemory(
             providerAdapters = mapOf(
                 ProviderKind.OPENAI_COMPAT to fake,
                 ProviderKind.GEMINI to fake,
@@ -464,7 +464,7 @@ class ByokEnhancementsTest {
                 .readTimeout(250, TimeUnit.MILLISECONDS)
                 .callTimeout(400, TimeUnit.MILLISECONDS)
                 .build()
-            val runtime = AiRuntimeFactory.createInMemory(
+            val runtime = AiRuntimeTestFactory.createInMemory(
                 providerAdapters = mapOf(
                     ProviderKind.OPENAI_COMPAT to OpenAiCompatAdapter(client = shortTimeoutClient, maxRetries = 0),
                 ),
@@ -500,7 +500,7 @@ class ByokEnhancementsTest {
             override suspend fun getSecret(alias: String): String? = null
             override suspend fun deleteSecret(alias: String) = Unit
         }
-        val runtime = AiRuntimeFactory.createInMemory(secretVault = failingVault, configDir = cfgDir)
+        val runtime = AiRuntimeTestFactory.createInMemory(secretVault = failingVault, configDir = cfgDir)
 
         val attempt = runCatching {
             runtime.saveProviderConfig(

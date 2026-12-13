@@ -77,7 +77,7 @@ class AiRuntimeContractTest {
                 capturedBodies += req.body
                 TestHttpResponse(200, emptyMap(), "data: [DONE]\n\n".toByteArray())
             }
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_capabilities"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_capabilities"))
         for ((kind, _) in providers) {
             runtime.saveProviderConfig(
                 ProviderConfig(
@@ -150,7 +150,7 @@ class AiRuntimeContractTest {
         server.start()
 
         val vault = InMemorySecretVaultAdapter()
-        val runtime = AiRuntimeFactory.createInMemory(
+        val runtime = AiRuntimeTestFactory.createInMemory(
             secretVault = vault,
             configDir = tempFolder.newFolder("ai_cfg_openai"),
         )
@@ -213,7 +213,7 @@ class AiRuntimeContractTest {
         }
         server.start()
 
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_gemini"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_gemini"))
         val geminiKey = "AIzaSyTestSecretKey123456"
         runtime.saveProviderConfig(
             ProviderConfig(
@@ -267,7 +267,7 @@ class AiRuntimeContractTest {
         }
         server.start()
 
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_anthropic"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_anthropic"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "claude",
@@ -310,7 +310,7 @@ class AiRuntimeContractTest {
         }
         server.start()
 
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_ollama"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_ollama"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "ollama-local",
@@ -372,7 +372,7 @@ class AiRuntimeContractTest {
 
         val cfgDir = tempFolder.newFolder("ai_cfg_sec")
         val adapterFastRetry = OpenAiCompatAdapter(retryDelayBaseMs = 10L, maxRetries = 2)
-        val runtime = AiRuntimeFactory.createInMemory(
+        val runtime = AiRuntimeTestFactory.createInMemory(
             secretVault = InMemorySecretVaultAdapter(),
             configDir = cfgDir,
             providerAdapters = AiRuntimeFactory.defaultAdapters() + (ProviderKind.OPENAI_COMPAT to adapterFastRetry),
@@ -446,7 +446,7 @@ class AiRuntimeContractTest {
         }
         server.start()
 
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_conc"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_conc"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "capped",
@@ -492,7 +492,7 @@ class AiRuntimeContractTest {
         }
         server.start()
 
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_inline_err"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_inline_err"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "inline-err",
@@ -528,7 +528,7 @@ class AiRuntimeContractTest {
             )
         }
         server.start()
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_openai"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_openai"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "usage-openai",
@@ -562,7 +562,7 @@ class AiRuntimeContractTest {
             )
         }
         server.start()
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_gemini"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_gemini"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "usage-gemini",
@@ -602,7 +602,7 @@ class AiRuntimeContractTest {
             )
         }
         server.start()
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_anthropic"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_anthropic"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "usage-claude",
@@ -636,7 +636,7 @@ class AiRuntimeContractTest {
             )
         }
         server.start()
-        val runtime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_ollama"))
+        val runtime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_cfg_usage_ollama"))
         runtime.saveProviderConfig(
             ProviderConfig(
                 id = "usage-ollama",

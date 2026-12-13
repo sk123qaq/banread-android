@@ -1,13 +1,13 @@
 package app.banread.app
 
-import app.banread.ai.AiRuntimeFactory
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.ui.pdf.PdfReaderViewModel
 import app.banread.app.ui.reader.ReflowReaderViewModel
 import app.banread.app.ui.settings.CloudSyncCategory
 import app.banread.app.ui.settings.DesktopCatalogFilterTab
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.ShareHubViewModel
+import app.banread.app.ui.settings.SyncSettingsViewModel
 import app.banread.model.BcBookManifest
 import app.banread.model.BlockId
 import app.banread.model.BookSourceHash
@@ -33,6 +33,7 @@ import app.banread.sync.InMemoryStateSyncAdapter
 import app.banread.sync.S3R2Config
 import app.banread.sync.ShareChannel
 import app.banread.sync.SyncCoordinatorFactory
+import app.banread.sync.SyncCoordinatorTestFactory
 import app.banread.sync.WebDavConfig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -115,7 +116,7 @@ class SettingsSyncAndShareViewModelTest {
             bundlesByWorkId["B0001"] = bookFile.readBytes()
         }
         val cloudSync = InMemoryStateSyncAdapter()
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = fakeVaultWithFile,
             readerEngine = reader,
@@ -137,30 +138,31 @@ class SettingsSyncAndShareViewModelTest {
             ioDispatcher = mainRule.dispatcher,
         )
 
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val syncVm = SyncSettingsViewModel(
             syncCoordinator = syncCoord,
+            libraryVault = fakeVaultWithFile,
+            ioDispatcher = mainRule.dispatcher,
+        )
+        val shareVm = ShareHubViewModel(
             shareCoordinator = shareCoord,
             libraryVault = fakeVaultWithFile,
             ioDispatcher = mainRule.dispatcher,
         )
 
-        vm.updatePairUriInput("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-vm")
-        vm.pairDesktop()
-        assertTrue(vm.uiState.value.syncStatus?.desktop?.isPaired == true)
-        assertTrue(vm.uiState.value.syncStatus?.desktop?.isReachable == true)
+        syncVm.updatePairUriInput("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-vm")
+        syncVm.pairDesktop()
+        assertTrue(syncVm.uiState.value.syncStatus?.desktop?.isPaired == true)
+        assertTrue(syncVm.uiState.value.syncStatus?.desktop?.isReachable == true)
 
-        vm.openDesktopCatalogDialog()
-        assertEquals(1, vm.uiState.value.desktopSync.catalogBooks.size)
-        vm.dismissDesktopCatalogDialog()
+        syncVm.openDesktopCatalogDialog()
+        assertEquals(1, syncVm.uiState.value.desktopSync.catalogBooks.size)
+        syncVm.dismissDesktopCatalogDialog()
 
-        vm.pullDesktopOutbox()
+        syncVm.pullDesktopOutbox()
         assertEquals(listOf("tkt-vm-1"), desktopGw.ackedTicketIds.toList())
 
-        vm.openCloudConfigDialog()
-        vm.updateCloudConfigFields {
+        syncVm.openCloudConfigDialog()
+        syncVm.updateCloudConfigFields {
             it.copy(
                 selectedCloudBackend = CloudSyncBackend.WEBDAV,
                 webDavUrlInput = "https://dav.example.com/banread",
@@ -168,25 +170,25 @@ class SettingsSyncAndShareViewModelTest {
                 webDavSecretInput = "dav-secret-123",
             )
         }
-        vm.saveCloudShardConfig()
-        assertEquals(CloudSyncBackend.WEBDAV, vm.uiState.value.syncStatus?.cloudBackend)
+        syncVm.saveCloudShardConfig()
+        assertEquals(CloudSyncBackend.WEBDAV, syncVm.uiState.value.syncStatus?.cloudBackend)
         assertEquals("dav-secret-123", secretVault.getSecret("sync:cloud:webdav_secret"))
-        assertEquals("", vm.uiState.value.desktopSync.webDavSecretInput)
+        assertEquals("", syncVm.uiState.value.desktopSync.webDavSecretInput)
 
-        vm.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE)
-        vm.exportOfflinePackageNow()
-        val exportedPath = vm.uiState.value.shareSend.exportedPackagePath!!
+        shareVm.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE)
+        shareVm.exportOfflinePackageNow()
+        val exportedPath = shareVm.uiState.value.shareSend.exportedPackagePath!!
         assertTrue(exportedPath.endsWith(".bcnote"))
-        vm.dismissShareSendDialog()
+        shareVm.dismissShareSendDialog()
 
-        vm.openShareReceiveDialog()
-        vm.parseIncomingShare(exportedPath)
-        val prev = vm.uiState.value.shareReceive.preview
+        shareVm.openShareReceiveDialog()
+        shareVm.parseIncomingShare(exportedPath)
+        val prev = shareVm.uiState.value.shareReceive.preview
         assertNotNull(prev)
         assertTrue(prev!!.willSkipBookDownload)
-        vm.confirmIncomingShareImport()
-        assertFalse(vm.uiState.value.shareReceive.isOpen)
-        assertTrue(vm.uiState.value.lastShareLog.contains("跳过原书"))
+        shareVm.confirmIncomingShareImport()
+        assertFalse(shareVm.uiState.value.shareReceive.isOpen)
+        assertTrue(shareVm.uiState.value.lastShareLog.contains("跳过原书"))
 
         syncCoord.configureS3R2(
             S3R2Config(
@@ -197,10 +199,10 @@ class SettingsSyncAndShareViewModelTest {
             ),
             rawSecretAccessKey = "{{SECRET_s3sk}}",
         )
-        vm.refresh()
-        vm.openCloudSyncPage()
-        assertEquals(CloudSyncCategory.OBJECT_STORAGE, vm.uiState.value.desktopSync.selectedCloudCategory)
-        assertEquals("r2", vm.uiState.value.desktopSync.selectedCloudPresetId)
+        syncVm.refresh()
+        syncVm.openCloudSyncPage()
+        assertEquals(CloudSyncCategory.OBJECT_STORAGE, syncVm.uiState.value.desktopSync.selectedCloudCategory)
+        assertEquals("r2", syncVm.uiState.value.desktopSync.selectedCloudPresetId)
     }
 
     @Test
@@ -223,13 +225,10 @@ class SettingsSyncAndShareViewModelTest {
             deviceId = DeviceId("vm-batch"),
             ioDispatcher = mainRule.dispatcher,
         )
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
-            ioDispatcher = mainRule.dispatcher,
+        val vm = ShareHubViewModel(
             shareCoordinator = shareCoord,
             libraryVault = vault,
+            ioDispatcher = mainRule.dispatcher,
         )
 
         vm.openShareSendDialog(ShareChannel.OFFLINE_PACKAGE)
@@ -323,10 +322,7 @@ class SettingsSyncAndShareViewModelTest {
     fun `catalog per-tab selectAll and deselectAll plus cloud storage presets work cleanly`() = runTest {
         val w1 = WorkId("B1001")
         val w2 = WorkId("B1002")
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val vm = SyncSettingsViewModel(
             ioDispatcher = mainRule.dispatcher,
         )
 

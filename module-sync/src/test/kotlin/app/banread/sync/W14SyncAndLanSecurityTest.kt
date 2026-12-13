@@ -2,7 +2,7 @@ package app.banread.sync
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.companion.CompanionEngineFactory
 import app.banread.library.LibraryVaultFactory
@@ -331,7 +331,7 @@ class W14SyncAndLanSecurityTest {
             context, root, vault, NoOpRenderer(), DeviceId("w14-device"), allowInMemory = true,
         ).also { closeables += it as Closeable }
         val companion = CompanionEngineFactory.create(
-            vault, AiRuntimeFactory.createInMemory(configDir = File(root, "ai")), registry, null, context, root,
+            vault, AiRuntimeTestFactory.createInMemory(configDir = File(root, "ai")), registry, null, context, root,
             allowInMemoryDb = true,
         ).also { closeables += it as Closeable }
         val share = SyncCoordinatorFactory.createShareCoordinator(

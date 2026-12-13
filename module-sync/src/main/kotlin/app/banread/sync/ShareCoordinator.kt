@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
+import app.banread.model.ByteSizeFormatter
 import app.banread.model.ChapterOrdinal
 import app.banread.model.CompanionEngine
 import app.banread.model.DeviceProgressShard
@@ -191,7 +192,7 @@ class ShareCoordinator internal constructor(
 
             val shareUrl = "${relayBaseUrl.trimEnd('/')}/s/$shareId#k=$keyFrag"
             configStore.update {
-                it.copy(lastSyncSummary = "R2 E2EE 已上传《${prepared.manifest.title}》(${formatSize(totalUploaded)})")
+                it.copy(lastSyncSummary = "R2 E2EE 已上传《${prepared.manifest.title}》(${ByteSizeFormatter.formatCompact(totalUploaded)})")
             }
             ShareSendResult(
                 channel = ShareChannel.R2_RELAY,
@@ -328,7 +329,7 @@ class ShareCoordinator internal constructor(
             }
 
             configStore.update {
-                it.copy(lastSyncSummary = "已导出《${prepared.manifest.title}》.$ext (${formatSize(targetFile.length())})")
+                it.copy(lastSyncSummary = "已导出《${prepared.manifest.title}》.$ext (${ByteSizeFormatter.formatCompact(targetFile.length())})")
             }
 
             ShareSendResult(
@@ -929,12 +930,6 @@ class ShareCoordinator internal constructor(
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun formatSize(bytes: Long): String = when {
-        bytes < 1024L -> "$bytes B"
-        bytes < 1024L * 1024L -> "${maxOf(1L, bytes / 1024L)} KB"
-        else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
     }
 
     private data class PreparedShareData(

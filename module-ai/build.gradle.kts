@@ -25,6 +25,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
     }
+
+    testFixtures {
+        enable = true
+    }
 }
 
 dependencies {
@@ -33,6 +37,9 @@ dependencies {
     api(libs.okhttp)
     implementation(libs.okhttp.sse)
     implementation(libs.tink.android)
+
+    testFixturesImplementation(project(":core-model"))
+    testFixturesImplementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)

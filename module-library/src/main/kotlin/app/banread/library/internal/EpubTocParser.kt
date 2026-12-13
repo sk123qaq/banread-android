@@ -51,7 +51,7 @@ internal object EpubTocParser {
     internal fun parseNcx(input: InputStream, ncxZipPath: String): List<EpubTocEntry> {
         val bytes = input.readBytes()
         val sanitized = TextSanitizer.sanitizeRawPreservingMath(bytes.toString(Charsets.UTF_8))
-        val parser = LocalBookInspector.newSafeXmlParser(ByteArrayInputStream(sanitized.toByteArray(Charsets.UTF_8)))
+        val parser = BookArchiveSupport.newSafeXmlParser(ByteArrayInputStream(sanitized.toByteArray(Charsets.UTF_8)))
         val ncxDir = ncxZipPath.substringBeforeLast('/', "")
         val out = mutableListOf<EpubTocEntry>()
 
@@ -142,7 +142,7 @@ internal object EpubTocParser {
     internal fun parseNavXhtml(input: InputStream, navZipPath: String): List<EpubTocEntry> {
         val bytes = input.readBytes()
         val sanitized = TextSanitizer.sanitizeRawPreservingMath(bytes.toString(Charsets.UTF_8))
-        val parser = LocalBookInspector.newSafeXmlParser(ByteArrayInputStream(sanitized.toByteArray(Charsets.UTF_8)))
+        val parser = BookArchiveSupport.newSafeXmlParser(ByteArrayInputStream(sanitized.toByteArray(Charsets.UTF_8)))
         val navDir = navZipPath.substringBeforeLast('/', "")
 
         val explicitTocEntries = mutableListOf<EpubTocEntry>()

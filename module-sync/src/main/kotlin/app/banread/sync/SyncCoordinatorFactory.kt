@@ -88,16 +88,17 @@ object SyncCoordinatorFactory {
         )
     }
 
-    fun createForTest(
+    fun create(
         filesRoot: File,
         libraryVault: LibraryVault,
         readerEngine: ReaderEngine,
-        companionEngine: CompanionEngine?,
+        companionEngineProvider: () -> CompanionEngine?,
         secretVault: SecretVaultPort,
         deviceId: DeviceId,
         desktopBridge: DesktopBridgePort,
         stateSyncPort: StateSyncPort? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        baseHttpClient: OkHttpClient? = null,
     ): DefaultSyncCoordinator {
         val syncDir = File(filesRoot, "sync_${deviceId.raw}").apply { mkdirs() }
         val configStore = SyncConfigStore.shared(File(syncDir, "sync_config.json"), deviceId)
@@ -106,13 +107,14 @@ object SyncCoordinatorFactory {
             filesRoot = filesRoot,
             libraryVault = libraryVault,
             readerEngine = readerEngine,
-            companionEngineProvider = { companionEngine },
+            companionEngineProvider = companionEngineProvider,
             secretVault = secretVault,
             desktopBridge = desktopBridge,
             configStore = configStore,
             pendingQueue = pendingQueue,
             workScheduler = NoOpSyncWorkScheduler,
             customStateSyncPort = stateSyncPort,
+            httpClient = HttpDesktopGatewayAdapter.defaultHttpClient(baseHttpClient),
             ioDispatcher = ioDispatcher,
         )
     }

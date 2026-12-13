@@ -76,7 +76,7 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun CloudSyncConfigPage(
-    state: SettingsUiState,
+    state: SyncSettingsUiState,
     contentPadding: PaddingValues,
     onSelectCategory: (CloudSyncCategory) -> Unit,
     onSelectPreset: (String) -> Unit,
@@ -546,7 +546,7 @@ internal fun CloudSyncConfigPage(
     if (pendingSheetOpen) {
         PendingSyncQueueBottomSheet(
             details = panel.pendingSyncDetails,
-            worksById = state.shareWorks.associate { it.workId to it.title },
+            worksById = state.workTitlesById,
             retryingOpIds = panel.retryingOpIds,
             onRetry = onRetryPendingOp,
             onClearAll = {

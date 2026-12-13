@@ -1,6 +1,5 @@
 package app.banread.app
 
-import app.banread.ai.AiRuntimeFactory
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.ui.bookshelf.BookshelfSortOption
@@ -14,7 +13,7 @@ import app.banread.app.ui.detail.BookDetailTab
 import app.banread.app.ui.detail.BookDetailViewModel
 import app.banread.app.ui.pdf.PdfReaderViewModel
 import app.banread.app.ui.reader.formatAnnotationsAsMarkdown
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.ShareHubViewModel
 import app.banread.model.AnnotationTokens
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
@@ -765,11 +764,7 @@ class W25BookshelfDetailAndIntentTest {
             deviceId = DeviceId("dev"),
             ioDispatcher = mainRule.dispatcher,
         )
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
-            syncCoordinator = null,
+        val vm = ShareHubViewModel(
             shareCoordinator = shareCoord,
             libraryVault = vault,
             ioDispatcher = mainRule.dispatcher,

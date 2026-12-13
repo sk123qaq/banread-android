@@ -1,16 +1,11 @@
 package app.banread.app
 
 import androidx.compose.ui.graphics.Color
-import app.banread.app.data.OfflineDesktopSyncCoordinator
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.isLightSystemBars
-import app.banread.model.AppFailure
-import app.banread.model.AppFailureException
 import app.banread.model.CoverDisplayMode
 import app.banread.model.ReaderTheme
-import app.banread.model.WorkId
 import app.banread.model.classifyCoverDisplayMode
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,15 +68,6 @@ class ThemeAndCoverRoutingTest {
             CoverDisplayMode.CLOTH_FALLBACK,
             classifyCoverDisplayMode(null, null, null),
         )
-    }
-
-    @Test
-    fun `OfflineDesktopSyncCoordinator returns DesktopConnectionRequired for cross-book search`() = runTest {
-        val coord = OfflineDesktopSyncCoordinator()
-        val result = coord.queryCrossBookHits(WorkId("w1"), "query", null)
-        assertTrue(result.isFailure)
-        val ex = result.exceptionOrNull() as? AppFailureException
-        assertTrue(ex?.failure is AppFailure.DesktopConnectionRequired)
     }
 
     @Test
