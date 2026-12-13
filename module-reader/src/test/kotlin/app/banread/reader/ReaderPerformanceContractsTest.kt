@@ -43,7 +43,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -267,8 +266,7 @@ class ReaderPerformanceContractsTest {
 
     @Test
     fun `reader_bridge JS skips pin-note DOM queries when no pin-notes exist, renders and cleans up when toggled, and dedupes updateStyles`() {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val scriptFile = tempFolder.newFile("verify_perf_bridge.js")
         scriptFile.writeText(
@@ -410,7 +408,7 @@ class ReaderPerformanceContractsTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", scriptFile.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), scriptFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()
@@ -419,8 +417,7 @@ class ReaderPerformanceContractsTest {
 
     @Test
     fun `reader_bridge JS suppresses tap-induced snap while preserving swipe snap`() {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val scriptFile = tempFolder.newFile("verify_tap_snap_guard.js")
         scriptFile.writeText(
@@ -522,7 +519,7 @@ class ReaderPerformanceContractsTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", scriptFile.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), scriptFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()

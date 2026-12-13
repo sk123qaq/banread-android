@@ -13,9 +13,12 @@ backend.
   summary), plus an `立即同步` refresh icon button at top right.
 - Category bar `WebDAV | 主流网盘 | 对象存储`.
 - WebDAV presets prefill the address: `坚果云` →
-  `https://dav.jianguoyun.com/dav/BanRead`, `Nextcloud`, `NAS / Alist`,
+  `https://dav.jianguoyun.com/dav/BanRead/`, `Nextcloud`, `NAS / Alist`,
   `自定义 WebDAV`. Fields: `WebDAV 地址`, `账号`, `应用专用密码` (or
-  `密码 / 令牌（留空保留）`), `Bearer 令牌鉴权`, footer `保存并立即同步`.
+  `密码 / 令牌（留空保留）`), `Bearer 令牌鉴权`, footer `测试连接` and
+  `保存并立即同步`.
+- Status card also surfaces `待重试 N` pill when offline ops are queued, opening
+  `PendingSyncQueueBottomSheet` (per-op `重试` and `清空队列`).
 - Object store presets `Cloudflare R2`, `阿里云 OSS`, `自定义 S3`: `Endpoint`
   (R2 placeholder `https://<account-id>.r2.cloudflarestorage.com`), `Bucket`,
   `Region` (`auto`), `Access Key`, `Secret Key` with `显示`, same footer.
@@ -48,7 +51,7 @@ $V assert "请填写 Access Key" "请填写 Secret Key"
 $V shot 09-cloud-r2-validation
 $V ui tap "WebDAV"
 $V ui tap "坚果云"
-$V assert "https://dav.jianguoyun.com/dav/BanRead"
+$V assert "https://dav.jianguoyun.com/dav/BanRead/" "测试连接"
 ```
 
 ## Gotchas

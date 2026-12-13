@@ -52,7 +52,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -456,12 +455,11 @@ class ReaderEngineContractTest {
         assertTrue(bridgeText.contains("BanReadBridge"))
         assertTrue(bridgeText.contains("BanReadNative"))
 
-        val assetsDir = File("src/main/assets/reader")
-        assumeTrue("src/main/assets/reader not found from CWD", assetsDir.isDirectory)
+        val nodeBin = NodeBridgeTestHelper.resolveNodeExecutable()
         for (jsName in listOf("foliate-bundle.js", "reader_bridge.js")) {
-            val jsFile = File(assetsDir, jsName)
+            val jsFile = NodeBridgeTestHelper.resolveReaderAsset(jsName)
             assertTrue("Missing $jsFile", jsFile.isFile)
-            val proc = ProcessBuilder("node", "--check", jsFile.absolutePath)
+            val proc = ProcessBuilder(nodeBin, "--check", jsFile.absolutePath)
                 .redirectErrorStream(true)
                 .start()
             val out = proc.inputStream.bufferedReader().readText()
@@ -701,8 +699,7 @@ class ReaderEngineContractTest {
 
     @Test
     fun `regression - Bugs 3 4 5 reader_bridge JS finite progress, gap margin, BlockOffset overlays, openSeq guard`() = runTest {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val webAdapter = FoliateWebAdapter(context, filesRoot)
         val recordedScripts = mutableListOf<String>()
@@ -923,7 +920,7 @@ class ReaderEngineContractTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", nodeTestScript.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), nodeTestScript.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()
@@ -956,8 +953,7 @@ class ReaderEngineContractTest {
 
     @Test
     fun `regression - TOC chapter goToAnchor queued while openBook is in flight skips stale initialAnchor and lands on target chapter`() = runTest {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val recordedScripts = mutableListOf<String>()
         val recordingWebView = object : WebView(context) {
@@ -1114,7 +1110,7 @@ class ReaderEngineContractTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", nodeTestScript.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), nodeTestScript.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()
@@ -1123,8 +1119,7 @@ class ReaderEngineContractTest {
 
     @Test
     fun `active block highlight - relocate never highlights first block and explicit setActiveBlock toggles is-active`() = runTest {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val recordedScripts = mutableListOf<String>()
         val recordingWebView = object : WebView(context) {
@@ -1285,7 +1280,7 @@ class ReaderEngineContractTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", nodeTestScript.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), nodeTestScript.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()

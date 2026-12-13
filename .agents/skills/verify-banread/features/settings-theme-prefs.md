@@ -1,83 +1,72 @@
-# Settings: theme, fonts, page-turn prefs (+ the hub rows)
+# Settings: theme, reading prefs, fonts, storage & BYOK hub
 
-`设置` is the second tab: one scrolling page with a quick-share bar, a reading
-card (theme pills, `字体`, `音量键翻页`), and a card of three nav rows (`AI 模型`,
-`桌面连接`, `云端同步`) that open their own pages. Everything that can be proven
-offline is proven by `shared_prefs/banread_app_prefs.xml` plus the reader.
+`设置` is the second tab: one scrolling page with the 2-tile quick-share bar
+(`扫码接收`, `发送书籍 / 笔记`), device identity card (`修改本机设备名称`),
+reading preferences card (theme pills, `阅读时屏幕常亮`, `正文对齐`,
+`音量键翻页`, `字体管理`, `存储与缓存管理`), sync nav card (`桌面连接`,
+`云端同步`), and the inline `AI 模型（BYOK）` section.
 
 ## Sub-features
 
-- Quick-share tiles `扫码` / `二维码` / `链接` / `离线包`, each opening the
-  transfer hub (`传书与分享`) on its tab — see `transfer-hub.md`.
-- Theme pills, five, in this order: `素白`, `暖纸` (default), `夜墨`, `纯黑`,
+- Quick-share bar (2 equal-width tiles): `扫码接收` and `发送书籍 / 笔记`,
+  opening `传书与分享` on `接收` or `发送` — see `transfer-hub.md`.
+- Theme pills (5, in order): `素白`, `暖纸` (default), `夜墨`, `纯黑`,
   `墨水屏`. Tapping one repaints the app immediately and stores `theme` by enum
-  name: `PAPER_LIGHT`, `SEPIA_WARM`, `SLATE_NIGHT`, `AMOLED_BLACK`,
-  `EINK_HIGH_CONTRAST`. `墨水屏` additionally disables animations/shadows and
+  name (`PAPER_LIGHT`, `SEPIA_WARM`, `SLATE_NIGHT`, `AMOLED_BLACK`,
+  `EINK_HIGH_CONTRAST`). `墨水屏` additionally disables animations/shadows and
   locks the reader pagination mode to non-animated.
-- `字体` row: value is `默认` with no imported fonts, else the font's display
-  name (or `<name> 等 N 款` when multiple are imported). Tapping opens the
-  system document picker; the import copies to `files/banread/fonts/<uuid>.<ext>`
-  and records a `FontEntity` row in `banread_reader_v1.db` (`fonts` table). It
-  does not automatically switch the reading font — select it in the reader's
-  `更多` sheet.
-- `音量键翻页` switch, default on; stores `volume_key_turn`. While either the
+- `阅读时屏幕常亮`: toggles `keep_screen_on` (`FLAG_KEEP_SCREEN_ON` in reader).
+- `正文对齐`: toggles default `两端对齐` (`JUSTIFY`) vs `左对齐` (`LEFT`).
+- `音量键翻页`: switch, default on; stores `volume_key_turn`. While either the
   reflow or PDF reader is on screen, `volumedown` turns forward and `volumeup`
-  back.
-- Three nav rows: `AI 模型` (`未配置` or default provider name),
-  `桌面连接` (`未连接` / `已配对` / `已连接`), `云端同步` (`未配置` / `WebDAV` /
-  `S3 / R2`). Each has its own feature file.
+  turns back.
+- `字体管理` (`FontsManagementPage`): select built-in options (`系统默认`,
+  `系统宋体`, `系统黑体`), `+ 导入字体` (`导入` top bar action) copying into
+  `files/banread/fonts/<uuid>.<ext>` and `banread_reader_v1.db` (`fonts` table),
+  or delete custom fonts.
+- `存储与缓存管理` (`StorageManagementPage`): displays total bytes,
+  `原始书籍文件` (`只读受保护`), `排版编译缓存（compiled）` (`安全清理`),
+  `L3 AI 伴读缓存` (`清理未固定缓存`), `临时下载与导出包残留` (`一键清理`), and
+  `诊断日志` (`导出诊断日志` / `清空日志`).
+- Sync nav rows: `桌面连接` (`未连接` / `已配对` / `已连接`) and `云端同步`
+  (`未配置` / `WebDAV` / `S3 / R2`).
+- Inline `AI 模型（BYOK）` section: `添加模型` / `+ 添加模型`, provider cards,
+  and `ByokEditorPage` — see `byok-model-management.md`.
 
 ## How to get to it (user POV)
 
 Bottom nav, right item `设置`. The top bar also reads `设置`; there is no back
-arrow on the root settings tab. Every subpage has a `返回` arrow.
+arrow on the root settings tab. Every subpage (`字体管理`, `存储与缓存管理`,
+`桌面连接`, `云端同步`, `传书与分享`) has a `返回` arrow.
 
 ## Driving it with `ui.py`
 
 ```bash
 V=.agents/skills/verify-banread/bin/banread-verify
 $V ui tap-last 设置            # nav item; the top bar carries the same text
-$V wait "音量键翻页"
-$V assert "素白" "暖纸" "夜墨" "纯黑" "墨水屏" "字体" "AI 模型" "桌面连接" "云端同步"
+$V wait "扫码接收"
+$V assert "发送书籍 / 笔记" "素白" "暖纸" "夜墨" "纯黑" "墨水屏" "阅读时屏幕常亮" "正文对齐" "音量键翻页" "字体管理" "存储与缓存管理" "桌面连接" "云端同步" "AI 模型（BYOK）"
 $V shot 07-settings-default
 $V ui tap 夜墨
 sleep 1
 $V prefs | grep theme            # <string name="theme">SLATE_NIGHT</string>
 $V shot 07b-settings-night
-```
 
-The `音量键翻页` switch has no text of its own (checkable Compose `View`).
-Dump its bounds from `/sdcard` or `uiautomator` and tap them:
-
-```bash
-adb -s emulator-5554 shell uiautomator dump /data/local/tmp/d.xml
-adb -s emulator-5554 exec-out cat /data/local/tmp/d.xml
-# find node with checkable="true" and tap its center with $V tap-at X Y
-sleep 1
-$V prefs | grep volume_key_turn
-```
-
-Prove the switch does something in the reader (`2 -> 3 -> 2`):
-
-```bash
-$V ui tap-last 书架
-$V ui tap "验证之书 封面" --desc
-$V wait 书页详情与目录
-$V ui tap "继续阅读"
-sleep 3
-$V rdb "select json_extract(cursorJson,'$.ordinal') from reading_progress"   # 2
-$V key volumedown; sleep 3
-$V rdb "select json_extract(cursorJson,'$.ordinal') from reading_progress"   # 3
-$V key volumeup;   sleep 3                                                   # back to 2
+# Storage & diagnostic logs subpage
+$V ui tap "存储与缓存管理"
+$V wait "诊断日志"
+$V assert "导出诊断日志" "清空日志"
+$V shot 07c-storage-diagnostics
+$V key back
 ```
 
 ## Gotchas
 
-- The switch is addressable only by coordinate. Re-dump its bounds instead of
-  reusing hard-coded ones; they move whenever the card changes height.
-- `back-to 书架` is unusable from the settings tab: `书架` is the bottom-nav
-  label on every screen. Use `ui tap-last 书架` to switch tabs and `$V key back`
-  for subpages.
-- Prefs are written with `apply()`; read them after `sleep 1`.
-- The debug package ID is `app.banread.app.debug` (always prefer `$V prefs`,
-  `$V db`, `$V rdb`, `$V files` over raw `run-as app.banread.app`).
+- `Switch` controls (`阅读时屏幕常亮`, `音量键翻页`) have no text of their own;
+  dump `uiautomator` bounds (`checkable="true"`) if toggling by coordinate.
+- `back-to 书架` matches immediately on Settings because `书架` is in the
+  bottom nav on every main screen. Use `ui tap-last 书架` to switch tabs and
+  `$V key back` for subpages.
+- Prefs are written with `apply()`; wait `sleep 1` before `$V prefs`.
+- Debug package ID is `app.banread.app.debug` (prefer `$V prefs`, `$V db`,
+  `$V rdb`, `$V files`).

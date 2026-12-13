@@ -7,12 +7,17 @@ import app.banread.model.ProviderCapabilities
 import app.banread.model.ProviderConfig
 import app.banread.model.ProviderKind
 import app.banread.model.TokenUsage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -428,11 +433,18 @@ class AiRuntimeContractTest {
     fun `enforces per-provider Semaphore concurrency cap of 2 and cancels cleanly`() = runTest {
         val inFlight = AtomicInteger(0)
         val maxInFlight = AtomicInteger(0)
+        val twoInFlight = CompletableDeferred<Unit>()
+        val releaseGate = CompletableDeferred<Unit>()
         server.route("/v1/chat/completions") { _ ->
             val cur = inFlight.incrementAndGet()
             maxInFlight.updateAndGet { prev -> maxOf(prev, cur) }
             try {
-                Thread.sleep(120)
+                if (cur == 2) {
+                    twoInFlight.complete(Unit)
+                }
+                if (!releaseGate.isCompleted) {
+                    runBlocking { withTimeout(5_000) { releaseGate.await() } }
+                }
                 val sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
                     .toByteArray(Charsets.UTF_8)
                 TestHttpResponse(
@@ -459,7 +471,7 @@ class AiRuntimeContractTest {
             rawApiKey = "sk-cap",
         )
 
-        val results = (1..4).map {
+        val jobs = (1..4).map {
             async {
                 runtime.streamCompletion(LlmPromptRequest(providerId = "capped", systemPrompt = "s", userPrompt = "u-$it"))
                     .toList()
@@ -467,10 +479,17 @@ class AiRuntimeContractTest {
                     .single()
                     .fullText
             }
-        }.awaitAll()
+        }
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { twoInFlight.await() }
+        }
+        assertEquals(2, inFlight.get())
+        assertEquals(2, maxInFlight.get())
+        releaseGate.complete(Unit)
+        val results = jobs.awaitAll()
 
         assertEquals(listOf("ok", "ok", "ok", "ok"), results)
-        assertTrue("Expected maxInFlight <= 2, got ${maxInFlight.get()}", maxInFlight.get() <= 2)
+        assertEquals("Expected maxInFlight == 2, got ${maxInFlight.get()}", 2, maxInFlight.get())
 
         val job = launch {
             runtime.streamCompletion(LlmPromptRequest(providerId = "capped", systemPrompt = "s", userPrompt = "cancel")).collect {}

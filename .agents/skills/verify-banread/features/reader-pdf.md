@@ -8,10 +8,14 @@ a text layer exists.
 
 ## Sub-features
 
+- SAF import: `importLocalBook` resolves `DISPLAY_NAME` so imported PDFs keep
+  their real filename/title instead of raw SAF numeric document IDs, and enters
+  through `书页详情与目录` (never bypassing `BookDetailScreen`).
 - Mini chrome (HUD hidden): top bar shows `<title>` pill and
-  `<page> / <count> · 已裁白边` pill (with bookmark icon when bookmarked);
-  bottom bar shows `框选图问` (`退出框选` when active) and either
-  `重置缩放 (N.Nx)` when zoomed or `切换流式` when `canReflow` is true.
+  `<page> / <count> · 已裁白边` pill (omits `· 已裁白边` when auto-crop is off;
+  shows bookmark icon `当前页已加书签` when bookmarked); bottom bar shows
+  `框选图问` (`退出框选` when active) and either `重置缩放 (N.Nx)` when zoomed
+  or `切换流式` when `canReflow` is true.
 - Paging & zoom: edge taps (`$V page next` / `prev`), horizontal swipe, volume
   keys (`volumedown` / `volumeup`), double-tap zoom (`2.2x` ↔ `1x`), and
   pinch-to-zoom (`1x..5x`).
@@ -22,8 +26,9 @@ a text layer exists.
     `自动裁白边`, `夜间反色`, `主题`, `框选图问`, and optional `重置缩放` /
     `切换流式重排`.
 - VLM region crop (`框选图问`): drag a rectangle over the rendered page to open
-  `ScannedCropPromptDialog`; submitting requires a vision-capable BYOK model
-  (`supportsVision = true`).
+  `ScannedCropPromptDialog`; submitting opens `PdfVlmResultSheet` (supports
+  multi-turn follow-up and `存为笔记`, and requires a vision-capable BYOK
+  model `supportsVision = true`).
 - Cursor persistence: stores `surfaceMode = PDF_FIXED` and
   `ReadingAnchor.PdfPage` (`pageIndex`) in `reading_progress`.
 

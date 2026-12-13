@@ -52,6 +52,7 @@ internal class EphemeralLanHttpServer(
     private val consecutiveAuthFailures = AtomicInteger(0)
     private val locked = AtomicBoolean(false)
     private val connectionPermits = Semaphore(maxConcurrentConnections.coerceAtLeast(1))
+    private val permitLock = Object()
     private val acceptExecutor: ExecutorService =
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "banread-lan-accept").apply { isDaemon = true }
@@ -84,19 +85,34 @@ internal class EphemeralLanHttpServer(
                 rejectBusy(socket)
                 continue
             }
+            synchronized(permitLock) { permitLock.notifyAll() }
             val submitted = runCatching {
                 workers.submit {
                     try {
                         socket.use { handleClient(it) }
                     } finally {
                         connectionPermits.release()
+                        synchronized(permitLock) { permitLock.notifyAll() }
                     }
                 }
             }.logFailure("EphemeralLanHttpServer", "submit LAN client worker").isSuccess
             if (!submitted) {
                 connectionPermits.release()
+                synchronized(permitLock) { permitLock.notifyAll() }
                 runCatching { socket.close() }
             }
+        }
+    }
+
+    internal fun awaitAvailablePermits(expected: Int, timeoutMs: Long = 5_000L): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        synchronized(permitLock) {
+            while (connectionPermits.availablePermits() != expected) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) return false
+                permitLock.wait(remaining)
+            }
+            return true
         }
     }
 
