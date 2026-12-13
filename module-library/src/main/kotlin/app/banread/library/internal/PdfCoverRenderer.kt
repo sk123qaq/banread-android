@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import app.banread.model.observability.BanReadLog
+import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.roundToInt
@@ -41,7 +43,10 @@ internal class AndroidPdfCoverRenderer : PdfCoverRenderer {
                     }
                 }
             }
-        } catch (_: Throwable) {
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            BanReadLog.w("PdfCoverRenderer", "renderPageZeroPng failed file=${pdfFile.name}", t)
             null
         }
     }

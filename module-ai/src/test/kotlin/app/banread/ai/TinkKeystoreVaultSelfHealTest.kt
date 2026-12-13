@@ -6,6 +6,9 @@ import app.banread.model.MaskedSecret
 import app.banread.model.ProviderCapabilities
 import app.banread.model.ProviderConfig
 import app.banread.model.ProviderKind
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.DiagnosticLogSink
+import app.banread.model.observability.LogLevel
 import com.google.crypto.tink.Aead
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.KeysetHandle
@@ -39,6 +42,11 @@ class TinkKeystoreVaultSelfHealTest {
     fun setUp() {
         AeadConfig.register()
         context = ApplicationProvider.getApplicationContext()
+    }
+
+    @org.junit.After
+    fun tearDown() {
+        BanReadLog.reset()
     }
 
     private fun newAead(): Aead =
@@ -147,5 +155,45 @@ class TinkKeystoreVaultSelfHealTest {
 
         mismatchedVault.putSecret(alias, "sk-fresh-key")
         assertEquals("sk-fresh-key", mismatchedVault.getSecret(alias))
+    }
+
+    @Test
+    fun `corrupt keyset and bad ciphertext log sanitized SecretVault warnings via BanReadLog`() = runTest {
+        val events = mutableListOf<Triple<LogLevel, String, String?>>()
+        BanReadLog.install(
+            object : DiagnosticLogSink {
+                override fun write(
+                    level: LogLevel,
+                    tag: String,
+                    sanitizedMessage: String,
+                    sanitizedError: String?,
+                ) {
+                    events += Triple(level, "$tag:$sanitizedMessage", sanitizedError)
+                }
+            },
+        )
+        val vaultDir = tempFolder.newFolder("vault_log_check")
+        val aead1 = newAead()
+        val aead2 = newAead()
+        val alias = "provider_api_key_log"
+
+        val writerVault = TinkKeystoreVaultAdapter.createWithAeadFactoryForTest(
+            context = context,
+            storageDir = vaultDir,
+            keysetName = "k_log_1",
+            prefFileName = "p_log_1",
+        ) { aead1 }
+        writerVault.putSecret(alias, "sk-vault-secret-should-never-log")
+
+        val badVault = TinkKeystoreVaultAdapter.createWithAeadFactoryForTest(
+            context = context,
+            storageDir = vaultDir,
+            keysetName = "k_log_2",
+            prefFileName = "p_log_2",
+        ) { aead2 }
+        assertNull(badVault.getSecret(alias))
+
+        assertTrue(events.any { it.first == LogLevel.WARN && it.second.contains("SecretVault:") })
+        assertTrue(events.none { it.second.contains("sk-vault-secret-should-never-log") || (it.third?.contains("sk-vault-secret-should-never-log") == true) })
     }
 }

@@ -12,6 +12,8 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -391,13 +393,14 @@ private fun BanReadAppRoot(
     val pdfPageCountResolver: suspend (WorkId) -> Int = remember(container) {
         { workId ->
             withContext(Dispatchers.IO) {
-                runCatching {
+                runCatchingCancellable {
                     val file = container.libraryVault.resolveOriginalBookFile(workId)
-                        ?: return@runCatching 0
+                        ?: return@runCatchingCancellable 0
                     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                         PdfRenderer(descriptor).use { it.pageCount }
                     }
-                }.getOrDefault(0)
+                }.logFailure("MainActivity", "resolvePdfPageCount workId=${workId.raw}")
+                    .getOrDefault(0)
             }
         }
     }
@@ -572,6 +575,7 @@ private fun BanReadAppRoot(
                         libraryVault = loadedDeps.first,
                         syncCoordinator = container.syncCoordinator,
                         filesRoot = container.filesRoot,
+                        diagnosticLogSink = container.diagnosticLogSink,
                     ),
                 )
                 LaunchedEffect(incomingIntent) {

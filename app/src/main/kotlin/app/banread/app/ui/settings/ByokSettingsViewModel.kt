@@ -20,6 +20,8 @@ import app.banread.model.ProviderPresetCatalog
 import app.banread.model.ProviderPresetGroup
 import app.banread.model.ProviderSummary
 import app.banread.model.ThinkingLevel
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.model.resolveModelsEndpoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +125,8 @@ class ByokSettingsViewModel(
 
     fun setDefaultVision(providerId: String) {
         viewModelScope.launch {
-            runCatching { withContext(ioDispatcher) { aiRuntime.setDefaultVision(providerId) } }
+            runCatchingCancellable { withContext(ioDispatcher) { aiRuntime.setDefaultVision(providerId) } }
+                .logFailure("ByokSettingsViewModel", "setDefaultVision providerId=$providerId")
                 .onSuccess {
                     refreshInternal()
                     _uiState.update { it.copy(snackbarMessage = "已设为默认视觉 VLM 模型") }
@@ -481,12 +484,16 @@ class ByokSettingsViewModel(
             )
 
             val rawKeyToSave = cur.apiKeyInput.trimmedOrNull()
-            runCatching {
+            runCatchingCancellable {
                 withContext(ioDispatcher) {
                     aiRuntime.saveProviderConfig(config, rawApiKey = rawKeyToSave)
                     aiRuntime.listProviderProfiles()
                 }
-            }.onSuccess { list ->
+            }.logFailure(
+                "ByokSettingsViewModel",
+                "saveByokEditor providerId=${config.id}",
+                extraSecrets = listOfNotNull(rawKeyToSave),
+            ).onSuccess { list ->
                 _uiState.update { state ->
                     state.copy(
                         providers = list,

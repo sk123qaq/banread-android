@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +47,10 @@ internal fun StorageManagementPage(
     stats: StorageStatsState,
     contentPadding: PaddingValues,
     onCleanStorage: (StorageCleanKind) -> Unit,
+    diagnosticLogBytes: Long = 0L,
+    isExportingDiagnostics: Boolean = false,
+    onExportDiagnostics: () -> Unit = {},
+    onClearDiagnostics: () -> Unit = {},
 ) {
     val palette = BanReadTheme.palette
     var pendingClean by remember { mutableStateOf<StorageCleanKind?>(null) }
@@ -205,6 +214,76 @@ internal fun StorageManagementPage(
                         enabled = stats.isCleaningKind == null && stats.tempResidualBytes > 0L,
                         onClick = { pendingClean = StorageCleanKind.TEMP_RESIDUALS },
                     )
+                }
+            }
+        }
+
+        item(key = "storage_diagnostics") {
+            BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("诊断日志", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "本地脱敏运行日志（自动隐藏密钥、密码与正文内容）",
+                                color = palette.ink3,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        SingleLinePill(
+                            text = ByteSizeFormatter.formatCompact(diagnosticLogBytes),
+                            containerColor = palette.surfaceSubtle,
+                            contentColor = palette.ink2,
+                            borderColor = palette.line,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = onExportDiagnostics,
+                            enabled = !isExportingDiagnostics,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.cinnabar,
+                                contentColor = palette.onAccent,
+                            ),
+                        ) {
+                            Text(
+                                text = if (isExportingDiagnostics) "导出中…" else "导出诊断日志",
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onClearDiagnostics,
+                            enabled = !isExportingDiagnostics && diagnosticLogBytes > 0L,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, palette.lineStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = palette.surface,
+                                contentColor = palette.ink,
+                            ),
+                        ) {
+                            Text(
+                                text = "清空日志",
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
         }

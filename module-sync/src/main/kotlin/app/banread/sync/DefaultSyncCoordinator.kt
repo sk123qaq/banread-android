@@ -23,6 +23,9 @@ import app.banread.model.StateSyncPort
 import app.banread.model.SyncCoordinator
 import app.banread.model.SyncMergeOutcome
 import app.banread.model.WorkId
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.sync.internal.NoOpSyncWorkScheduler
 import app.banread.sync.internal.PendingSyncErrorKind
 import app.banread.sync.internal.PendingSyncOp
@@ -30,6 +33,7 @@ import app.banread.sync.internal.PendingSyncQueue
 import app.banread.sync.internal.SyncConfigStore
 import app.banread.sync.internal.SyncEndpointUrlPolicy
 import app.banread.sync.internal.SyncWorkScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -109,7 +113,7 @@ class DefaultSyncCoordinator internal constructor(
         )
     }
 
-    override suspend fun pairDesktopViaQr(qrPayload: String): Result<DesktopEndpointInfo> = runCatching {
+    override suspend fun pairDesktopViaQr(qrPayload: String): Result<DesktopEndpointInfo> = runCatchingCancellable {
         val parsed = PairingUriParser.parse(qrPayload)
         secretVault.putSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN, parsed.token)
         cachedHasDesktopToken = true
@@ -128,7 +132,7 @@ class DefaultSyncCoordinator internal constructor(
             baseUrl = parsed.baseUrl,
             pairedDeviceId = devId,
         )
-    }
+    }.logFailure("DefaultSyncCoordinator", "pairDesktopViaQr", extraSecrets = listOf(qrPayload))
 
     suspend fun unpairDesktop() {
         secretVault.deleteSecret(SyncConfigStore.ALIAS_DESKTOP_TOKEN)
@@ -142,23 +146,23 @@ class DefaultSyncCoordinator internal constructor(
         }
     }
 
-    suspend fun checkDesktopHealth(): Result<Boolean> = runCatching {
+    suspend fun checkDesktopHealth(): Result<Boolean> = runCatchingCancellable {
         val (baseUrl, token) = requirePairedDesktop("desktop_health")
         desktopBridge.checkHealth(token, baseUrl)
-    }
+    }.logFailure("DefaultSyncCoordinator", "checkDesktopHealth")
 
     override suspend fun fetchDesktopCatalog(
         query: String?,
         onlyWithCache: Boolean,
-    ): Result<List<DesktopBookSummary>> = runCatching {
+    ): Result<List<DesktopBookSummary>> = runCatchingCancellable {
         val (baseUrl, token) = requirePairedDesktop("desktop_catalog")
         desktopBridge.fetchCatalog(token, baseUrl, query, onlyWithCache)
-    }
+    }.logFailure("DefaultSyncCoordinator", "fetchDesktopCatalog")
 
-    override suspend fun fetchDesktopOutbox(): Result<List<OutboxTicket>> = runCatching {
+    override suspend fun fetchDesktopOutbox(): Result<List<OutboxTicket>> = runCatchingCancellable {
         val (baseUrl, token) = requirePairedDesktop("desktop_outbox")
         desktopBridge.fetchOutbox(token, baseUrl)
-    }
+    }.logFailure("DefaultSyncCoordinator", "fetchDesktopOutbox")
 
     override fun pullStudyPacks(workIds: List<WorkId>): Flow<BundleTransferState> =
         pullStudyPacksInternal(workIds, enqueueOnFailure = true)
@@ -168,7 +172,8 @@ class DefaultSyncCoordinator internal constructor(
         enqueueOnFailure: Boolean,
     ): Flow<BundleTransferState> = flow {
         if (workIds.isEmpty()) return@flow
-        val pair = runCatching { requirePairedDesktop("pull_study_packs") }
+        val pair = runCatchingCancellable { requirePairedDesktop("pull_study_packs") }
+            .logFailure("DefaultSyncCoordinator", "requirePairedDesktop for pull_study_packs")
         if (pair.isFailure) {
             val failure = (pair.exceptionOrNull() as? AppFailureException)?.failure
                 ?: AppFailure.DesktopConnectionRequired("pull_study_packs")
@@ -177,7 +182,9 @@ class DefaultSyncCoordinator internal constructor(
         }
         val (baseUrl, token) = pair.getOrThrow()
 
-        val outboxTickets = runCatching { desktopBridge.fetchOutbox(token, baseUrl) }.getOrDefault(emptyList())
+        val outboxTickets = runCatchingCancellable { desktopBridge.fetchOutbox(token, baseUrl) }
+            .logFailure("DefaultSyncCoordinator", "fetchOutbox during pullStudyPacks")
+            .getOrDefault(emptyList())
         val downloadsDir = File(filesRoot, "sync/downloads").apply { mkdirs() }
 
         for (workId in workIds) {
@@ -237,7 +244,10 @@ class DefaultSyncCoordinator internal constructor(
 
                 configStore.update { it.copy(lastSyncSummary = "已拉取并入库《${imported.title}》") }
                 emit(BundleTransferState.Ingested(workId))
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (ex: Throwable) {
+                BanReadLog.w("DefaultSyncCoordinator", "pullStudyPacks failed workId=${workId.raw}", ex)
                 val failure = (ex as? AppFailureException)?.failure
                     ?: AppFailure.NetworkOrSyncConflict(ex.message ?: "拉取失败")
                 if (enqueueOnFailure &&
@@ -262,7 +272,7 @@ class DefaultSyncCoordinator internal constructor(
         workId: WorkId,
         enqueueOnFailure: Boolean,
     ): Result<SyncMergeOutcome> = reconcileMutex.withLock {
-        runCatching {
+        runCatchingCancellable {
             val cfg = configStore.read()
             val localDevice = DeviceId(cfg.deviceId)
             val cloudPort = resolveStateSyncPort()
@@ -276,7 +286,7 @@ class DefaultSyncCoordinator internal constructor(
             val localNotes = readerEngine.listNoteLogEntries(workId, includeDeleted = true)
 
             if (cloudPort == null && pairedDesktop == null) {
-                return@runCatching SyncMergeOutcome(
+                return@runCatchingCancellable SyncMergeOutcome(
                     workId = workId,
                     mergedNoteCount = localNotes.count { it.deletedAtEpochMs == null },
                     remoteCursorBanner = null,
@@ -301,9 +311,10 @@ class DefaultSyncCoordinator internal constructor(
 
             var desktopPushFailure: Throwable? = null
             if (pairedDesktop != null && localProgress != null) {
-                runCatching {
+                runCatchingCancellable {
                     desktopBridge.pushProgressShard(pairedDesktop.second, pairedDesktop.first, localProgress)
                 }.onFailure { err ->
+                    BanReadLog.w("DefaultSyncCoordinator", "pushProgressShard to desktop failed workId=${workId.raw}", err)
                     if (cloudPort == null) throw err
                     desktopPushFailure = err
                 }
@@ -314,17 +325,17 @@ class DefaultSyncCoordinator internal constructor(
                 val keys = cloudPort.listShards("progress/${workId.raw}/")
                 for (key in keys) {
                     val bytes = cloudPort.getShard(key) ?: continue
-                    runCatching {
+                    runCatchingCancellable {
                         json.decodeFromString(DeviceProgressShard.serializer(), bytes.toString(Charsets.UTF_8))
-                    }.getOrNull()?.let { shard ->
+                    }.logFailure("DefaultSyncCoordinator", "decode remote progress shard key=$key").getOrNull()?.let { shard ->
                         allRemoteProgress += shard
                     }
                 }
             }
             if (pairedDesktop != null) {
-                runCatching {
+                runCatchingCancellable {
                     desktopBridge.fetchProgressShards(pairedDesktop.second, pairedDesktop.first, workId)
-                }.getOrNull()?.let { desktopShards ->
+                }.logFailure("DefaultSyncCoordinator", "fetchProgressShards from desktop workId=${workId.raw}").getOrNull()?.let { desktopShards ->
                     allRemoteProgress += desktopShards
                 }
             }
@@ -338,9 +349,9 @@ class DefaultSyncCoordinator internal constructor(
                     for (line in lines) {
                         val trimmed = line.trim()
                         if (trimmed.isEmpty()) continue
-                        runCatching {
+                        runCatchingCancellable {
                             json.decodeFromString(NoteLogEntry.serializer(), trimmed)
-                        }.getOrNull()?.let { pulledNotes += it }
+                        }.logFailure("DefaultSyncCoordinator", "decode remote note shard key=$key").getOrNull()?.let { pulledNotes += it }
                     }
                 }
             }
@@ -412,7 +423,7 @@ class DefaultSyncCoordinator internal constructor(
     ): Result<List<CrossBookHit>> {
         val paired = getPairedDesktopOrNull()
             ?: return Result.failure(AppFailureException(AppFailure.DesktopConnectionRequired("cross_book_search")))
-        return runCatching {
+        return runCatchingCancellable {
             desktopBridge.searchRelated(
                 token = paired.second,
                 baseUrl = paired.first,
@@ -420,7 +431,8 @@ class DefaultSyncCoordinator internal constructor(
                 query = queryText,
                 sourceText = sourcePassage,
             )
-        }.recoverCatching { err ->
+        }.logFailure("DefaultSyncCoordinator", "queryCrossBookHits workId=${workId.raw}").recoverCatching { err ->
+            if (err is CancellationException) throw err
             if (err is AppFailureException && err.failure is AppFailure.DesktopConnectionRequired) {
                 throw err
             }
@@ -622,7 +634,10 @@ class DefaultSyncCoordinator internal constructor(
                 message = "连接测试成功 (${elapsedMs}ms) · 鉴权与目录探测通过",
                 errorCategory = SyncErrorCategory.NONE,
             )
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (err: Throwable) {
+            BanReadLog.w("DefaultSyncCoordinator", "testCloudPort failed", err)
             val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
             val (kind, msg) = classifyPendingError(err)
             val code = extractHttpCode(err.message.orEmpty())
@@ -815,7 +830,7 @@ class DefaultSyncCoordinator internal constructor(
 
     private suspend fun moveFileAtomically(src: File, dest: File) = withContext(ioDispatcher) {
         dest.parentFile?.mkdirs()
-        runCatching {
+        runCatchingCancellable {
             Files.move(
                 src.toPath(),
                 dest.toPath(),

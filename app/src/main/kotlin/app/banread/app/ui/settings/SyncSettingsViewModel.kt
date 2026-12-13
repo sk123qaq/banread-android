@@ -11,6 +11,8 @@ import app.banread.model.DesktopBookSummary
 import app.banread.model.LibraryVault
 import app.banread.model.OutboxTicket
 import app.banread.model.WorkId
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.sync.CloudSyncBackend
 import app.banread.sync.DefaultSyncCoordinator
 import app.banread.sync.PendingSyncOpDetail
@@ -182,9 +184,15 @@ class SyncSettingsViewModel(
 
     private suspend fun refreshInternal() {
         val (syncSnap, pendingDetails, works) = withContext(ioDispatcher) {
-            val sync = runCatching { syncCoordinator?.getSyncStatus() }.getOrNull()
-            val pending = runCatching { syncCoordinator?.listPendingSyncDetails().orEmpty() }.getOrDefault(emptyList())
-            val workList = runCatching { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }.getOrDefault(emptyList())
+            val sync = runCatchingCancellable { syncCoordinator?.getSyncStatus() }
+                .logFailure("SyncSettingsViewModel", "getSyncStatus")
+                .getOrNull()
+            val pending = runCatchingCancellable { syncCoordinator?.listPendingSyncDetails().orEmpty() }
+                .logFailure("SyncSettingsViewModel", "listPendingSyncDetails")
+                .getOrDefault(emptyList())
+            val workList = runCatchingCancellable { libraryVault?.observeWorks()?.firstOrNull().orEmpty() }
+                .logFailure("SyncSettingsViewModel", "observeWorks")
+                .getOrDefault(emptyList())
             Triple(sync, pending, workList)
         }
         _uiState.update { state ->
@@ -701,7 +709,9 @@ class SyncSettingsViewModel(
     fun disableCloudSyncNow() {
         val coord = syncCoordinator ?: return
         viewModelScope.launch {
-            runCatching { withContext(ioDispatcher) { coord.disableCloudSync() } }.onSuccess {
+            runCatchingCancellable { withContext(ioDispatcher) { coord.disableCloudSync() } }
+                .logFailure("SyncSettingsViewModel", "disableCloudSync")
+                .onSuccess {
                 refreshInternal()
                 _uiState.update { state ->
                     state.copy(
@@ -766,7 +776,7 @@ class SyncSettingsViewModel(
         }
         val draft = buildCloudDraft(cfg, backend)
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 withContext(ioDispatcher) {
                     when (draft) {
                         CloudConfigDraft.None -> coord.disableCloudSync()
@@ -774,7 +784,7 @@ class SyncSettingsViewModel(
                         is CloudConfigDraft.S3R2 -> coord.configureS3R2(draft.config, rawSecretAccessKey = draft.rawSecretKey)
                     }
                 }
-            }.onSuccess {
+            }.logFailure("SyncSettingsViewModel", "persistCloudConfig backend=${backend.name}").onSuccess {
                 refreshInternal()
                 _uiState.update { state ->
                     state.copy(
@@ -901,7 +911,9 @@ class SyncSettingsViewModel(
         val coord = syncCoordinator ?: return
         viewModelScope.launch {
             val (snap, details) = withContext(ioDispatcher) {
-                runCatching { coord.getSyncStatus() }.getOrNull() to coord.listPendingSyncDetails()
+                runCatchingCancellable { coord.getSyncStatus() }
+                    .logFailure("SyncSettingsViewModel", "refreshPendingSyncDetails getSyncStatus")
+                    .getOrNull() to coord.listPendingSyncDetails()
             }
             _uiState.update { state ->
                 state.copy(
@@ -924,7 +936,9 @@ class SyncSettingsViewModel(
             }
             val (res, snap, details) = withContext(ioDispatcher) {
                 val r = coord.retryPendingOp(opId)
-                val s = runCatching { coord.getSyncStatus() }.getOrNull()
+                val s = runCatchingCancellable { coord.getSyncStatus() }
+                    .logFailure("SyncSettingsViewModel", "retryPendingSyncOp getSyncStatus")
+                    .getOrNull()
                 val d = coord.listPendingSyncDetails()
                 Triple(r, s, d)
             }
@@ -950,7 +964,9 @@ class SyncSettingsViewModel(
         viewModelScope.launch {
             val snap = withContext(ioDispatcher) {
                 coord.clearPendingQueue()
-                runCatching { coord.getSyncStatus() }.getOrNull()
+                runCatchingCancellable { coord.getSyncStatus() }
+                    .logFailure("SyncSettingsViewModel", "clearPendingSyncQueue getSyncStatus")
+                    .getOrNull()
             }
             _uiState.update { state ->
                 state.copy(

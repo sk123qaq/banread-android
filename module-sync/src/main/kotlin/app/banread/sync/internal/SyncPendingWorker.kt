@@ -9,6 +9,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
 import app.banread.sync.DefaultSyncCoordinator
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -45,7 +47,7 @@ internal class WorkManagerSyncScheduler(
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request,
             )
-        }
+        }.logFailure("WorkManagerSyncScheduler", "schedulePendingFlush")
     }
 
     companion object {
@@ -66,11 +68,35 @@ internal class SyncPendingWorker(
         val coordinator = SyncCoordinatorRuntimeRegistry.resolve(applicationContext)
             ?: return Result.success()
         val outcome = coordinator.flushPendingQueueDetailed(includeAuthBlocked = false)
+        if (outcome.authFailureCount > 0) {
+            BanReadLog.w(
+                "SyncPendingWorker",
+                "SyncPendingWorker encountered auth failures count=${outcome.authFailureCount} skippedAuth=${outcome.skippedAuthBlockedCount}",
+            )
+        }
         return when {
             outcome.allDrained -> Result.success()
-            !outcome.hasRetryableFailures -> Result.failure()
-            runAttemptCount >= MAX_RETRY_ATTEMPTS -> Result.failure()
-            else -> Result.retry()
+            !outcome.hasRetryableFailures -> {
+                BanReadLog.e(
+                    "SyncPendingWorker",
+                    "SyncPendingWorker failing non-retryable transient=${outcome.transientFailureCount} auth=${outcome.authFailureCount}",
+                )
+                Result.failure()
+            }
+            runAttemptCount >= MAX_RETRY_ATTEMPTS -> {
+                BanReadLog.e(
+                    "SyncPendingWorker",
+                    "SyncPendingWorker exhausted retries attempts=$runAttemptCount transient=${outcome.transientFailureCount}",
+                )
+                Result.failure()
+            }
+            else -> {
+                BanReadLog.w(
+                    "SyncPendingWorker",
+                    "SyncPendingWorker scheduling retry attempt=$runAttemptCount transient=${outcome.transientFailureCount}",
+                )
+                Result.retry()
+            }
         }
     }
 

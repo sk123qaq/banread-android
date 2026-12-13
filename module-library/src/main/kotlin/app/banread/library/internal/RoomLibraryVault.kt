@@ -29,6 +29,9 @@ import app.banread.model.WorkId
 import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
 import app.banread.model.classifyCoverDisplayMode
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.model.registry.ProfileRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -726,6 +729,9 @@ internal class RoomLibraryVault private constructor(
                     coverHeight = coverHeight,
                 )
             } catch (ex: Exception) {
+                if (ex !is CancellationException) {
+                    BanReadLog.w("RoomLibraryVault", "updateWorkMetadata failed workId=${work.workId}", ex)
+                }
                 newCoverRel?.let { deleteWorkCoverFile(work.workId, it, keepFileName = null) }
                 throw ex
             }
@@ -1253,7 +1259,8 @@ internal class RoomLibraryVault private constructor(
                         )
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        BanReadLog.w("RoomLibraryVault", "Recompile EPUB failed workId=${latest.workId}", e)
                         latest
                     }
                 }
@@ -1281,7 +1288,8 @@ internal class RoomLibraryVault private constructor(
                         )
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        BanReadLog.w("RoomLibraryVault", "Recompile MOBI/AZW3 failed workId=${latest.workId}", e)
                         latest
                     }
                 }
@@ -1314,7 +1322,8 @@ internal class RoomLibraryVault private constructor(
                         ).first
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        BanReadLog.w("RoomLibraryVault", "Recompile BCBOOK failed workId=${latest.workId}", e)
                         latest
                     } finally {
                         tempDir.deleteRecursively()
@@ -1347,7 +1356,8 @@ internal class RoomLibraryVault private constructor(
                         )
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        BanReadLog.w("RoomLibraryVault", "Recompile text/markdown failed workId=${latest.workId}", e)
                         latest
                     }
                 }
@@ -1672,9 +1682,9 @@ internal class RoomLibraryVault private constructor(
             if (existingWork!!.workId == workIdRaw) {
                 Triple(existingWork.coverRel, existingWork.coverWidth, existingWork.coverHeight)
             } else {
-                val migrated = runCatching {
+                val migrated = runCatchingCancellable {
                     persistCoverBytes(workIdRaw, existingWork.coverRel!!, existingCoverFile.readBytes())
-                }.getOrNull()
+                }.logFailure("RoomLibraryVault", "migrateCoverBytes workId=$workIdRaw").getOrNull()
                 if (migrated != null) {
                     Triple(migrated.first, existingWork.coverWidth, existingWork.coverHeight)
                 } else {

@@ -1,5 +1,7 @@
 package app.banread.sync.internal
 
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
@@ -42,7 +44,8 @@ internal class EphemeralLanHttpServer(
     val isActive: Boolean get() = running.get() && !locked.get() && !serverSocket.isClosed
     private val serverSocket: ServerSocket = try {
         ServerSocket(preferredPort, 16, InetAddress.getByName(bindHost))
-    } catch (_: Exception) {
+    } catch (ex: Exception) {
+        BanReadLog.w("EphemeralLanHttpServer", "Preferred port $preferredPort unavailable, falling back to ephemeral port", ex)
         ServerSocket(0, 16, InetAddress.getByName(bindHost))
     }
     private val expectedCodeBytes = normalizePairingCode(pairingCode).toByteArray(Charsets.UTF_8)
@@ -71,7 +74,10 @@ internal class EphemeralLanHttpServer(
         while (running.get() && !serverSocket.isClosed) {
             val socket = try {
                 serverSocket.accept()
-            } catch (_: Exception) {
+            } catch (ex: Exception) {
+                if (running.get()) {
+                    BanReadLog.w("EphemeralLanHttpServer", "LAN accept loop terminated unexpectedly", ex)
+                }
                 break
             }
             if (!connectionPermits.tryAcquire()) {
@@ -86,7 +92,7 @@ internal class EphemeralLanHttpServer(
                         connectionPermits.release()
                     }
                 }
-            }.isSuccess
+            }.logFailure("EphemeralLanHttpServer", "submit LAN client worker").isSuccess
             if (!submitted) {
                 connectionPermits.release()
                 runCatching { socket.close() }
@@ -100,7 +106,7 @@ internal class EphemeralLanHttpServer(
             BufferedOutputStream(socket.getOutputStream()).use { out ->
                 writeJsonError(out, 503, "too_many_connections")
             }
-        }
+        }.logFailure("EphemeralLanHttpServer", "write 503 busy response")
         runCatching { socket.close() }
     }
 

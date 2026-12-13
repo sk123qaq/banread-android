@@ -6,6 +6,7 @@ import app.banread.model.EndpointUrlPolicy
 import app.banread.model.LlmPromptRequest
 import app.banread.model.LlmStreamEvent
 import app.banread.model.TokenUsage
+import app.banread.model.observability.LogSanitizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -60,26 +61,14 @@ internal suspend fun resolveEffectiveModel(fallback: String): String =
     currentCoroutineContext()[ResolvedModelContext]?.modelId?.takeIf { it.isNotBlank() } ?: fallback
 
 internal object Redactor {
-    private val bearerHeaderPattern = Regex("""(?i)(Authorization\s*:\s*Bearer\s+)[^\s,;"]+""")
-    private val bearerTokenPattern = Regex("""(?i)(Bearer\s+)[A-Za-z0-9._\-+=/]{8,}""")
-    private val apiKeyHeaderPattern = Regex("""(?i)((?:x-api-key|x-goog-api-key)\s*[:=]\s*)[^\s,;"]+""")
-    private val queryKeyPattern = Regex("""(?i)([?&]key=)[^&\s]+""")
-    private val skPattern = Regex("""\bsk-[A-Za-z0-9_-]{8,}\b""")
-    private val aizaPattern = Regex("""\bAIza[A-Za-z0-9_-]{10,}\b""")
-
     fun redact(text: String, vararg secrets: String): String {
-        var out = text
+        var out = LogSanitizer.sanitizeMultiline(text, secrets.toList())
         for (secret in secrets) {
-            if (secret.isNotBlank()) {
-                out = out.replace(secret, "[REDACTED]")
+            val trimmed = secret.trim()
+            if (trimmed.isNotEmpty() && trimmed.length < 4) {
+                out = out.replace(trimmed, "[REDACTED]")
             }
         }
-        out = bearerHeaderPattern.replace(out, "$1[REDACTED]")
-        out = bearerTokenPattern.replace(out, "$1[REDACTED]")
-        out = apiKeyHeaderPattern.replace(out, "$1[REDACTED]")
-        out = queryKeyPattern.replace(out, "$1[REDACTED]")
-        out = skPattern.replace(out, "[REDACTED]")
-        out = aizaPattern.replace(out, "[REDACTED]")
         return out
     }
 }

@@ -21,6 +21,9 @@ import app.banread.model.ReadingSurfaceMode
 import app.banread.model.TextQuote
 import app.banread.model.TypographyProfile
 import app.banread.model.WorkId
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.reader.FoliateWebAdapter
 import app.banread.reader.PaginationMode
 import app.banread.reader.RegisteredFont
@@ -151,6 +154,7 @@ internal class DefaultReaderEngine(
                 if (saved != null) {
                     val savedCursor = decodeAnchor(saved.cursorJson)
                     val savedMode = runCatching { ReadingSurfaceMode.valueOf(saved.surfaceMode) }
+                        .logFailure("DefaultReaderEngine", "parse saved surfaceMode=${saved.surfaceMode}")
                         .getOrDefault(effectiveMode)
                     val allOrdinals = (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
                         .map { it.ordinal }
@@ -476,7 +480,8 @@ internal class DefaultReaderEngine(
                     cursor = decodeAnchor(row.cursorJson),
                     updatedAtEpochMs = row.updatedAtMs,
                 )
-            }.getOrNull() ?: continue
+            }.logFailure("DefaultReaderEngine", "decode progress anchor workId=${row.workId}")
+                .getOrNull() ?: continue
             merged[row.workId] = shard
         }
         val pending = synchronized(pendingProgressLock) { pendingProgressByWork.values.toList() }
@@ -823,7 +828,8 @@ internal class DefaultReaderEngine(
             onLocalWorkStatePersisted(workId)
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            BanReadLog.w("DefaultReaderEngine", "onLocalWorkStatePersisted callback failed workId=${workId.raw}", t)
         }
     }
 
@@ -898,7 +904,8 @@ internal class DefaultReaderEngine(
                         }
                     }
                 }
-            }.getOrDefault(emptyList())
+            }.logFailure("DefaultReaderEngine", "flush pending progress during close")
+                .getOrDefault(emptyList())
         } else {
             emptyList()
         }
@@ -916,9 +923,10 @@ internal class DefaultReaderEngine(
         mode: ReadingSurfaceMode,
     ): ReadingAnchor = when (mode) {
         ReadingSurfaceMode.REFLOWABLE -> {
-            runCatching {
+            runCatchingCancellable {
                 libraryVault.resolveAnchor(workId, ordinal, BlockId("B01"))
-            }.getOrElse {
+            }.logFailure("DefaultReaderEngine", "resolveAnchor fallback workId=${workId.raw} ordinal=${ordinal.value}")
+                .getOrElse {
                 ReadingAnchor.ReflowCfi(
                     ordinal = ordinal,
                     href = "OEBPS/ch_${ordinal.twoDigit()}.xhtml",

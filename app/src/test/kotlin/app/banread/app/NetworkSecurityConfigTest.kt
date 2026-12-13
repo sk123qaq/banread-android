@@ -63,10 +63,21 @@ class NetworkSecurityConfigTest {
         val backupXml = backupRulesFile.readText(Charsets.UTF_8)
         assertTrue(backupXml.contains("banread_byok_prefs.xml"))
         assertTrue(backupXml.contains("banread_byok_vault"))
+        assertTrue(backupXml.contains("banread/diagnostics"))
 
         val extractionXml = extractionRulesFile.readText(Charsets.UTF_8)
         assertTrue(extractionXml.contains("banread_byok_prefs.xml"))
         assertTrue(extractionXml.contains("banread_byok_vault"))
+        val cloudBackupSection = extractionXml.substringAfter("<cloud-backup>").substringBefore("</cloud-backup>")
+        val deviceTransferSection = extractionXml.substringAfter("<device-transfer>").substringBefore("</device-transfer>")
+        assertTrue(cloudBackupSection.contains("banread/diagnostics"))
+        assertTrue(deviceTransferSection.contains("banread/diagnostics"))
+
+        val filePathsFile = resolveAppFile("src/main/res/xml/file_paths.xml")
+        assertTrue(filePathsFile.isFile)
+        val filePathsXml = filePathsFile.readText(Charsets.UTF_8)
+        assertTrue(filePathsXml.contains("diagnostic_logs"))
+        assertTrue(filePathsXml.contains("banread/diagnostics/"))
     }
 
     private fun resolveAppFile(relativeToApp: String): File {

@@ -35,6 +35,9 @@ import app.banread.reader.ReaderTapZone
 import app.banread.reader.RegisteredFont
 import app.banread.reader.TextSelectionEvent
 import app.banread.app.ui.common.userFacingErrorText
+import app.banread.model.observability.BanReadLog
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -259,11 +262,15 @@ class ReflowReaderViewModel(
             if (cachedOutline != null && lastSyncedAppearance == appearance) {
                 return@launch
             }
-            val outline = runCatching { libraryVault.getWorkOutline(workId) }.getOrNull()
+            val outline = runCatchingCancellable { libraryVault.getWorkOutline(workId) }
+                .logFailure("ReflowReaderViewModel", "getWorkOutline on appearance refresh workId=${workId.raw}")
+                .getOrNull()
             if (outline != null) {
                 cachedOutline = outline
             }
-            val fonts = runCatching { fontManager?.listFonts().orEmpty() }.getOrDefault(emptyList())
+            val fonts = runCatchingCancellable { fontManager?.listFonts().orEmpty() }
+                .logFailure("ReflowReaderViewModel", "listFonts on appearance refresh")
+                .getOrDefault(emptyList())
             readerEngine.applyAppearance(effectiveTheme, prefs.typography, prefs.paginationMode)
             lastSyncedAppearance = appearance
             val chTitle = resolveChapterTitle(readerEngine.activeState.value.currentCursor?.ordinal)
@@ -278,9 +285,13 @@ class ReflowReaderViewModel(
     }
 
     private suspend fun openOrSyncSession(callOpen: Boolean) {
-        val outline = runCatching { libraryVault.getWorkOutline(workId) }.getOrNull()
+        val outline = runCatchingCancellable { libraryVault.getWorkOutline(workId) }
+            .logFailure("ReflowReaderViewModel", "getWorkOutline on openOrSyncSession workId=${workId.raw}")
+            .getOrNull()
         cachedOutline = outline
-        val fonts = runCatching { fontManager?.listFonts().orEmpty() }.getOrDefault(emptyList())
+        val fonts = runCatchingCancellable { fontManager?.listFonts().orEmpty() }
+            .logFailure("ReflowReaderViewModel", "listFonts on openOrSyncSession")
+            .getOrDefault(emptyList())
         val prefs = appPreferences.state.value
         val effectiveTheme = resolveEffectiveReaderTheme(prefs.theme, prefs.followSystemDark, systemIsDark)
 
@@ -330,7 +341,8 @@ class ReflowReaderViewModel(
     }
 
     private suspend fun refreshAnnotations() {
-        val entries = runCatching { readerEngine.listNoteLogEntries(workId, includeDeleted = false) }
+        val entries = runCatchingCancellable { readerEngine.listNoteLogEntries(workId, includeDeleted = false) }
+            .logFailure("ReflowReaderViewModel", "listNoteLogEntries workId=${workId.raw}")
             .getOrDefault(emptyList())
         val bookmarks = entries.filter { AnnotationTokens.isBookmark(it.colorToken) }
         val highlights = entries.filterNot { AnnotationTokens.isBookmark(it.colorToken) }
@@ -604,7 +616,9 @@ class ReflowReaderViewModel(
         searchJob?.cancel()
         _uiState.value = _uiState.value.copy(searchQuery = query, isSearching = true)
         searchJob = viewModelScope.launch {
-            val results = runCatching { readerEngine.searchInBook(workId, clean) }.getOrDefault(emptyList())
+            val results = runCatchingCancellable { readerEngine.searchInBook(workId, clean) }
+                .logFailure("ReflowReaderViewModel", "searchInBook workId=${workId.raw}")
+                .getOrDefault(emptyList())
             if (_uiState.value.searchQuery.trim() != clean) return@launch
             _uiState.value = _uiState.value.copy(searchResults = results, isSearching = false)
         }
@@ -713,7 +727,8 @@ class ReflowReaderViewModel(
                 readerEngine.applySystemFontScale(fontScale)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BanReadLog.w("ReflowReaderViewModel", "applySystemFontScale failed", e)
             }
         }
     }
@@ -1043,7 +1058,8 @@ class ReflowReaderViewModel(
             viewModelScope.launch {
                 withContext(NonCancellable) {
                     val seqBefore = (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId)
-                    runCatching { readerEngine.flushPendingProgress() }
+                    runCatchingCancellable { readerEngine.flushPendingProgress() }
+                        .logFailure("ReflowReaderViewModel", "flushPendingProgress on exit workId=${workId.raw}")
                     val alreadyScheduledByFlush = seqBefore != null &&
                         (syncCoordinator as? DefaultSyncCoordinator)?.scheduledWorkSyncCount(workId) != seqBefore
                     dispatchExitSync(alreadyScheduledByFlush)

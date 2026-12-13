@@ -25,6 +25,8 @@ import app.banread.model.ToolId
 import app.banread.model.ToolScope
 import app.banread.model.VizHostEvent
 import app.banread.model.WorkId
+import app.banread.model.observability.logFailure
+import app.banread.model.observability.runCatchingCancellable
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
 import kotlinx.coroutines.CancellationException
@@ -208,7 +210,8 @@ class CompanionViewModel(
                 emptyList()
             }
 
-            val pins = runCatching { companionEngine.listPinnedBlocks(workId, currentOrdinal) }
+            val pins = runCatchingCancellable { companionEngine.listPinnedBlocks(workId, currentOrdinal) }
+                .logFailure("CompanionViewModel", "listPinnedBlocks on open")
                 .getOrDefault(emptyList())
 
             _uiState.value = _uiState.value.copy(
@@ -289,13 +292,20 @@ class CompanionViewModel(
         ordinal: ChapterOrdinal,
         restoreLatestThread: Boolean,
     ) {
-        val pins = runCatching { companionEngine.listPinnedBlocks(workId, ordinal) }.getOrDefault(emptyList())
+        val pins = runCatchingCancellable { companionEngine.listPinnedBlocks(workId, ordinal) }
+            .logFailure("CompanionViewModel", "listPinnedBlocks")
+            .getOrDefault(emptyList())
         // 绿点严格跟随当前作用域，避免章节缓存串入选段模式。
         val cachedScope = resolveToolScope(_uiState.value)
-        val cached = runCatching { companionEngine.listCachedTools(workId, cachedScope) }
+        val cached = runCatchingCancellable { companionEngine.listCachedTools(workId, cachedScope) }
+            .logFailure("CompanionViewModel", "listCachedTools")
             .getOrDefault(emptyList())
-        val notes = runCatching { companionEngine.listDesktopNotes(workId, ordinal) }.getOrDefault(emptyList())
-        val threads = runCatching { companionEngine.listQaThreads(workId, ordinal) }.getOrDefault(emptyList())
+        val notes = runCatchingCancellable { companionEngine.listDesktopNotes(workId, ordinal) }
+            .logFailure("CompanionViewModel", "listDesktopNotes")
+            .getOrDefault(emptyList())
+        val threads = runCatchingCancellable { companionEngine.listQaThreads(workId, ordinal) }
+            .logFailure("CompanionViewModel", "listQaThreads")
+            .getOrDefault(emptyList())
         val current = _uiState.value
         if (current.workId != workId || current.currentChapterOrdinal != ordinal) return
 
@@ -305,7 +315,8 @@ class CompanionViewModel(
             val latest = threads.firstOrNull()
             if (latest != null) {
                 threadId = latest.threadId
-                messages = runCatching { companionEngine.getQaThreadTurns(workId, latest.threadId) }
+                messages = runCatchingCancellable { companionEngine.getQaThreadTurns(workId, latest.threadId) }
+                    .logFailure("CompanionViewModel", "getQaThreadTurns")
                     .getOrDefault(emptyList())
                     .let(::qaMessagesFromTurns)
             } else {
@@ -368,7 +379,8 @@ class CompanionViewModel(
         val state = _uiState.value
         val wId = state.workId ?: return
         viewModelScope.launch {
-            val threads = runCatching { companionEngine.listQaThreads(wId, state.currentChapterOrdinal) }
+            val threads = runCatchingCancellable { companionEngine.listQaThreads(wId, state.currentChapterOrdinal) }
+                .logFailure("CompanionViewModel", "refreshQaThreads")
                 .getOrDefault(emptyList())
             if (_uiState.value.workId == wId && _uiState.value.currentChapterOrdinal == state.currentChapterOrdinal) {
                 _uiState.value = _uiState.value.copy(qaThreads = threads)
@@ -411,7 +423,8 @@ class CompanionViewModel(
     fun refreshPinnedBlocks(workId: WorkId? = _uiState.value.workId, ordinal: ChapterOrdinal = _uiState.value.currentChapterOrdinal) {
         val wId = workId ?: return
         viewModelScope.launch {
-            val pins = runCatching { companionEngine.listPinnedBlocks(wId, ordinal) }
+            val pins = runCatchingCancellable { companionEngine.listPinnedBlocks(wId, ordinal) }
+                .logFailure("CompanionViewModel", "refreshPinnedBlocks")
                 .getOrDefault(emptyList())
             if (_uiState.value.workId == wId && _uiState.value.currentChapterOrdinal == ordinal) {
                 _uiState.value = _uiState.value.copy(pinnedBlocks = pins)
@@ -450,7 +463,8 @@ class CompanionViewModel(
         if (wId != null) {
             val scope = resolveToolScope(_uiState.value)
             viewModelScope.launch {
-                val cached = runCatching { companionEngine.listCachedTools(wId, scope) }
+                val cached = runCatchingCancellable { companionEngine.listCachedTools(wId, scope) }
+                    .logFailure("CompanionViewModel", "selectScope listCachedTools")
                     .getOrDefault(emptyList())
                 val cur = _uiState.value
                 if (cur.workId == wId && cur.scopeChoice == choice) {
@@ -745,7 +759,9 @@ class CompanionViewModel(
         currentThreadId = threadId
         _uiState.value = _uiState.value.copy(activeQaThreadId = threadId, qaMessages = emptyList())
         viewModelScope.launch {
-            val turns = runCatching { companionEngine.getQaThreadTurns(wId, threadId) }.getOrDefault(emptyList())
+            val turns = runCatchingCancellable { companionEngine.getQaThreadTurns(wId, threadId) }
+                .logFailure("CompanionViewModel", "selectQaThread")
+                .getOrDefault(emptyList())
             if (_uiState.value.activeQaThreadId == threadId) {
                 _uiState.value = _uiState.value.copy(qaMessages = qaMessagesFromTurns(turns))
             }
@@ -771,7 +787,8 @@ class CompanionViewModel(
     fun deleteQaThread(threadId: String) {
         val wId = _uiState.value.workId ?: return
         viewModelScope.launch {
-            runCatching { companionEngine.deleteQaThread(wId, threadId) }
+            runCatchingCancellable { companionEngine.deleteQaThread(wId, threadId) }
+                .logFailure("CompanionViewModel", "deleteQaThread")
             if (_uiState.value.activeQaThreadId == threadId) {
                 startNewQaThread()
             }
@@ -791,7 +808,9 @@ class CompanionViewModel(
         viewModelScope.launch {
             val scope = resolveToolScope(state)
             val tool = canonicalToolId(state, state.activeToolId)
-            val ok = runCatching { companionEngine.setArtifactPinned(wId, scope, tool, nextPinned) }.getOrDefault(false)
+            val ok = runCatchingCancellable { companionEngine.setArtifactPinned(wId, scope, tool, nextPinned) }
+                .logFailure("CompanionViewModel", "setArtifactPinned")
+                .getOrDefault(false)
             if (!ok) {
                 tasks.updateReadyPinned(key, !nextPinned)
                 publish()
@@ -836,7 +855,8 @@ class CompanionViewModel(
             publish()
         }
         viewModelScope.launch {
-            runCatching { companionEngine.updateCachedArtifact(wId, scope, tool, updated) }
+            runCatchingCancellable { companionEngine.updateCachedArtifact(wId, scope, tool, updated) }
+                .logFailure("CompanionViewModel", "updateCachedArtifact checklist")
         }
     }
 
@@ -848,7 +868,8 @@ class CompanionViewModel(
         val markdown = CompanionArtifactFormatter.formatArtifactAsMarkdown(artifact)
         viewModelScope.launch {
             val anchor = resolveNoteAnchor(wId, state, candidateBlockId, artifact.summary)
-            runCatching { readerEngine.saveAnnotation(wId, anchor, "YELLOW", markdown) }
+            runCatchingCancellable { readerEngine.saveAnnotation(wId, anchor, "YELLOW", markdown) }
+                .logFailure("CompanionViewModel", "saveActiveArtifactAsNote")
                 .onSuccess { showToast("已存为本书笔记") }
                 .onFailure { showToast("存为笔记失败，请稍后重试") }
         }
@@ -859,7 +880,8 @@ class CompanionViewModel(
         val wId = state.workId ?: return
         viewModelScope.launch {
             val anchor = resolveNoteAnchor(wId, state, DEFAULT_NOTE_BLOCK, content)
-            runCatching { readerEngine.saveAnnotation(wId, anchor, "YELLOW", content.trim()) }
+            runCatchingCancellable { readerEngine.saveAnnotation(wId, anchor, "YELLOW", content.trim()) }
+                .logFailure("CompanionViewModel", "saveQaAnswerAsNote")
                 .onSuccess { showToast("已存为本书笔记") }
                 .onFailure { showToast("存为笔记失败，请稍后重试") }
         }
@@ -885,9 +907,13 @@ class CompanionViewModel(
     ): ReadingAnchor {
         state.selectionAnchor?.let { return it }
         val ordinal = state.currentChapterOrdinal
-        val resolved = runCatching { libraryVault.resolveAnchor(workId, ordinal, candidateBlockId) }.getOrNull()
+        val resolved = runCatchingCancellable { libraryVault.resolveAnchor(workId, ordinal, candidateBlockId) }
+            .logFailure("CompanionViewModel", "resolveAnchor candidateBlockId=${candidateBlockId.value}")
+            .getOrNull()
             ?: if (candidateBlockId != DEFAULT_NOTE_BLOCK) {
-                runCatching { libraryVault.resolveAnchor(workId, ordinal, DEFAULT_NOTE_BLOCK) }.getOrNull()
+                runCatchingCancellable { libraryVault.resolveAnchor(workId, ordinal, DEFAULT_NOTE_BLOCK) }
+                    .logFailure("CompanionViewModel", "resolveAnchor defaultBlock")
+                    .getOrNull()
             } else {
                 null
             }
@@ -918,14 +944,17 @@ class CompanionViewModel(
                 CompanionScopeChoice.CHAPTER -> state.currentChapterOrdinal
             }
 
-            val anchor = runCatching {
+            val anchor = runCatchingCancellable {
                 libraryVault.resolveAnchor(wId, preferredOrdinal, blockId)
             }.getOrElse {
-                val outline = runCatching { libraryVault.getWorkOutline(wId) }.getOrNull()
+                val outline = runCatchingCancellable { libraryVault.getWorkOutline(wId) }
+                    .logFailure("CompanionViewModel", "getWorkOutline for jumpToBlock")
+                    .getOrNull()
                 val candidates = outline?.bodyChapters?.map { it.ordinal }.orEmpty()
                 var resolved: ReadingAnchor? = null
                 for (ord in candidates) {
-                    val attempt = runCatching { libraryVault.resolveAnchor(wId, ord, blockId) }.getOrNull()
+                    val attempt = runCatchingCancellable { libraryVault.resolveAnchor(wId, ord, blockId) }
+                        .getOrNull()
                     if (attempt != null) {
                         resolved = attempt
                         break

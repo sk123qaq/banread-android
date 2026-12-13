@@ -1,6 +1,6 @@
 package app.banread.ai.internal
 
-import android.util.Log
+import app.banread.model.observability.BanReadLog
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -14,7 +14,7 @@ internal object AiLog {
 
     fun request(providerId: String, model: String, url: String, hasOpenCodeSession: Boolean) {
         val parsed = url.toHttpUrlOrNull()
-        Log.d(
+        BanReadLog.d(
             TAG,
             "request provider=$providerId model=$model host=${parsed?.host ?: "-"} " +
                 "path=${parsed?.encodedPath ?: "-"} opencodeSession=$hasOpenCodeSession",
@@ -23,7 +23,7 @@ internal object AiLog {
 
     fun failure(providerId: String, httpCode: Int?, url: String, type: String?, redactedBody: String) {
         val parsed: HttpUrl? = url.toHttpUrlOrNull()
-        Log.w(
+        BanReadLog.w(
             TAG,
             "failure provider=$providerId http=${httpCode ?: "-"} host=${parsed?.host ?: "-"} " +
                 "path=${parsed?.encodedPath ?: "-"} type=${type ?: "-"} body=${redactedBody.take(300)}",

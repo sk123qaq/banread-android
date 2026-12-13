@@ -13,6 +13,7 @@ import app.banread.model.ReaderEngine
 import app.banread.model.WorkId
 import app.banread.model.WorkSummary
 import app.banread.model.ImportedWork
+import app.banread.model.observability.BanReadLog
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
 import kotlinx.coroutines.CancellationException
@@ -355,7 +356,8 @@ class BookshelfViewModel(
                             onPurgeWorkState(work.workId)
                         } catch (ce: CancellationException) {
                             throw ce
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
+                            BanReadLog.w("BookshelfViewModel", "onPurgeWorkState failed workId=${work.workId.raw}", t)
                         }
                         evictProgressCache(work.workId)
                         overlay.value = overlay.value.copy(
@@ -509,7 +511,8 @@ class BookshelfViewModel(
                         success++
                     } catch (ce: CancellationException) {
                         throw ce
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        BanReadLog.w("BookshelfViewModel", "batch overrideProfile failed workId=${work.workId.raw}", t)
                     }
                 }
                 overlay.value = overlay.value.copy(
@@ -549,7 +552,8 @@ class BookshelfViewModel(
                                     onPurgeWorkState(id)
                                 } catch (ce: CancellationException) {
                                     throw ce
-                                } catch (_: Throwable) {
+                                } catch (t: Throwable) {
+                                    BanReadLog.w("BookshelfViewModel", "batch onPurgeWorkState failed workId=${id.raw}", t)
                                 }
                                 evictProgressCache(id)
                                 removed++

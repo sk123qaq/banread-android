@@ -23,6 +23,7 @@ import app.banread.model.ToolId
 import app.banread.model.WorkId
 import app.banread.model.WorkOutline
 import app.banread.model.WorkSummary
+import app.banread.model.observability.BanReadLog
 import app.banread.model.registry.ProfileRegistry
 import app.banread.model.registry.ReadProfile
 import kotlinx.coroutines.CancellationException
@@ -149,7 +150,8 @@ class BookDetailViewModel(
                     readerEngine.snapshotProgress(workId)
                 } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    BanReadLog.w("BookDetailViewModel", "snapshotProgress failed workId=${workId.raw}", t)
                     null
                 }
                 val totalChapters = outline.bodyChapters.size
@@ -158,7 +160,8 @@ class BookDetailViewModel(
                         pdfPageCountResolver(workId)
                     } catch (ce: CancellationException) {
                         throw ce
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        BanReadLog.w("BookDetailViewModel", "pdfPageCountResolver failed workId=${workId.raw}", t)
                         0
                     }
                 } else {
@@ -171,7 +174,8 @@ class BookDetailViewModel(
                     readerEngine.listNoteLogEntries(workId, includeDeleted = false)
                 } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    BanReadLog.w("BookDetailViewModel", "listNoteLogEntries failed workId=${workId.raw}", t)
                     emptyList()
                 }
                 val archive = companionEngine?.let { engine ->
@@ -179,7 +183,8 @@ class BookDetailViewModel(
                         engine.listArchiveItems(workId)
                     } catch (ce: CancellationException) {
                         throw ce
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        BanReadLog.w("BookDetailViewModel", "listArchiveItems failed workId=${workId.raw}", t)
                         emptyList()
                     }
                 }.orEmpty()
@@ -659,7 +664,8 @@ class BookDetailViewModel(
                             onPurgeWorkState(workId)
                         } catch (ce: CancellationException) {
                             throw ce
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
+                            BanReadLog.w("BookDetailViewModel", "onPurgeWorkState failed workId=${workId.raw}", t)
                         }
                         _uiState.value = _uiState.value.copy(bookDeleted = true)
                     },
