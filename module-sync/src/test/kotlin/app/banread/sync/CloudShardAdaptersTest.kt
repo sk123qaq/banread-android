@@ -4,6 +4,7 @@ import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.StateSyncPort
+import app.banread.sync.internal.SafeXmlPullParser
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -14,6 +15,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.net.URLDecoder
 import java.time.Clock
 import java.time.Instant
@@ -22,6 +26,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class CloudShardAdaptersTest {
 
     private lateinit var server: TestLoopbackHttpServer
@@ -312,6 +318,47 @@ class CloudShardAdaptersTest {
             assertTrue(s3Timeout.isFailure)
         } finally {
             probeServer.close()
+        }
+    }
+
+    @Test
+    fun `SafeXmlPullParser rejects DOCTYPE XXE and malformed XML payloads`() = runTest {
+        val xxeXml = """
+            <?xml version="1.0"?>
+            <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/progress/B0001/pixel.json</d:href></d:response></d:multistatus>
+        """.trimIndent()
+        val xxeResult = runCatching { SafeXmlPullParser.extractElementTexts(xxeXml, "href") }
+        assertTrue("DOCTYPE/XXE payload must be rejected", xxeResult.isFailure)
+
+        val malformedResult = runCatching {
+            SafeXmlPullParser.extractElementTexts("<ListBucketResult><Contents><Key>a</Contents>", "Key")
+        }
+        assertTrue("Malformed XML payload must be rejected", malformedResult.isFailure)
+
+        var responseXml = xxeXml
+        val xmlGuardServer = TestLoopbackHttpServer { req ->
+            when {
+                req.path.startsWith("/dav") -> TestHttpResponse(207, responseXml.toByteArray(Charsets.UTF_8))
+                req.path.startsWith("/bucket") -> TestHttpResponse(200, responseXml.toByteArray(Charsets.UTF_8))
+                else -> TestHttpResponse(404)
+            }
+        }
+        try {
+            val vault = InMemorySecretVaultAdapter().apply {
+                putSecret("dav_secret", "pass123")
+                putSecret("s3_secret", "secret123")
+            }
+            val dav = WebDavShardAdapter(WebDavConfig("${xmlGuardServer.baseUrl}/dav", "user"), vault, "dav_secret")
+            val s3 = S3R2ShardAdapter(S3R2Config(xmlGuardServer.baseUrl, "bucket", "auto", "AKIA123456"), vault, "s3_secret")
+            assertTrue(runCatching { dav.listShards("progress/B0001/") }.isFailure)
+            assertTrue(runCatching { s3.listShards("progress/B0001/") }.isFailure)
+
+            responseXml = "<ListBucketResult><Contents><Key>unclosed"
+            assertTrue(runCatching { dav.listShards("progress/B0001/") }.isFailure)
+            assertTrue(runCatching { s3.listShards("progress/B0001/") }.isFailure)
+        } finally {
+            xmlGuardServer.close()
         }
     }
 

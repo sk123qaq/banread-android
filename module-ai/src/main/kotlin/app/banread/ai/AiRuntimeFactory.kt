@@ -38,8 +38,8 @@ object AiRuntimeFactory {
         )
     }
 
-    fun createInMemory(
-        secretVault: SecretVaultPort = InMemorySecretVaultAdapter(),
+    fun create(
+        secretVault: SecretVaultPort,
         configDir: File? = null,
         providerAdapters: Map<ProviderKind, LlmProviderPort> = emptyMap(),
         customProviderAdapters: Map<String, LlmProviderPort> = emptyMap(),

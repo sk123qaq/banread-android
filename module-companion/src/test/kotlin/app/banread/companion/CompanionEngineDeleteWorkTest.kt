@@ -2,7 +2,7 @@ package app.banread.companion
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.companion.internal.CompanionDatabase
 import app.banread.companion.internal.CompanionResultEntity
 import app.banread.companion.internal.QaThreadEntity
@@ -44,7 +44,7 @@ class CompanionEngineDeleteWorkTest {
         val registry = ProfileRegistry.loadFromClasspath()
         vault = LibraryVaultFactory.create(context, filesRoot, registry, allowInMemory = true)
         db = CompanionDatabase.build(context, allowInMemory = true)
-        val ai = AiRuntimeFactory.createInMemory(configDir = File(filesRoot, "ai"))
+        val ai = AiRuntimeTestFactory.createInMemory(configDir = File(filesRoot, "ai"))
         engine = RoomCompanionEngine(
             libraryVault = vault,
             aiRuntime = ai,

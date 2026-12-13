@@ -5,7 +5,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.companion.internal.CompanionDatabase
 import app.banread.companion.internal.CompanionResultEntity
 import app.banread.companion.internal.QaThreadEntity
@@ -251,7 +251,7 @@ class CompanionDatabaseMigrationSafetyTest {
                 profileRegistry = profileRegistry,
                 allowInMemory = true,
             ),
-            aiRuntime = AiRuntimeFactory.createInMemory(configDir = tempFolder.newFolder("ai_meta")),
+            aiRuntime = AiRuntimeTestFactory.createInMemory(configDir = tempFolder.newFolder("ai_meta")),
             profileRegistry = profileRegistry,
             syncCoordinator = null,
             db = db,

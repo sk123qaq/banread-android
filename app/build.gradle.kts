@@ -132,6 +132,8 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
 
+    testImplementation(testFixtures(project(":module-ai")))
+    testImplementation(testFixtures(project(":module-sync")))
     testImplementation(libs.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)

@@ -25,6 +25,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
     }
+
+    testFixtures {
+        enable = true
+    }
 }
 
 dependencies {
@@ -35,7 +39,14 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     api(libs.okhttp)
 
+    testFixturesImplementation(project(":core-model"))
+    testFixturesImplementation(project(":module-library"))
+    testFixturesImplementation(project(":module-reader"))
+    testFixturesImplementation(testFixtures(project(":module-ai")))
+    testFixturesImplementation(libs.kotlinx.coroutines.core)
+
     testImplementation(project(":module-ai"))
+    testImplementation(testFixtures(project(":module-ai")))
     testImplementation(project(":module-companion"))
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)

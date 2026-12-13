@@ -6,7 +6,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.companion.internal.CompanionDatabase
 import app.banread.companion.internal.CompanionResultEntity
 import app.banread.companion.internal.PromptCatalog
@@ -116,7 +116,7 @@ class CompanionEngineContractTest {
     }
 
     private suspend fun createRuntimeAndConfigure(supportsVision: Boolean = true): app.banread.model.AiRuntime {
-        val ai = AiRuntimeFactory.createInMemory(
+        val ai = AiRuntimeTestFactory.createInMemory(
             configDir = tempFolder.newFolder("ai_meta_${System.nanoTime()}"),
             providerAdapters = mapOf(
                 ProviderKind.OPENAI_COMPAT to fakeLlm,
@@ -909,7 +909,7 @@ class CompanionEngineContractTest {
     fun `askScannedRegion routes to the configured default vision provider instead of the text companion`() = runTest {
         val bcbook = build20ChapterSpoilerBook(tempFolder.newFile("B0051.bcbook"), uid = "B0051")
         val imported = libraryVault.ingestStudyPack(bcbook.absolutePath).getOrThrow()
-        val ai = AiRuntimeFactory.createInMemory(
+        val ai = AiRuntimeTestFactory.createInMemory(
             configDir = tempFolder.newFolder("ai_meta_vision_routing"),
             providerAdapters = mapOf(ProviderKind.OPENAI_COMPAT to fakeLlm),
         )

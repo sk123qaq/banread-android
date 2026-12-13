@@ -66,8 +66,11 @@ import app.banread.app.ui.pdf.PdfReaderScreen
 import app.banread.app.ui.pdf.PdfReaderViewModel
 import app.banread.app.ui.reader.ReflowReaderScreen
 import app.banread.app.ui.reader.ReflowReaderViewModel
+import app.banread.app.ui.settings.AppearanceSettingsViewModel
+import app.banread.app.ui.settings.ByokSettingsViewModel
 import app.banread.app.ui.settings.SettingsScreen
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.ShareHubViewModel
+import app.banread.app.ui.settings.SyncSettingsViewModel
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ChapterOrdinal
@@ -541,35 +544,53 @@ private fun BanReadAppRoot(
             if (loadedDeps == null) {
                 BanReadWarmupPlaceholder()
             } else {
-                val settingsVm: SettingsViewModel = viewModel(
-                    key = "settings",
-                    factory = SettingsViewModel.factory(
-                        aiRuntime = container.aiRuntime,
-                        fontManager = container.fontManager,
-                        appPreferences = container.appPreferences,
+                val byokVm: ByokSettingsViewModel = viewModel(
+                    key = "settings_byok",
+                    factory = ByokSettingsViewModel.factory(aiRuntime = container.aiRuntime),
+                )
+                val syncVm: SyncSettingsViewModel = viewModel(
+                    key = "settings_sync",
+                    factory = SyncSettingsViewModel.factory(
                         syncCoordinator = container.syncCoordinator,
+                        libraryVault = loadedDeps.first,
+                    ),
+                )
+                val shareVm: ShareHubViewModel = viewModel(
+                    key = "settings_share",
+                    factory = ShareHubViewModel.factory(
                         shareCoordinator = container.shareCoordinator,
                         libraryVault = loadedDeps.first,
+                    ),
+                )
+                val appearanceVm: AppearanceSettingsViewModel = viewModel(
+                    key = "settings_appearance",
+                    factory = AppearanceSettingsViewModel.factory(
+                        appPreferences = container.appPreferences,
+                        fontManager = container.fontManager,
                         readerEngine = container.readerEngine,
                         companionEngine = container.companionEngine,
+                        libraryVault = loadedDeps.first,
+                        syncCoordinator = container.syncCoordinator,
                         filesRoot = container.filesRoot,
                     ),
                 )
-                val sharePayload = when (incomingIntent) {
-                    is IncomingAppIntent.PairDesktop -> incomingIntent.payload
-                    is IncomingAppIntent.ReceiveShare -> incomingIntent.payload
-                    else -> null
-                }
-                LaunchedEffect(sharePayload) {
-                    if (!sharePayload.isNullOrBlank()) {
-                        settingsVm.handleIncomingExternalUri(sharePayload)
-                        onConsumeIncomingIntent()
+                LaunchedEffect(incomingIntent) {
+                    when (incomingIntent) {
+                        is IncomingAppIntent.PairDesktop -> {
+                            syncVm.pairFromIncomingUri(incomingIntent.payload)
+                            onConsumeIncomingIntent()
+                        }
+                        is IncomingAppIntent.ReceiveShare -> {
+                            shareVm.openShareReceiveDialog(incomingIntent.payload)
+                            onConsumeIncomingIntent()
+                        }
+                        else -> Unit
                     }
                 }
                 LaunchedEffect(pendingShareWorkIds) {
                     if (pendingShareWorkIds.isNotEmpty()) {
                         val bulk = pendingShareWorkIds.size > 1
-                        settingsVm.openShareSendDialog(
+                        shareVm.openShareSendDialog(
                             channel = if (bulk) ShareChannel.OFFLINE_PACKAGE else ShareChannel.LAN_DIRECT,
                             preselectedWorkIds = pendingShareWorkIds,
                         )
@@ -577,7 +598,10 @@ private fun BanReadAppRoot(
                     }
                 }
                 SettingsScreen(
-                    viewModel = settingsVm,
+                    byokViewModel = byokVm,
+                    syncViewModel = syncVm,
+                    shareViewModel = shareVm,
+                    appearanceViewModel = appearanceVm,
                     onOpenBookshelf = { navigateTo(BanReadRoute.Bookshelf) },
                 )
             }

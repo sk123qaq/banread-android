@@ -1,12 +1,15 @@
 package app.banread.app
 
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.InMemoryAppPreferencesStore
+import app.banread.app.ui.settings.AppearanceSettingsViewModel
+import app.banread.app.ui.settings.ByokSettingsViewModel
 import app.banread.app.ui.settings.CloudSyncCategory
 import app.banread.app.ui.settings.CloudTestBannerState
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.ShareHubViewModel
 import app.banread.app.ui.settings.StorageCleanKind
+import app.banread.app.ui.settings.SyncSettingsViewModel
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.AuditedArtifact
@@ -31,6 +34,7 @@ import app.banread.sync.InMemoryStateSyncAdapter
 import app.banread.sync.ShareChannel
 import app.banread.sync.ShareManifest
 import app.banread.sync.SyncCoordinatorFactory
+import app.banread.sync.SyncCoordinatorTestFactory
 import app.banread.sync.SyncErrorCategory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -66,7 +70,7 @@ class W31SettingsSyncTransferTest {
     fun `device name, keepScreenOn, defaultAlignment, and font selection persist and propagate`() = runTest {
         val prefs = InMemoryAppPreferencesStore()
         val filesRoot = tempFolder.newFolder("w31_prefs_root")
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = FakeLibraryVault(),
             readerEngine = FakeReaderEngine(),
@@ -76,9 +80,7 @@ class W31SettingsSyncTransferTest {
             desktopBridge = InMemoryDesktopGatewayAdapter(),
             ioDispatcher = mainRule.dispatcher,
         )
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
+        val vm = AppearanceSettingsViewModel(
             appPreferences = prefs,
             syncCoordinator = syncCoord,
             filesRoot = filesRoot,
@@ -101,11 +103,9 @@ class W31SettingsSyncTransferTest {
 
     @Test
     fun `byok editor full-page switches persist default companion and vision roles`() = runTest {
-        val runtime = AiRuntimeFactory.createInMemory()
-        val vm = SettingsViewModel(
+        val runtime = AiRuntimeTestFactory.createInMemory()
+        val vm = ByokSettingsViewModel(
             aiRuntime = runtime,
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
             ioDispatcher = mainRule.dispatcher,
         )
 
@@ -148,9 +148,7 @@ class W31SettingsSyncTransferTest {
             l3Stats = CompanionCacheStats(pinnedCount = 2, pinnedBytes = 1024L, unpinnedBytes = 3072L)
             clearedUnpinnedCache = 3
         }
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
+        val vm = AppearanceSettingsViewModel(
             appPreferences = InMemoryAppPreferencesStore(),
             libraryVault = vault,
             companionEngine = companion,
@@ -207,7 +205,7 @@ class W31SettingsSyncTransferTest {
         val vault = FakeLibraryVault().apply {
             worksFlow.value = listOf(sampleWorkSummary("B0001", "分片对账书"))
         }
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = vault,
             readerEngine = FakeReaderEngine(),
@@ -218,13 +216,9 @@ class W31SettingsSyncTransferTest {
             stateSyncPort = probeAdapter,
             ioDispatcher = mainRule.dispatcher,
         )
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val vm = SyncSettingsViewModel(
             syncCoordinator = syncCoord,
             libraryVault = vault,
-            filesRoot = filesRoot,
             ioDispatcher = mainRule.dispatcher,
         )
         advanceUntilIdle()
@@ -283,7 +277,7 @@ class W31SettingsSyncTransferTest {
         val reader = FakeReaderEngine()
         val companion = FakeCompanionEngine(loadTestProfileRegistry())
         val secretVault = InMemorySecretVaultAdapter()
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = fakeVaultWithFile,
             readerEngine = reader,
@@ -304,15 +298,9 @@ class W31SettingsSyncTransferTest {
             syncCoordinator = syncCoord,
             ioDispatcher = mainRule.dispatcher,
         )
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
-            syncCoordinator = syncCoord,
+        val vm = ShareHubViewModel(
             shareCoordinator = shareCoord,
             libraryVault = fakeVaultWithFile,
-            readerEngine = reader,
-            filesRoot = filesRoot,
             ioDispatcher = mainRule.dispatcher,
         )
         advanceUntilIdle()
@@ -320,18 +308,18 @@ class W31SettingsSyncTransferTest {
         vm.openShareSendDialog()
         advanceUntilIdle()
         assertEquals(ShareChannel.LAN_DIRECT, vm.uiState.value.shareSend.channel)
-        assertNull(vm.uiState.value.syncStatus?.r2RelayConfig)
+        assertNull(vm.uiState.value.r2RelayConfig)
 
         vm.updateShareSendOptions {
             it.copy(r2RelayUrlInput = "https://relay.example.com", r2RelayTokenInput = "tok-r2")
         }
         vm.configureCustomR2Relay()
         advanceUntilIdle()
-        assertNotNull(vm.uiState.value.syncStatus?.r2RelayConfig)
+        assertNotNull(vm.uiState.value.r2RelayConfig)
 
         vm.clearCustomR2Relay()
         advanceUntilIdle()
-        assertNull(vm.uiState.value.syncStatus?.r2RelayConfig)
+        assertNull(vm.uiState.value.r2RelayConfig)
 
         vm.toggleSendIncludeBody()
         assertTrue(vm.uiState.value.shareSend.includeBody)
@@ -408,7 +396,7 @@ class W31SettingsSyncTransferTest {
             )
             bundlesByWorkId[workId.raw] = bcbookFile.readBytes()
         }
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = vault,
             readerEngine = reader,
@@ -418,14 +406,9 @@ class W31SettingsSyncTransferTest {
             desktopBridge = gw,
             ioDispatcher = mainRule.dispatcher,
         )
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val vm = SyncSettingsViewModel(
             syncCoordinator = syncCoord,
             libraryVault = vault,
-            readerEngine = reader,
-            filesRoot = filesRoot,
             ioDispatcher = mainRule.dispatcher,
         )
         vm.updatePairUriInput("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-desk")
@@ -495,7 +478,7 @@ class W31SettingsSyncTransferTest {
             ).toByteArray(),
         )
 
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = vault,
             readerEngine = reader,
@@ -507,14 +490,9 @@ class W31SettingsSyncTransferTest {
             ioDispatcher = mainRule.dispatcher,
         )
         syncCoord.updateDeviceName("主力手机")
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val vm = SyncSettingsViewModel(
             syncCoordinator = syncCoord,
             libraryVault = vault,
-            readerEngine = reader,
-            filesRoot = filesRoot,
             ioDispatcher = mainRule.dispatcher,
         )
         advanceUntilIdle()
@@ -624,14 +602,9 @@ class W31SettingsSyncTransferTest {
             deviceId = DeviceId("sender-phone"),
             ioDispatcher = mainRule.dispatcher,
         )
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
+        val vm = ShareHubViewModel(
             shareCoordinator = shareCoord,
             libraryVault = vault,
-            readerEngine = reader,
-            filesRoot = filesRoot,
             ioDispatcher = mainRule.dispatcher,
         )
         advanceUntilIdle()

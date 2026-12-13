@@ -7,7 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.SharedPrefsAppPreferencesStore
 import app.banread.app.di.BanReadAppContainer
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.AppearanceSettingsViewModel
 import app.banread.sync.SyncCoordinatorFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -95,9 +95,7 @@ class W33AppLifecycleTest {
         assertSame(base.dispatcher, client.dispatcher)
         val configFile = File(root, "sync-root/sync/sync_config.json")
         assertFalse(configFile.exists())
-        val vm = SettingsViewModel(
-            aiRuntime = app.banread.ai.AiRuntimeFactory.createInMemory(configDir = temp.newFolder("ai")),
-            fontManager = null,
+        val vm = AppearanceSettingsViewModel(
             appPreferences = prefs,
             syncCoordinator = sync,
             ioDispatcher = StandardTestDispatcher(testScheduler),

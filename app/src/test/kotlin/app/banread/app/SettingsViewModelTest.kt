@@ -1,9 +1,9 @@
 package app.banread.app
 
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.app.data.InMemoryAppPreferencesStore
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.ByokSettingsViewModel
 import app.banread.model.AppFailure
 import app.banread.model.AppFailureException
 import app.banread.model.DiscoveredModel
@@ -37,8 +37,8 @@ class SettingsViewModelTest {
 
     @Test
     fun `editor state redacts plaintext api keys and only exposes masked summaries`() = runTest {
-        val runtime = AiRuntimeFactory.createInMemory()
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
+        val runtime = AiRuntimeTestFactory.createInMemory()
+        val vm = ByokSettingsViewModel(runtime, ioDispatcher = mainRule.dispatcher)
         vm.openAddByokDialog()
 
         val plaintext = "sk-live-1234567890"
@@ -52,13 +52,13 @@ class SettingsViewModelTest {
 
     @Test
     fun `presets catalog exposes 9 grouped presets and live resolveModelsEndpoint preview`() = runTest {
-        val grouped = SettingsViewModel.presetsByGroup()
+        val grouped = ByokSettingsViewModel.presetsByGroup()
         assertEquals(4, grouped[ProviderPresetGroup.AGGREGATOR]?.size)
         assertEquals(5, grouped[ProviderPresetGroup.OFFICIAL_OR_LOCAL]?.size)
         assertEquals(9, ProviderPresetCatalog.presets.size)
 
-        val runtime = AiRuntimeFactory.createInMemory()
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
+        val runtime = AiRuntimeTestFactory.createInMemory()
+        val vm = ByokSettingsViewModel(runtime, ioDispatcher = mainRule.dispatcher)
 
         vm.openAddByokDialog()
         vm.applyPreset("gemini")
@@ -96,7 +96,7 @@ class SettingsViewModelTest {
         }
 
         val secretVault = InMemorySecretVaultAdapter()
-        val runtime = AiRuntimeFactory.createInMemory(
+        val runtime = AiRuntimeTestFactory.createInMemory(
             secretVault = secretVault,
             providerAdapters = mapOf(
                 ProviderKind.OPENAI_COMPAT to fakeOpenAiAdapter,
@@ -121,10 +121,10 @@ class SettingsViewModelTest {
             rawApiKey = "sk-secret-1234",
         )
 
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
+        val vm = ByokSettingsViewModel(runtime, ioDispatcher = mainRule.dispatcher)
         assertEquals(1, vm.uiState.value.providers.size)
 
-        val (badge, title) = SettingsViewModel.formatProviderCardTitle(vm.uiState.value.providers.first())
+        val (badge, title) = ByokSettingsViewModel.formatProviderCardTitle(vm.uiState.value.providers.first())
         assertEquals(null, badge)
         assertEquals("DeepSeek Reasoner", title)
 
@@ -170,8 +170,8 @@ class SettingsViewModelTest {
 
     @Test
     fun `BYOK editor rejects endpoint without http or https scheme in both fetchAvailableModels and saveByokEditor`() = runTest {
-        val runtime = AiRuntimeFactory.createInMemory()
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
+        val runtime = AiRuntimeTestFactory.createInMemory()
+        val vm = ByokSettingsViewModel(runtime, ioDispatcher = mainRule.dispatcher)
 
         vm.openAddByokDialog()
         vm.updateEditorEndpoint("api.deepseek.com/v1")
@@ -197,13 +197,13 @@ class SettingsViewModelTest {
                 return Result.success(emptyList())
             }
         }
-        val runtime = AiRuntimeFactory.createInMemory(
+        val runtime = AiRuntimeTestFactory.createInMemory(
             providerAdapters = mapOf(
                 ProviderKind.OPENAI_COMPAT to permissiveAdapter,
                 ProviderKind.OLLAMA to permissiveAdapter,
             ),
         )
-        val vm = SettingsViewModel(runtime, null, InMemoryAppPreferencesStore(), ioDispatcher = mainRule.dispatcher)
+        val vm = ByokSettingsViewModel(runtime, ioDispatcher = mainRule.dispatcher)
 
         vm.openAddByokDialog()
         vm.updateEditorApiKey("sk-test-key")

@@ -2,11 +2,10 @@ package app.banread.app
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import app.banread.ai.AiRuntimeFactory
 import app.banread.app.data.InMemoryAppPreferencesStore
+import app.banread.app.ui.settings.AppearanceSettingsViewModel
 import app.banread.app.ui.settings.FeedbackTone
 import app.banread.app.ui.settings.SYSTEM_FONT_OPTIONS
-import app.banread.app.ui.settings.SettingsViewModel
 import app.banread.reader.ReaderEngineFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -50,10 +49,9 @@ class W31FontSeamTest {
         )
         val prefs = InMemoryAppPreferencesStore()
         val reader = FakeReaderEngine()
-        val vm = SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = fontManager,
+        val vm = AppearanceSettingsViewModel(
             appPreferences = prefs,
+            fontManager = fontManager,
             readerEngine = reader,
             filesRoot = filesRoot,
             ioDispatcher = mainRule.dispatcher,

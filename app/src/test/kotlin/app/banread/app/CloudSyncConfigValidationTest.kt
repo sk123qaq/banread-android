@@ -1,15 +1,13 @@
 package app.banread.app
 
-import app.banread.ai.AiRuntimeFactory
 import app.banread.ai.InMemorySecretVaultAdapter
-import app.banread.app.data.InMemoryAppPreferencesStore
 import app.banread.app.ui.settings.CloudConfigFieldKeys
 import app.banread.app.ui.settings.CloudSyncCategory
-import app.banread.app.ui.settings.SettingsViewModel
+import app.banread.app.ui.settings.SyncSettingsViewModel
 import app.banread.model.DeviceId
 import app.banread.sync.CloudSyncBackend
 import app.banread.sync.InMemoryDesktopGatewayAdapter
-import app.banread.sync.SyncCoordinatorFactory
+import app.banread.sync.SyncCoordinatorTestFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -29,12 +27,12 @@ class CloudSyncConfigValidationTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private fun newVm(): SettingsViewModel {
+    private fun newVm(): SyncSettingsViewModel {
         val filesRoot = tempFolder.newFolder()
         val vault = FakeLibraryVault().apply {
             worksFlow.value = listOf(sampleWorkSummary("B2001", "云端校验"))
         }
-        val syncCoord = SyncCoordinatorFactory.createForTest(
+        val syncCoord = SyncCoordinatorTestFactory.createForTest(
             filesRoot = filesRoot,
             libraryVault = vault,
             readerEngine = FakeReaderEngine(),
@@ -44,13 +42,10 @@ class CloudSyncConfigValidationTest {
             desktopBridge = InMemoryDesktopGatewayAdapter(expectedToken = "tok-cloud"),
             ioDispatcher = mainRule.dispatcher,
         )
-        return SettingsViewModel(
-            aiRuntime = AiRuntimeFactory.createInMemory(),
-            fontManager = null,
-            appPreferences = InMemoryAppPreferencesStore(),
-            ioDispatcher = mainRule.dispatcher,
+        return SyncSettingsViewModel(
             syncCoordinator = syncCoord,
             libraryVault = vault,
+            ioDispatcher = mainRule.dispatcher,
         )
     }
 

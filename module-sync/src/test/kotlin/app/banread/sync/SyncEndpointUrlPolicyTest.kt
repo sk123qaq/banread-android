@@ -2,7 +2,7 @@ package app.banread.sync
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import app.banread.ai.AiRuntimeFactory
+import app.banread.ai.AiRuntimeTestFactory
 import app.banread.ai.InMemorySecretVaultAdapter
 import app.banread.companion.CompanionEngineFactory
 import app.banread.library.LibraryVaultFactory
@@ -185,7 +185,7 @@ class SyncEndpointUrlPolicyTest {
         val registry = ProfileRegistry.loadFromClasspath()
         val libVault = LibraryVaultFactory.create(context, root, registry, allowInMemory = true)
         val reader = ReaderEngineFactory.create(context, root, libVault, NoOpRenderer(), DeviceId("d1"), allowInMemory = true)
-        val ai = AiRuntimeFactory.createInMemory(configDir = File(root, "ai"))
+        val ai = AiRuntimeTestFactory.createInMemory(configDir = File(root, "ai"))
         val companion = CompanionEngineFactory.create(libVault, ai, registry, null, context, root, allowInMemoryDb = true)
         val share = SyncCoordinatorFactory.createShareCoordinator(context, root, libVault, reader, companion, vault, DeviceId("d1"))
         try {

@@ -104,11 +104,11 @@ class MultiDeviceSyncAndWorkManagerTest {
         val cloudSync = InMemoryStateSyncAdapter()
         val desktopGw = InMemoryDesktopGatewayAdapter(expectedToken = "tok-sync", isOnline = true)
 
-        val coordA = SyncCoordinatorFactory.createForTest(
+        val coordA = SyncCoordinatorTestFactory.createForTest(
             rootA, vaultA, readerA, null, InMemorySecretVaultAdapter(), DeviceId("phone-a"), desktopGw, cloudSync,
         ).also { it.pairDesktopViaQr("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-sync") }
 
-        val coordB = SyncCoordinatorFactory.createForTest(
+        val coordB = SyncCoordinatorTestFactory.createForTest(
             rootB, vaultB, readerB, null, InMemorySecretVaultAdapter(), DeviceId("phone-b"), desktopGw, cloudSync,
         ).also { it.pairDesktopViaQr("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-sync") }
 
@@ -209,7 +209,7 @@ class MultiDeviceSyncAndWorkManagerTest {
             }
         }
 
-        val coord = SyncCoordinatorFactory.createForTest(
+        val coord = SyncCoordinatorTestFactory.createForTest(
             root, vault, reader, null, InMemorySecretVaultAdapter(), DeviceId("offline-phone"), desktopGw, cloudDown,
         )
         coord.pairDesktopViaQr("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-wm")
@@ -259,7 +259,7 @@ class MultiDeviceSyncAndWorkManagerTest {
         val desktopGw = InMemoryDesktopGatewayAdapter(expectedToken = "tok-up", isOnline = true).apply {
             bundlesByWorkId["B0777"] = bcBookFile.readBytes()
         }
-        val coord = SyncCoordinatorFactory.createForTest(
+        val coord = SyncCoordinatorTestFactory.createForTest(
             root, vault, reader, null, InMemorySecretVaultAdapter(), DeviceId("upgrade-phone"), desktopGw,
         )
         coord.pairDesktopViaQr("bc-pair://v1?base=http://127.0.0.1:8780&token=tok-up")
