@@ -51,6 +51,41 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric Android SDKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.14.1-sdk-14-10818077-i7-15-12650502-i7
+
+      - name: Pre-fetch Robolectric Android SDKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_DIR="$HOME/.m2/repository/org/robolectric/android-all-instrumented"
+          BASE_URL="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented"
+          CURL_OPTS=(--fail --silent --show-error --location --retry 5 --retry-delay 5 --retry-all-errors)
+          for ver in 14-robolectric-10818077-i7 15-robolectric-12650502-i7; do
+            dir="$BASE_DIR/$ver"
+            prefix="android-all-instrumented-$ver"
+            mkdir -p "$dir"
+            if [[ -s "$dir/$prefix.jar" && -s "$dir/$prefix.jar.sha512" && -s "$dir/$prefix.pom" && -s "$dir/$prefix.pom.sha512" ]]; then
+              if printf '%s  %s\n' "$(tr -d '[:space:]' < "$dir/$prefix.jar.sha512")" "$dir/$prefix.jar" | sha512sum -c - >/dev/null 2>&1 \
+                && printf '%s  %s\n' "$(tr -d '[:space:]' < "$dir/$prefix.pom.sha512")" "$dir/$prefix.pom" | sha512sum -c - >/dev/null 2>&1; then
+                echo "Cached Robolectric SDK verified: $ver"
+                continue
+              fi
+            fi
+            for ext in jar jar.sha512 pom pom.sha512; do
+              target="$dir/$prefix.$ext"
+              tmp="$target.tmp"
+              rm -f "$tmp"
+              curl "${CURL_OPTS[@]}" -o "$tmp" "$BASE_URL/$ver/$prefix.$ext"
+              mv "$tmp" "$target"
+            done
+            printf '%s  %s\n' "$(tr -d '[:space:]' < "$dir/$prefix.jar.sha512")" "$dir/$prefix.jar" | sha512sum -c -
+            printf '%s  %s\n' "$(tr -d '[:space:]' < "$dir/$prefix.pom.sha512")" "$dir/$prefix.pom" | sha512sum -c -
+          done
+
       - name: Show toolchain
         run: |
           java -version
