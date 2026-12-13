@@ -26,7 +26,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -174,47 +173,11 @@ class LibraryVaultContractTest {
     }
 
     @Test
-    fun `cross-checks real bundler output from slice1-mobile-gateway when workspace is present`() = runTest {
-        val slice1Repo = File("/home/shike/orca/workspaces/book-corpus/slice1-mobile-gateway")
-        val venvPython = File(slice1Repo, ".venv/bin/python")
-        assumeTrue(slice1Repo.isDirectory && venvPython.isFile)
-
-        val corpusRoot = tempFolder.newFolder("synthetic_corpus")
-        File(corpusRoot, "books.toml").writeText("schema = 2\n")
-        val mdDir = File(corpusRoot, "books/B0001/md").apply { mkdirs() }
-        val imgDir = File(mdDir, "images").apply { mkdirs() }
-        File(imgDir, "plate.png").writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))
-
-        val ch00 = "---\nchapter_role: body\n---\n# 序章\n\n题记。\n"
-        val ch01 = "---\nchapter_role: body\n---\n# 前置页\n\n" + "这是合并后的正文内容，包含足够多的字数以满足前置页合并条件。".repeat(25) + "\n"
-        val ch02 = "---\nchapter_role: body\n---\n# 第一章\n\n朱元璋微时之事[^1]。\n"
-        val ch03 = "---\nchapter_role: notes\n---\n# 注释\n\n[^1]: 明史本纪记载。\n"
-        File(mdDir, "00_扉页.md").writeText(ch00)
-        File(mdDir, "01_前置页.md").writeText(ch01)
-        File(mdDir, "02_第一章.md").writeText(ch02)
-        File(mdDir, "03_注释.md").writeText(ch03)
-
-        val fakeSrcHash = "a".repeat(64)
-        File(corpusRoot, "books/B0001/book.json").writeText(
-            """{"uid":"B0001","title":"大明测试","author":"测试作者","subjects":["人文社科","历史"],"sources":[{"primary_src":true,"sha256":"$fakeSrcHash"}]}""",
-        )
-        File(mdDir, ".manifest.json").writeText("""{"canonical_version":1,"source_sha256":"$fakeSrcHash"}""")
-
-        val outBundle = tempFolder.newFile("B0001_from_py.bcbook")
-        val pyScript = """
-            import sys
-            from pathlib import Path
-            sys.path.insert(0, str(Path("${slice1Repo.absolutePath}/src")))
-            from bookcorpus.reading.library import Library
-            from bookcorpus.mobile_gateway.bundler import build_bcbook_bundle
-            lib = Library("${corpusRoot.absolutePath}")
-            build_bcbook_bundle(lib, "B0001", "${outBundle.absolutePath}", include_cache=False)
-        """.trimIndent()
-        val proc = ProcessBuilder(venvPython.absolutePath, "-c", pyScript)
-            .redirectErrorStream(true)
-            .start()
-        val output = proc.inputStream.bufferedReader().readText()
-        assertEquals("bundler.py failed: $output", 0, proc.waitFor())
+    fun `cross-checks real bundler output from golden bcbook fixture`() = runTest {
+        val outBundle = tempFolder.newFile("B0001_golden.bcbook")
+        javaClass.getResourceAsStream("/b0001_bundler_golden.bcbook")!!.use { input ->
+            outBundle.outputStream().use { output -> input.copyTo(output) }
+        }
 
         val imported = vault.ingestStudyPack(outBundle.absolutePath).getOrThrow()
         assertEquals(WorkId("B0001"), imported.workId)

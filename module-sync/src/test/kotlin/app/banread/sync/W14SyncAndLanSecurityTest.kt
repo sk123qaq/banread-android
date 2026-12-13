@@ -149,14 +149,14 @@ class W14SyncAndLanSecurityTest {
             }
         }
         try {
-            Thread.sleep(300L)
+            assertTrue("slow connection did not acquire permit in time", server.awaitAvailablePermits(0))
             val busy = get(server.port, "/share/v1/manifest", timeoutMs = 5_000)
             assertEquals(503, busy.first)
             assertTrue(busy.second.contains("too_many_connections"))
         } finally {
             runCatching { slow.close() }
         }
-        Thread.sleep(400L)
+        assertTrue("slow connection did not release permit in time", server.awaitAvailablePermits(1))
         assertEquals(200, get(server.port, "/share/v1/manifest").first)
     }
 

@@ -39,7 +39,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -230,12 +229,11 @@ class W22ReaderEngineAndBridgeTest {
 
     @Test
     fun `reader bridge arbitrates taps without delay and handles search plus bookmark skip`() = runTest {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val script = tempFolder.newFile("w22_bridge.js")
         script.writeText(bridgeHarness(bridgeFile.absolutePath))
-        val proc = ProcessBuilder("node", script.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), script.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()

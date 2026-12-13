@@ -190,13 +190,15 @@ class W14AiSecurityTest {
 
     @Test
     fun `delete snapshot restores within ttl and expires once ttl has passed`() = runTest {
-        val runtime = runtime(ttlMs = 80L)
+        var now = 1_000L
+        val runtime = runtime(ttlMs = 80L, clock = { now })
         runtime.saveProviderConfig(config(), "sk-plaintext")
         val snapshot = runtime.deleteProviderConfig("provider-1")!!
+        now += 40L
         assertTrue(runtime.restoreDeletedProvider(snapshot))
 
         val second = runtime.deleteProviderConfig("provider-1")!!
-        Thread.sleep(200L)
+        now += 81L
         assertFalse(runtime.restoreDeletedProvider(second))
     }
 

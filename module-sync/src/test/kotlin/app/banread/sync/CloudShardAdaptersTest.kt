@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -242,8 +243,9 @@ class CloudShardAdaptersTest {
         var nextDavCode = 207
         var nextS3Code = 200
         var delayMs = 0L
+        val shutdownLatch = CountDownLatch(1)
         val probeServer = TestLoopbackHttpServer { req ->
-            if (delayMs > 0L) Thread.sleep(delayMs)
+            if (delayMs > 0L) shutdownLatch.await(delayMs, TimeUnit.MILLISECONDS)
             when {
                 req.path.startsWith("/dav") -> {
                     val body = if (nextDavCode == 207) {
@@ -317,6 +319,7 @@ class CloudShardAdaptersTest {
             val s3Timeout = s3.probeConnection()
             assertTrue(s3Timeout.isFailure)
         } finally {
+            shutdownLatch.countDown()
             probeServer.close()
         }
     }

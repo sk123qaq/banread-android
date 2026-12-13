@@ -128,7 +128,7 @@ Driving habits:
 - A tap that lands while a sheet or list is animating may be swallowed; use
   `tap-stable` or wait on the row first.
 
-Full user paths for all ten mapped features are in `features/`. The canonical
+Full user paths for all eleven mapped features are in `features/`. The canonical
 happy path — import a fixture book, read it, prove the side effects:
 
 ```bash

@@ -1,7 +1,6 @@
 package app.banread.reader
 
 import org.junit.Assert.assertEquals
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -15,8 +14,7 @@ class ReaderPinNoteBridgeTest {
 
     @Test
     fun `renderPinNotes builds safe Markdown DOM, dynamic summary, and preserves open state on in-place update`() {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val scriptFile = tempFolder.newFile("verify_pin_note_markdown.js")
         scriptFile.writeText(
@@ -261,7 +259,7 @@ class ReaderPinNoteBridgeTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", scriptFile.absolutePath, bridgeFile.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), scriptFile.absolutePath, bridgeFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()
@@ -270,8 +268,7 @@ class ReaderPinNoteBridgeTest {
 
     @Test
     fun `renderPinNotes degrades gracefully on minimal mock DOM without createTextNode or replaceChild`() {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val scriptFile = tempFolder.newFile("verify_pin_note_minimal_dom.js")
         scriptFile.writeText(
@@ -380,7 +377,7 @@ class ReaderPinNoteBridgeTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", scriptFile.absolutePath, bridgeFile.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), scriptFile.absolutePath, bridgeFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         val output = proc.inputStream.bufferedReader().readText()
@@ -389,8 +386,7 @@ class ReaderPinNoteBridgeTest {
 
     @Test
     fun `renderPinNotes terminates cleanly on empty markers, empty quotes, and unclosed code fences`() {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val scriptFile = tempFolder.newFile("verify_pin_note_edge_markers.js")
         scriptFile.writeText(
@@ -517,7 +513,7 @@ class ReaderPinNoteBridgeTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", scriptFile.absolutePath, bridgeFile.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), scriptFile.absolutePath, bridgeFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         val finished = proc.waitFor(5, TimeUnit.SECONDS)
@@ -531,8 +527,7 @@ class ReaderPinNoteBridgeTest {
 
     @Test
     fun `renderPinNotes scopes annotations by chapter ordinal across load, relocate, multi-chapter docs, and clear`() {
-        val bridgeFile = File("src/main/assets/reader/reader_bridge.js")
-        assumeTrue("reader_bridge.js not found from CWD", bridgeFile.isFile)
+        val bridgeFile = NodeBridgeTestHelper.resolveReaderAsset("reader_bridge.js")
 
         val scriptFile = tempFolder.newFile("verify_pin_note_chapter_isolation.js")
         scriptFile.writeText(
@@ -730,7 +725,7 @@ class ReaderPinNoteBridgeTest {
             })().catch(err => { console.error(err); process.exit(1); });
             """.trimIndent(),
         )
-        val proc = ProcessBuilder("node", scriptFile.absolutePath, bridgeFile.absolutePath)
+        val proc = ProcessBuilder(NodeBridgeTestHelper.resolveNodeExecutable(), scriptFile.absolutePath, bridgeFile.absolutePath)
             .redirectErrorStream(true)
             .start()
         val finished = proc.waitFor(5, TimeUnit.SECONDS)
