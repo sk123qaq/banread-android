@@ -91,6 +91,7 @@ data class BanReadPalette(
     val cornerChip: Dp = 999.dp,
     val buttonHeight: Dp = 40.dp,
     val motion: BanReadMotion = BanReadMotion.FADE,
+    val floatingStyle: Boolean = false,
 ) {
     /**
      * Single selected-state vocabulary for tabs/chips/segmented controls.
@@ -98,12 +99,16 @@ data class BanReadPalette(
      * regardless of whether the control sits on `paper`, `surface`, or `surfaceSubtle`.
      */
     val selectedContainer: Color
-        get() = if (isEink) surfaceSubtle else lerp(surface, cinnabar, if (isDark) 0.18f else 0.11f)
+        get() = when {
+            isEink -> surfaceSubtle
+            floatingStyle -> surface
+            else -> lerp(surface, cinnabar, if (isDark) 0.18f else 0.11f)
+        }
     val selectedContent: Color
-        get() = if (isEink) {
-            ink
-        } else {
-            lerp(cinnabar, if (isDark) Color.White else Color.Black, if (isDark) 0.25f else 0.18f)
+        get() = when {
+            isEink -> ink
+            floatingStyle -> ink
+            else -> lerp(cinnabar, if (isDark) Color.White else Color.Black, if (isDark) 0.25f else 0.18f)
         }
 
     /**
@@ -235,16 +240,17 @@ object BanReadPalettes {
         isEink = false,
         animationDurationMs = 160,
         borderWidth = 1.dp,
-        cardElevation = 0.dp,
-        shapeXs = 2.dp,
-        shapeSm = 4.dp,
-        shapeMd = 8.dp,
-        shapeLg = 10.dp,
-        cornerCard = 8.dp,
-        cornerButton = 4.dp,
-        cornerChip = 6.dp,
-        buttonHeight = 36.dp,
+        cardElevation = 3.dp,
+        shapeXs = 6.dp,
+        shapeSm = 10.dp,
+        shapeMd = 16.dp,
+        shapeLg = 24.dp,
+        cornerCard = 18.dp,
+        cornerButton = 999.dp,
+        cornerChip = 999.dp,
+        buttonHeight = 40.dp,
         motion = BanReadMotion.FADE,
+        floatingStyle = true,
     )
 
     val MINERAL_LANDSCAPE = BanReadPalette(

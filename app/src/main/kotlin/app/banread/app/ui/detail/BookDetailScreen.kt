@@ -69,6 +69,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -80,12 +81,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.bookshelf.AdaptiveBookCover
 import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.BanReadSealDot
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.EditBookMetadataDialog
 import app.banread.app.ui.components.PerspectivePickerDialog
 import app.banread.app.ui.components.SingleLinePill
+import app.banread.app.ui.components.banReadFloatingShadow
 import app.banread.app.ui.components.formatProfileBadge
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.AnnotationTokens
@@ -643,11 +646,13 @@ private fun DetailTabBar(
         BookDetailTab.ANNOTATIONS to "批注与书签 ($annotationCount)",
         BookDetailTab.ARCHIVE to "伴读归档 ($archiveCount)",
     )
+    val useFloating = palette.floatingStyle
+    val tabShape = RoundedCornerShape(palette.cornerButton)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (useFloating) 8.dp else 6.dp),
     ) {
         tabs.forEach { (tab, label) ->
             val selected = tab == selectedTab
@@ -655,23 +660,40 @@ private fun DetailTabBar(
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 44.dp)
+                    .then(
+                        if (useFloating) {
+                            Modifier.banReadFloatingShadow(if (selected) 6.dp else 2.dp, tabShape, palette)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(tabShape)
                     .selectable(
                         selected = selected,
                         onClick = { onSelect(tab) },
                         role = Role.Tab,
                     ),
-                color = if (selected) palette.selectedContainer else palette.surface,
-                shape = RoundedCornerShape(palette.cornerButton),
-                border = BorderStroke(
-                    if (selected) 1.5.dp else palette.borderWidth,
-                    if (selected) palette.cinnabar else palette.line,
-                ),
+                color = if (useFloating) palette.surface else if (selected) palette.selectedContainer else palette.surface,
+                shape = tabShape,
+                border = if (useFloating) {
+                    null
+                } else {
+                    BorderStroke(
+                        if (selected) 1.5.dp else palette.borderWidth,
+                        if (selected) palette.cinnabar else palette.line,
+                    )
+                },
                 shadowElevation = 0.dp,
             ) {
-                Box(
-                    modifier = Modifier.padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (useFloating && selected) {
+                        BanReadSealDot(color = palette.cinnabar, size = 6.5.dp)
+                        Spacer(Modifier.width(5.dp))
+                    }
                     Text(
                         text = label,
                         color = if (selected) palette.selectedContent else palette.ink2,

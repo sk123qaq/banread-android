@@ -30,10 +30,10 @@ class W31QuickShareConvergenceTest {
 
         assertEquals("quick share bar must render 2 tiles", 2, Regex("QuickActionTile\\(").findAll(bar).count())
         assertEquals("both tiles must share the row equally", 2, Regex("Modifier\\.weight\\(1f\\)").findAll(bar).count())
-        assertTrue(bar.contains("label = \"扫码接收\""))
-        assertTrue(bar.contains("label = \"发送书籍 / 笔记\""))
-        listOf("扫码", "二维码", "链接", "离线包").forEach { legacy ->
-            assertFalse("legacy 4-tile label '$legacy' must be gone", bar.contains("label = \"$legacy\""))
+        assertTrue(bar.contains("label = \"接收\""))
+        assertTrue(bar.contains("label = \"发送\""))
+        listOf("扫码", "二维码", "链接", "离线包", "扫码接收", "发送书籍 / 笔记").forEach { legacy ->
+            assertFalse("legacy tile label '$legacy' must be gone", bar.contains("label = \"$legacy\""))
         }
 
         val tile = section(text(settingsScreen), "private fun QuickActionTile(", "private fun SettingsRowIconBox")
@@ -41,17 +41,20 @@ class W31QuickShareConvergenceTest {
     }
 
     @Test
-    fun `settings home routes receive and send entries straight to their transfer hub tabs`() {
+    fun `settings home routes receive and send entries straight to independent pages`() {
         val screen = text(settingsScreen)
         val receive = section(screen, "fun openReceiveHub()", "fun closeTransferHub()")
-        assertTrue(receive.contains("transferTab = TransferHubTab.RECEIVE"))
         assertTrue(receive.contains("viewModel.openShareReceiveDialog()"))
-        assertTrue(receive.contains("subPage = SettingsSubPage.TRANSFER_HUB"))
+        assertTrue(receive.contains("subPage = SettingsSubPage.RECEIVE"))
+        assertFalse("receive entry must not route to shared TransferHub", receive.contains("TRANSFER_HUB"))
 
         val send = section(screen, "fun openSendHub()", "fun openReceiveHub()")
-        assertTrue(send.contains("transferTab = TransferHubTab.SEND"))
         assertTrue(send.contains("viewModel.openShareSendDialog()"))
-        assertTrue(send.contains("subPage = SettingsSubPage.TRANSFER_HUB"))
+        assertTrue(send.contains("subPage = SettingsSubPage.SEND"))
+        assertFalse("send entry must not route to shared TransferHub", send.contains("TRANSFER_HUB"))
+
+        assertFalse("in-page TransferHubTab switcher must be removed", screen.contains("TransferHubTab"))
+        assertFalse("in-page TransferHubTab switcher must be removed", text(transferHubScreen).contains("TransferHubTab"))
 
         listOf("onOpenQrShare", "onOpenLinkShare", "onOpenOfflineShare").forEach { legacy ->
             assertFalse("legacy callback '$legacy' must be removed", screen.contains(legacy))
@@ -61,7 +64,7 @@ class W31QuickShareConvergenceTest {
     @Test
     fun `transfer hub lan button uses one unified label for qr and link`() {
         val hub = text(transferHubScreen)
-        assertTrue(hub.contains("开启局域网直传（二维码与链接）"))
+        assertTrue(hub.contains("生成二维码与链接"))
         assertFalse(hub.contains("开启局域网二维码直传"))
         assertFalse(hub.contains("生成局域网直传链接与二维码"))
     }

@@ -82,6 +82,13 @@ fun ReaderTocDrawer(
     chapterTitles: Map<ChapterOrdinal, String> = chapterTitlesOf(state.outline),
 ) {
     val palette = BanReadTheme.palette
+    val useFloating = palette.floatingStyle
+    val drawerShape = RoundedCornerShape(
+        topStart = palette.shapeLg,
+        topEnd = palette.shapeLg,
+        bottomStart = palette.shapeSm,
+        bottomEnd = palette.shapeSm,
+    )
     BackHandler(enabled = true) { onClose() }
     Surface(
         modifier = modifier
@@ -89,17 +96,12 @@ fun ReaderTocDrawer(
             .fillMaxHeight(0.72f)
             .navigationBarsPadding()
             .padding(horizontal = 6.dp),
-        color = palette.surface,
-        shape = RoundedCornerShape(
-            topStart = palette.shapeLg,
-            topEnd = palette.shapeLg,
-            bottomStart = palette.shapeSm,
-            bottomEnd = palette.shapeSm,
-        ),
-        border = BorderStroke(palette.borderWidth, palette.lineStrong),
+        color = if (useFloating) palette.paper else palette.surface,
+        shape = drawerShape,
+        border = if (useFloating) null else BorderStroke(palette.borderWidth, palette.lineStrong),
         shadowElevation = palette.sheetElevation,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -109,7 +111,7 @@ fun ReaderTocDrawer(
                     text = "目录与批注",
                     color = palette.ink,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 15.5.sp,
                 )
                 IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                     Icon(
@@ -122,7 +124,7 @@ fun ReaderTocDrawer(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ReaderTocTab.entries.forEach { tab ->
                     val active = state.tocTab == tab
@@ -132,20 +134,13 @@ fun ReaderTocDrawer(
                             ReaderTocTab.ANNOTATIONS -> "批注 ${state.annotations.size}"
                             ReaderTocTab.BOOKMARKS -> "书签 ${state.bookmarks.size}"
                         },
-                        containerColor = if (active) palette.cinnabar else palette.surfaceSubtle,
-                        contentColor = if (active) palette.onAccent else palette.ink,
+                        modifier = Modifier.weight(1f),
+                        containerColor = if (active) palette.selectedContainer else palette.surfaceSubtle,
+                        contentColor = if (active) palette.selectedContent else palette.ink,
                         borderColor = if (active) palette.cinnabar else palette.lineStrong,
+                        selected = active,
+                        fillWidth = true,
                         onClick = { onSelectTab(tab) },
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                if (state.tocTab == ReaderTocTab.ANNOTATIONS) {
-                    SingleLinePill(
-                        text = "导出 Markdown",
-                        containerColor = palette.surface,
-                        contentColor = palette.cinnabar,
-                        borderColor = palette.cinnabar,
-                        onClick = onExportMarkdown,
                     )
                 }
             }
@@ -157,18 +152,32 @@ fun ReaderTocDrawer(
                     state = state,
                     onJumpToChapter = onJumpToChapter,
                 )
-                ReaderTocTab.ANNOTATIONS -> AnnotationList(
-                    entries = state.annotations,
-                    emptyHint = "还没有批注，选中正文即可添加高亮或笔记。",
-                    chapterTitles = chapterTitles,
-                    bookmarkTab = false,
-                    onJump = onJumpToAnnotation,
-                    onEdit = onEditAnnotation,
-                    onDelete = onDeleteAnnotation,
-                )
+                ReaderTocTab.ANNOTATIONS -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        SingleLinePill(
+                            text = "导出 Markdown",
+                            containerColor = palette.surface,
+                            contentColor = palette.cinnabar,
+                            borderColor = palette.cinnabar,
+                            onClick = onExportMarkdown,
+                        )
+                    }
+                    AnnotationList(
+                        entries = state.annotations,
+                        emptyHint = "暂无批注",
+                        chapterTitles = chapterTitles,
+                        bookmarkTab = false,
+                        onJump = onJumpToAnnotation,
+                        onEdit = onEditAnnotation,
+                        onDelete = onDeleteAnnotation,
+                    )
+                }
                 ReaderTocTab.BOOKMARKS -> AnnotationList(
                     entries = state.bookmarks,
-                    emptyHint = "还没有书签，点顶栏书签图标即可标记当前页。",
+                    emptyHint = "暂无书签",
                     chapterTitles = chapterTitles,
                     bookmarkTab = true,
                     onJump = onJumpToAnnotation,

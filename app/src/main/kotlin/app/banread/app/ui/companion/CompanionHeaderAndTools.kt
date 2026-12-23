@@ -47,7 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.BanReadIcons
+import app.banread.app.ui.components.BanReadSealDot
 import app.banread.app.ui.components.SingleLinePill
+import app.banread.app.ui.components.banReadFloatingShadow
 import app.banread.app.ui.components.formatProfileBadge
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.BlockId
@@ -352,21 +354,36 @@ internal fun CompanionToolMatrix(
                     val selected = tool.toolId == activeToolId
                     val isReady = tool.toolId in greenToolIds
                     val isRunning = tool.toolId in runningToolIds
-                    val bgColor = if (selected) palette.selectedContainer else palette.surface
+                    val useFloating = palette.floatingStyle
+                    val tileShape = RoundedCornerShape(palette.cornerCard)
+                    val bgColor = when {
+                        useFloating -> palette.surface
+                        selected -> palette.selectedContainer
+                        else -> palette.surface
+                    }
                     val fgColor = if (selected) palette.selectedContent else palette.ink
-                    val borderColor = when {
-                        selected -> palette.cinnabar
-                        isReady -> palette.pine.copy(alpha = 0.45f)
-                        else -> palette.line
+                    val border = when {
+                        useFloating -> null
+                        selected -> BorderStroke(palette.borderWidth, palette.cinnabar)
+                        isReady -> BorderStroke(palette.borderWidth, palette.pine.copy(alpha = 0.45f))
+                        else -> BorderStroke(palette.borderWidth, palette.line)
                     }
                     Surface(
                         modifier = Modifier
                             .weight(1f)
                             .height(64.dp)
+                            .then(
+                                if (useFloating) {
+                                    Modifier.banReadFloatingShadow(if (selected) 6.dp else 2.dp, tileShape, palette)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clip(tileShape)
                             .clickable { onSelectTool(tool.toolId) },
                         color = bgColor,
-                        shape = RoundedCornerShape(palette.cornerCard),
-                        border = BorderStroke(palette.borderWidth, borderColor),
+                        shape = tileShape,
+                        border = border,
                         shadowElevation = 0.dp,
                     ) {
                         Box(
@@ -382,6 +399,12 @@ internal fun CompanionToolMatrix(
                                         .size(6.dp)
                                         .clip(CircleShape)
                                         .background(dotColor),
+                                )
+                            } else if (useFloating && selected) {
+                                BanReadSealDot(
+                                    color = palette.cinnabar,
+                                    size = 5.dp,
+                                    modifier = Modifier.align(Alignment.TopEnd),
                                 )
                             }
                             Column(

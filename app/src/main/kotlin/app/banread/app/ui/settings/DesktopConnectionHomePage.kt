@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.BanReadCenteredLazyColumn
 import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.BanReadSurfaceCard
+import app.banread.app.ui.components.BanReadTag
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.SingleLinePill
 import app.banread.app.ui.theme.BanReadTheme
@@ -154,19 +155,13 @@ internal fun DesktopConnectionHomePage(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = "在桌面端生成配对二维码",
-                                color = palette.ink,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "与手机处于同一局域网下运行以下命令后扫码或粘贴链接",
-                                color = palette.ink3,
-                                fontSize = 11.5.sp,
-                            )
-                        }
+                        Text(
+                            text = "桌面端配对命令",
+                            color = palette.ink,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
                         Surface(
                             modifier = Modifier
                                 .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
@@ -209,36 +204,43 @@ internal fun DesktopConnectionHomePage(
                 }
             }
 
+            item(key = "desktop_unlock_label") {
+                Text(
+                    text = "配对后解锁",
+                    color = palette.ink3,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                )
+            }
+
             item(key = "desktop_mode_comparison") {
-                BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
-                    Text(
-                        text = "独立阅读 vs 桌面协同说明",
-                        color = palette.ink,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "不连接桌面端亦可完整使用本地导入 EPUB/PDF/TXT、离线伴读缓存、BYOK AI 伴读问答与云端分片同步。",
-                        color = palette.ink2,
-                        fontSize = 12.sp,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "配对桌面网关后额外解锁：",
-                        color = palette.cinnabar,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "• 一键浏览桌面全库并无线拉取 .bcbook 与预计算伴读图谱\n• 拉取桌面端预生成的伴读档案、导图与书摘缓存，离线零消耗查阅\n• 增量推送待读列表并无损更新本地伴读缓存",
-                        color = palette.ink3,
-                        fontSize = 11.5.sp,
-                        lineHeight = 18.sp,
-                    )
+                BanReadSurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
+                    listOf(
+                        BanReadIcons.Bookshelf to "桌面书库浏览",
+                        BanReadIcons.Sparkles to "预计算伴读缓存",
+                        BanReadIcons.Upload to "待读列表推送",
+                    ).forEachIndexed { idx, (icon, label) ->
+                        if (idx > 0) {
+                            HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(icon, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(18.dp))
+                                Text(label, color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                            }
+                            BanReadTag(text = "待配对")
+                        }
+                    }
                 }
             }
         } else {
