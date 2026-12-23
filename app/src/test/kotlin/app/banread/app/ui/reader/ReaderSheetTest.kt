@@ -7,9 +7,9 @@ import org.junit.Test
 class ReaderSheetTest {
 
     @Test
-    fun `only the typography sheet claims forty percent of the reader height`() {
+    fun `sheet panel height fractions match reader layouts`() {
         assertEquals(0.46f, ReaderSheet.TYPOGRAPHY.panelHeightFraction())
-        assertEquals(0.44f, ReaderSheet.THEME.panelHeightFraction())
+        assertEquals(0.50f, ReaderSheet.THEME.panelHeightFraction())
         assertEquals(0.56f, ReaderSheet.MORE.panelHeightFraction())
         assertNull(ReaderSheet.NONE.panelHeightFraction())
         assertNull(ReaderSheet.TOC.panelHeightFraction())
