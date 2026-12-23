@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -86,7 +87,9 @@ import app.banread.app.ui.components.BanReadSurfaceCard
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
-import app.banread.app.ui.components.BanReadThemeDots
+import app.banread.app.ui.components.BanReadThemeGrid
+import app.banread.app.ui.components.BanReadTag
+import app.banread.app.ui.components.banReadFloatingShadow
 import app.banread.app.ui.components.banReadSwitchColors
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
@@ -113,7 +116,8 @@ private enum class SettingsSubPage {
     DESKTOP_PULL,
     DESKTOP_HEALTH,
     CLOUD_SYNC,
-    TRANSFER_HUB,
+    RECEIVE,
+    SEND,
     BOOK_PICKER,
 }
 
@@ -137,22 +141,19 @@ fun SettingsScreen(
     val mainListState = rememberLazyListState()
     val uiScope = rememberCoroutineScope()
     var subPage by rememberSaveable { mutableStateOf(SettingsSubPage.MAIN) }
-    var transferTab by rememberSaveable { mutableStateOf(TransferHubTab.SEND) }
     var catalogSearchOpen by remember { mutableStateOf(false) }
     var healthStartScan by remember { mutableStateOf(false) }
 
     val localWorkIds = syncState.localWorkIds
 
     fun openSendHub() {
-        transferTab = TransferHubTab.SEND
         viewModel.openShareSendDialog()
-        subPage = SettingsSubPage.TRANSFER_HUB
+        subPage = SettingsSubPage.SEND
     }
 
     fun openReceiveHub() {
-        transferTab = TransferHubTab.RECEIVE
         viewModel.openShareReceiveDialog()
-        subPage = SettingsSubPage.TRANSFER_HUB
+        subPage = SettingsSubPage.RECEIVE
     }
 
     fun closeTransferHub() {
@@ -186,19 +187,17 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(shareState.shareReceive.isOpen) {
-        if (shareState.shareReceive.isOpen && subPage != SettingsSubPage.TRANSFER_HUB) {
-            transferTab = TransferHubTab.RECEIVE
-            subPage = SettingsSubPage.TRANSFER_HUB
+        if (shareState.shareReceive.isOpen && subPage != SettingsSubPage.RECEIVE) {
+            subPage = SettingsSubPage.RECEIVE
         }
     }
 
     LaunchedEffect(shareState.shareSend.isOpen) {
         if (shareState.shareSend.isOpen &&
-            subPage != SettingsSubPage.TRANSFER_HUB &&
+            subPage != SettingsSubPage.SEND &&
             subPage != SettingsSubPage.BOOK_PICKER
         ) {
-            transferTab = TransferHubTab.SEND
-            subPage = SettingsSubPage.TRANSFER_HUB
+            subPage = SettingsSubPage.SEND
         }
     }
 
@@ -342,8 +341,10 @@ fun SettingsScreen(
 
     BackHandler(enabled = subPage != SettingsSubPage.MAIN) {
         when (subPage) {
-            SettingsSubPage.BOOK_PICKER -> subPage = SettingsSubPage.TRANSFER_HUB
-            SettingsSubPage.TRANSFER_HUB -> closeTransferHub()
+            SettingsSubPage.BOOK_PICKER -> subPage = SettingsSubPage.SEND
+            SettingsSubPage.RECEIVE,
+            SettingsSubPage.SEND,
+            -> closeTransferHub()
             SettingsSubPage.DESKTOP_CATALOG,
             SettingsSubPage.DESKTOP_PULL,
             SettingsSubPage.DESKTOP_HEALTH,
@@ -474,9 +475,15 @@ fun SettingsScreen(
                         onBack = { subPage = SettingsSubPage.MAIN },
                     )
                 }
-                SettingsSubPage.TRANSFER_HUB -> {
+                SettingsSubPage.RECEIVE -> {
                     BanReadTopBar(
-                        title = "传书与分享",
+                        title = "接收",
+                        onBack = { closeTransferHub() },
+                    )
+                }
+                SettingsSubPage.SEND -> {
+                    BanReadTopBar(
+                        title = "发送",
                         onBack = { closeTransferHub() },
                     )
                 }
@@ -486,7 +493,7 @@ fun SettingsScreen(
                     }
                     BanReadTopBar(
                         title = "选择分享书籍",
-                        onBack = { subPage = SettingsSubPage.TRANSFER_HUB },
+                        onBack = { subPage = SettingsSubPage.SEND },
                         actions = {
                             Text(
                                 text = "$selectedCount/${shareState.shareWorks.size}",
@@ -642,16 +649,25 @@ fun SettingsScreen(
                     onClearPendingQueue = syncViewModel::clearPendingSyncQueue,
                 )
             }
-            SettingsSubPage.TRANSFER_HUB -> {
-                TransferHubContent(
-                    activeTab = transferTab,
-                    onSelectTab = { nextTab ->
-                        transferTab = nextTab
-                        when (nextTab) {
-                            TransferHubTab.SEND -> shareViewModel.openShareSendDialog()
-                            TransferHubTab.RECEIVE -> shareViewModel.openShareReceiveDialog()
-                        }
+            SettingsSubPage.RECEIVE -> {
+                TransferReceivePage(
+                    state = shareState,
+                    contentPadding = innerPadding,
+                    onUpdateReceiveInput = shareViewModel::updateReceiveInput,
+                    onUpdateReceiveImportProgress = shareViewModel::updateReceiveImportProgress,
+                    onParseReceive = shareViewModel::parseIncomingShare,
+                    onConfirmImport = shareViewModel::confirmIncomingShareImport,
+                    onClearReceivePreview = {
+                        shareViewModel.dismissShareReceiveDialog()
+                        shareViewModel.openShareReceiveDialog()
                     },
+                    onNotify = { msg ->
+                        uiScope.launch { snackbarHostState.showSnackbar(msg) }
+                    },
+                )
+            }
+            SettingsSubPage.SEND -> {
+                TransferSendPage(
                     state = shareState,
                     contentPadding = innerPadding,
                     onOpenBookPicker = { subPage = SettingsSubPage.BOOK_PICKER },
@@ -663,14 +679,6 @@ fun SettingsScreen(
                     onConfigureR2Relay = shareViewModel::configureCustomR2Relay,
                     onClearR2Relay = shareViewModel::clearCustomR2Relay,
                     onSendViaR2Relay = shareViewModel::sendViaR2RelayNow,
-                    onUpdateReceiveInput = shareViewModel::updateReceiveInput,
-                    onUpdateReceiveImportProgress = shareViewModel::updateReceiveImportProgress,
-                    onParseReceive = shareViewModel::parseIncomingShare,
-                    onConfirmImport = shareViewModel::confirmIncomingShareImport,
-                    onClearReceivePreview = {
-                        shareViewModel.dismissShareReceiveDialog()
-                        shareViewModel.openShareReceiveDialog()
-                    },
                     onNotify = { msg ->
                         uiScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
@@ -687,7 +695,7 @@ fun SettingsScreen(
                     onSetBookMode = shareViewModel::setShareBookMode,
                     onConfirm = {
                         shareViewModel.confirmShareBookSelection()
-                        subPage = SettingsSubPage.TRANSFER_HUB
+                        subPage = SettingsSubPage.SEND
                     },
                 )
             }
@@ -749,7 +757,7 @@ private fun SettingsMainContent(
     } else {
         "$activeFontLabel · 已导入 ${appearanceState.customFonts.size}"
     }
-    val storageSummary = "${ByteSizeFormatter.formatCompact(appearanceState.storageStats.totalBytes)} · 伴读缓存 ${ByteSizeFormatter.formatCompact(appearanceState.storageStats.l3TotalBytes)}"
+    val storageSummary = ByteSizeFormatter.formatCompact(appearanceState.storageStats.totalBytes)
 
     BanReadCenteredLazyColumn(
         modifier = Modifier
@@ -761,23 +769,30 @@ private fun SettingsMainContent(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "quick_share_bar") {
-            BanReadSurfaceCard(padding = PaddingValues(10.dp)) {
+            val tileRow: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (palette.floatingStyle) 10.dp else 6.dp),
                 ) {
                     QuickActionTile(
-                        icon = BanReadIcons.QrScan,
-                        label = "扫码接收",
+                        icon = BanReadIcons.Download,
+                        label = "接收",
                         onClick = onOpenScanReceive,
                         modifier = Modifier.weight(1f),
                     )
                     QuickActionTile(
                         icon = BanReadIcons.Upload,
-                        label = "发送书籍 / 笔记",
+                        label = "发送",
                         onClick = onOpenSendShare,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+            if (palette.floatingStyle) {
+                tileRow()
+            } else {
+                BanReadSurfaceCard(padding = PaddingValues(10.dp)) {
+                    tileRow()
                 }
             }
         }
@@ -795,37 +810,35 @@ private fun SettingsMainContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsRowIconBox(icon = BanReadIcons.Smartphone)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = appearanceState.deviceName.ifBlank { appearanceState.deviceId.ifBlank { "我的伴读设备" } },
-                                color = palette.ink,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "本机名称 · 跨端进度提示显示此名",
-                                color = palette.ink3,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Text(
+                            text = appearanceState.deviceName.ifBlank { appearanceState.deviceId.ifBlank { "我的伴读设备" } },
+                            color = palette.ink,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        BanReadTag(text = "本机")
+                        IconButton(
+                            onClick = {
+                                deviceNameDraft = appearanceState.deviceName
+                                deviceDialogOpen = true
+                            },
+                            modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
+                        ) {
+                            Icon(
+                                imageVector = BanReadIcons.Edit,
+                                contentDescription = "编辑本机设备名称",
+                                tint = palette.cinnabar,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = {
-                            deviceNameDraft = appearanceState.deviceName
-                            deviceDialogOpen = true
-                        },
-                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
-                    ) {
-                        Icon(
-                            imageVector = BanReadIcons.Edit,
-                            contentDescription = "编辑本机设备名称",
-                            tint = palette.cinnabar,
-                            modifier = Modifier.size(18.dp),
-                        )
                     }
                 }
             }
@@ -838,66 +851,15 @@ private fun SettingsMainContent(
                     color = palette.ink2,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 2.dp),
+                    modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 8.dp),
                 )
-                ReaderTheme.entries.chunked(4).forEachIndexed { rowIndex, rowThemes ->
-                    if (rowIndex > 0) {
-                        HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        rowThemes.forEach { themeOption ->
-                            val pal = BanReadPalettes.forTheme(themeOption)
-                            val selected = appearanceState.theme == themeOption
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(palette.cornerButton))
-                                    .background(if (selected) palette.selectedContainer else Color.Transparent)
-                                    .border(
-                                        width = if (selected) 1.5.dp else 0.dp,
-                                        color = if (selected) palette.cinnabar else Color.Transparent,
-                                        shape = RoundedCornerShape(palette.cornerButton),
-                                    )
-                                    .selectable(selected = selected, role = Role.RadioButton) { onSelectTheme(themeOption) }
-                                    .padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(CircleShape)
-                                            .background(pal.paperReading)
-                                            .border(1.dp, pal.lineStrong, CircleShape),
-                                    )
-                                    Text(
-                                        text = pal.labelZh,
-                                        color = if (selected) palette.selectedContent else palette.ink2,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                                BanReadThemeDots(
-                                    paperReading = pal.paperReading,
-                                    paper = pal.paper,
-                                    ink = pal.ink,
-                                    cinnabar = pal.cinnabar,
-                                )
-                            }
-                        }
-                    }
-                }
+                BanReadThemeGrid(
+                    selectedTheme = appearanceState.theme,
+                    onSelectTheme = onSelectTheme,
+                    onCard = true,
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                )
+                Spacer(Modifier.height(10.dp))
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                 Row(
                     modifier = Modifier
@@ -1099,7 +1061,7 @@ private fun SettingsMainContent(
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
                             text = "尚未配置自定义模型",
@@ -1107,11 +1069,18 @@ private fun SettingsMainContent(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
                         )
-                        Text(
-                            text = "支持 DeepSeek、OpenRouter、OpenCode Zen、Gemini、Claude 与本地 Ollama，密钥由本机 Keystore 加密存储。",
-                            color = palette.ink3,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center,
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("DeepSeek", "OpenRouter", "Gemini", "Claude", "Ollama").forEach { vendor ->
+                                BanReadTag(text = vendor)
+                            }
+                        }
+                        BanReadTag(
+                            text = "Keystore 加密",
+                            contentColor = palette.pine,
+                            leadingIcon = BanReadIcons.Lock,
                         )
                         CompactActionButton(
                             label = "+ 添加模型",
@@ -1195,13 +1164,16 @@ private fun QuickActionTile(
     modifier: Modifier = Modifier,
 ) {
     val palette = BanReadTheme.palette
+    val useFloating = palette.floatingStyle
+    val shape = RoundedCornerShape(if (useFloating) 16.dp else 11.dp)
     Surface(
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .heightIn(min = if (useFloating) 66.dp else 48.dp)
+            .then(if (useFloating) Modifier.banReadFloatingShadow(4.dp, shape, palette) else Modifier)
+            .clip(shape)
             .clickable(onClick = onClick),
-        color = palette.surfaceSubtle,
-        shape = RoundedCornerShape(11.dp),
+        color = if (useFloating) palette.surface else palette.surfaceSubtle,
+        shape = shape,
         shadowElevation = 0.dp,
     ) {
         Column(
@@ -1210,19 +1182,19 @@ private fun QuickActionTile(
                 .heightIn(min = 48.dp)
                 .padding(vertical = 10.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = palette.ink,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
             Text(
                 text = label,
                 color = palette.ink,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
             )

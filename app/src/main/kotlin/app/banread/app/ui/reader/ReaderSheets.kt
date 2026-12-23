@@ -53,8 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.banread.app.ui.components.BanReadThemeGrid
 import app.banread.app.ui.components.SingleLinePill
-import app.banread.app.ui.components.BanReadThemeDots
 import app.banread.app.ui.components.banReadSwitchColors
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
@@ -79,7 +79,7 @@ fun TypographySheet(
     val typo = state.typography
     ReaderSheetFrame(
         title = "Aa 排版",
-        subtitle = "仅排版四项 · 拖动或步进，上方正文实时联动",
+        subtitle = null,
         onClose = onClose,
         modifier = modifier,
         scrollable = true,
@@ -177,76 +177,23 @@ fun ThemeSheet(
     val palette = BanReadTheme.palette
     ReaderSheetFrame(
         title = "主题",
-        subtitle = "8 套纸色 · 点选即换，正文与界面同步",
+        subtitle = null,
         onClose = onClose,
         modifier = modifier,
         dragToDismiss = onClose,
     ) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            themeOrder.forEach { option ->
-                val pal = BanReadPalettes.forTheme(option)
-                val selected = state.theme == option
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(palette.cornerButton))
-                        .selectable(selected = selected, role = Role.RadioButton) { onSelectTheme(option) },
-                    color = if (selected) palette.selectedContainer else palette.surfaceSubtle,
-                    shape = RoundedCornerShape(palette.cornerButton),
-                    border = BorderStroke(
-                        width = if (selected) 1.5.dp else 1.dp,
-                        color = if (selected) palette.cinnabar else palette.lineStrong,
-                    ),
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(15.dp)
-                                    .clip(CircleShape)
-                                    .background(pal.paperReading)
-                                    .border(1.dp, pal.ink, CircleShape),
-                            )
-                            Text(
-                                text = pal.labelZh,
-                                color = if (selected) palette.selectedContent else palette.ink,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        BanReadThemeDots(
-                            paperReading = pal.paperReading,
-                            paper = pal.paper,
-                            ink = pal.ink,
-                            cinnabar = pal.cinnabar,
-                        )
-                    }
-                }
-            }
-        }
+        BanReadThemeGrid(
+            selectedTheme = state.theme,
+            onSelectTheme = onSelectTheme,
+        )
 
         HorizontalDivider(thickness = 0.75.dp, color = palette.line)
 
         SwitchRow(
             title = "跟随系统深色",
-            subtitle = "系统切换到深色时自动改用深色主题",
+            subtitle = null,
             checked = state.followSystemDark,
             onCheckedChange = onToggleFollowSystemDark,
-        )
-
-        Text(
-            text = "亮度由系统控制；夜墨、群青夜读与纯黑承担夜间阅读，墨水屏强制关闭动画与阴影。",
-            color = palette.ink3,
-            fontSize = 11.5.sp,
-            lineHeight = 16.sp,
         )
     }
 }
@@ -268,7 +215,7 @@ fun MoreSheet(
     val eink = state.theme == ReaderTheme.EINK_HIGH_CONTRAST
     ReaderSheetFrame(
         title = "更多",
-        subtitle = "字体 · 阅读交互 · 翻页动画",
+        subtitle = null,
         onClose = onClose,
         modifier = modifier,
         dragToDismiss = onClose,
@@ -307,19 +254,19 @@ fun MoreSheet(
 
         SwitchRow(
             title = "中文标点挤压",
-            subtitle = "标点与字距更紧凑",
+            subtitle = null,
             checked = typo.squeezeChinesePunctuation,
             onCheckedChange = { onUpdateTypography(typo.copy(squeezeChinesePunctuation = it)) },
         )
         SwitchRow(
             title = "音量键翻页",
-            subtitle = "音量键作为上一页 / 下一页",
+            subtitle = null,
             checked = state.volumeKeyPageTurn,
             onCheckedChange = onToggleVolumeTurn,
         )
         SwitchRow(
             title = "阅读时屏幕常亮",
-            subtitle = "阅读界面保持唤醒，退出后自动恢复",
+            subtitle = null,
             checked = state.keepScreenOn,
             onCheckedChange = onToggleKeepScreenOn,
         )
@@ -331,11 +278,6 @@ fun MoreSheet(
                 containerColor = palette.cinnabar,
                 contentColor = palette.onAccent,
                 borderColor = palette.cinnabar,
-            )
-            Text(
-                text = "墨水屏主题下自动锁定无动画。",
-                color = palette.ink3,
-                fontSize = 11.5.sp,
             )
         } else {
             FlowRow(
@@ -361,7 +303,7 @@ fun MoreSheet(
 @Composable
 private fun ReaderSheetFrame(
     title: String,
-    subtitle: String,
+    subtitle: String?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
@@ -369,18 +311,19 @@ private fun ReaderSheetFrame(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = BanReadTheme.palette
+    val useFloating = palette.floatingStyle
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp),
-        color = palette.surface,
+        color = if (useFloating) palette.paper else palette.surface,
         shape = RoundedCornerShape(
             topStart = palette.shapeLg,
             topEnd = palette.shapeLg,
             bottomStart = palette.shapeMd,
             bottomEnd = palette.shapeMd,
         ),
-        border = BorderStroke(palette.borderWidth, palette.lineStrong),
+        border = if (useFloating) null else BorderStroke(palette.borderWidth, palette.lineStrong),
         shadowElevation = palette.sheetElevation,
     ) {
         Column(
@@ -435,13 +378,15 @@ private fun ReaderSheetFrame(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = subtitle,
-                        color = palette.ink3,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = palette.ink3,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 IconButton(onClick = onClose, modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)) {
                     Icon(
@@ -570,7 +515,7 @@ private fun StepButton(
 @Composable
 private fun SwitchRow(
     title: String,
-    subtitle: String,
+    subtitle: String?,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -583,13 +528,15 @@ private fun SwitchRow(
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .padding(vertical = 2.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = palette.ink, fontSize = 13.sp)
-            Text(subtitle, color = palette.ink3, fontSize = 11.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = palette.ink3, fontSize = 11.5.sp)
+            }
         }
         Switch(checked = checked, onCheckedChange = null, colors = banReadSwitchColors())
     }

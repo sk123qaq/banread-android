@@ -43,12 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,18 +52,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.BanReadSurfaceCard
+import app.banread.app.ui.components.BanReadTag
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.banReadCenteredContent
 import app.banread.app.ui.theme.BanReadTheme
+import app.banread.app.ui.theme.contrastOnColor
+import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.model.ByteSizeFormatter
 import app.banread.model.WorkSummary
 import app.banread.sync.ShareChannel
 import kotlinx.coroutines.launch
-
-internal enum class TransferHubTab(val label: String, val icon: ImageVector) {
-    SEND("发送", BanReadIcons.Upload),
-    RECEIVE("接收", BanReadIcons.Download),
-}
 
 internal data class MultiBookSummary(
     val selectedBooks: List<WorkSummary>,
@@ -111,10 +105,9 @@ internal fun MultiBookScanHint(summary: MultiBookSummary) {
     if (summary.selectedBooks.size <= 1) return
     val palette = BanReadTheme.palette
     Text(
-        text = "已选 ${summary.selectedBooks.size} 本：局域网二维码 / 链接每次仅传输主选一本书，批量打包请使用下方「离线资料包」",
+        text = "局域网每次仅传主选 1 本，批量请用离线包",
         color = palette.ink3,
         fontSize = 11.5.sp,
-        modifier = Modifier.padding(horizontal = 4.dp),
     )
 }
 
@@ -153,20 +146,9 @@ internal fun summarizeSelection(
 }
 
 @Composable
-internal fun TransferHubContent(
-    activeTab: TransferHubTab,
-    onSelectTab: (TransferHubTab) -> Unit,
+internal fun TransferReceivePage(
     state: ShareHubUiState,
     contentPadding: PaddingValues,
-    onOpenBookPicker: () -> Unit,
-    onUpdateSendOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
-    onToggleSendIncludeBody: () -> Unit,
-    onStartLan: () -> Unit,
-    onStopLan: () -> Unit,
-    onExportOffline: () -> Unit,
-    onConfigureR2Relay: () -> Unit,
-    onClearR2Relay: () -> Unit,
-    onSendViaR2Relay: () -> Unit,
     onUpdateReceiveInput: (String?, String?) -> Unit,
     onUpdateReceiveImportProgress: (Boolean) -> Unit,
     onParseReceive: (String?) -> Unit,
@@ -176,16 +158,10 @@ internal fun TransferHubContent(
 ) {
     val palette = BanReadTheme.palette
     val context = LocalContext.current
-    val sendState = state.shareSend
     val receiveState = state.shareReceive
-    val summary = remember(state.shareWorks, sendState.bookSelections, sendState.bookManifests, sendState.selectedWorkId, sendState.previewManifest) {
-        summarizeSelection(state.shareWorks, sendState)
-    }
-
     var torchEnabled by remember { mutableStateOf(false) }
     var scannerExpanded by remember { mutableStateOf(false) }
     var showManualPaste by remember { mutableStateOf(false) }
-    var showAdvancedR2 by remember { mutableStateOf(state.r2RelayConfig != null) }
     val appScope = rememberCoroutineScope()
 
     val albumQrLauncher = rememberLauncherForActivityResult(
@@ -211,371 +187,470 @@ internal fun TransferHubContent(
         }
     }
 
-    Column(
+    if (scannerExpanded) {
+        BackHandler { scannerExpanded = false }
+    }
+    if (showManualPaste) {
+        BackHandler { showManualPaste = false }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(palette.paper)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TransferHubTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            scannerExpanded = false
-                            showManualPaste = false
-                            onSelectTab(tab)
-                        }
-                        .semantics {
-                            this.role = Role.Tab
-                            this.selected = selected
-                        },
-                    color = if (selected) palette.selectedContainer else Color.Transparent,
-                    shape = RoundedCornerShape(palette.cornerButton),
-                    border = if (selected) BorderStroke(palette.borderWidth, palette.cinnabar) else null,
-                    shadowElevation = if (selected) palette.hudElevation.coerceAtMost(1.dp) else 0.dp,
-                ) {
+        if (scannerExpanded) {
+            QrCameraScannerStage(
+                paused = receiveState.preview != null || receiveState.isParsing || showManualPaste,
+                torchEnabled = torchEnabled,
+                onToggleTorch = { torchEnabled = !torchEnabled },
+                onPickAlbumQr = { albumQrLauncher.launch("image/*") },
+                onPickOfflinePackage = {
+                    offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                },
+                onOpenManualPaste = {
+                    scannerExpanded = false
+                    showManualPaste = true
+                },
+                onQrDetected = { raw ->
+                    scannerExpanded = false
+                    onParseReceive(raw)
+                },
+            )
+            Surface(
+                color = Color.Black.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(14.dp)
+                    .clickable { scannerExpanded = false },
+            ) {
+                Text(
+                    text = "收起相机",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .banReadCenteredContent()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                BanReadSurfaceCard(padding = PaddingValues(18.dp)) {
+                    Text(
+                        text = "接收书籍与伴读资料",
+                        color = palette.ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    CompactActionButton(
+                        label = "扫描分享二维码",
+                        primary = true,
+                        onClick = { scannerExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
                     Row(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CompactActionButton(
+                            label = "输入链接 / 配对码",
+                            onClick = { showManualPaste = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                        CompactActionButton(
+                            label = "选离线资料包",
+                            onClick = {
+                                offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    CompactActionButton(
+                        label = "从相册图片识别二维码",
+                        onClick = { albumQrLauncher.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Text(
+                    text = "支持格式",
+                    color = palette.ink3,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+                BanReadSurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = null,
-                            tint = if (selected) palette.cinnabar else palette.ink3,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(BanReadIcons.QrCode, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(18.dp))
+                            Text("局域网直传", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                        BanReadTag(text = "二维码 · 配对码")
+                    }
+                    HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(BanReadIcons.PackageBox, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(18.dp))
+                            Text("离线资料包", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BanReadTag(text = ".bcnote")
+                            BanReadTag(text = ".bcshare")
+                        }
+                    }
+                }
+
+                Text(
+                    text = "最近记录",
+                    color = palette.ink3,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+                BanReadSurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        text = state.lastShareLog?.takeIf { it.isNotBlank() } ?: "暂无记录",
+                        color = if (state.lastShareLog.isNullOrBlank()) palette.ink3 else palette.ink2,
+                        fontSize = 12.5.sp,
+                    )
+                }
+
+                if (receiveState.errorMessage != null && receiveState.preview == null && !showManualPaste) {
+                    Surface(
+                        color = palette.danger.copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(palette.borderWidth, palette.danger),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(
-                            text = tab.label,
-                            color = if (selected) palette.cinnabar else palette.ink3,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
+                            text = receiveState.errorMessage,
+                            color = palette.danger,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                         )
                     }
                 }
             }
         }
-        HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
 
-        if (activeTab == TransferHubTab.RECEIVE) {
-            if (scannerExpanded) {
-                BackHandler { scannerExpanded = false }
-            }
-            if (showManualPaste) {
-                BackHandler { showManualPaste = false }
-            }
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (scannerExpanded) {
-                    QrCameraScannerStage(
-                        paused = receiveState.preview != null || receiveState.isParsing || showManualPaste,
-                        torchEnabled = torchEnabled,
-                        onToggleTorch = { torchEnabled = !torchEnabled },
-                        onPickAlbumQr = { albumQrLauncher.launch("image/*") },
-                        onPickOfflinePackage = {
-                            offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
-                        },
-                        onOpenManualPaste = {
-                            scannerExpanded = false
-                            showManualPaste = true
-                        },
-                        onQrDetected = { raw ->
-                            scannerExpanded = false
-                            onParseReceive(raw)
-                        },
-                    )
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(14.dp)
-                            .clickable { scannerExpanded = false },
-                    ) {
-                        Text(
-                            text = "收起相机",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .banReadCenteredContent()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
-                            Text(
-                                text = "接收伴读资料与书籍",
-                                color = palette.ink,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "若本机已有同源原书，将自动跳过整书下载，仅无损合并批注、导图、问答与阅读进度。",
-                                color = palette.ink3,
-                                fontSize = 12.sp,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            CompactActionButton(
-                                label = "扫描分享二维码",
-                                primary = true,
-                                onClick = { scannerExpanded = true },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                CompactActionButton(
-                                    label = "输入链接 / 配对码",
-                                    onClick = { showManualPaste = true },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                CompactActionButton(
-                                    label = "选离线资料包",
-                                    onClick = {
-                                        offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            CompactActionButton(
-                                label = "从相册图片识别二维码",
-                                onClick = { albumQrLauncher.launch("image/*") },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-
-                        if (!state.lastShareLog.isNullOrBlank()) {
-                            BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
-                                Text(
-                                    text = state.lastShareLog,
-                                    color = palette.ink2,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-
-                        if (receiveState.errorMessage != null && receiveState.preview == null && !showManualPaste) {
-                            Surface(
-                                color = palette.danger.copy(alpha = 0.1f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(palette.borderWidth, palette.danger),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = receiveState.errorMessage,
-                                    color = palette.danger,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (showManualPaste) {
-                    ManualReceiveOverlay(
-                        state = receiveState,
-                        onUpdateInput = onUpdateReceiveInput,
-                        onPickFile = {
-                            showManualPaste = false
-                            offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
-                        },
-                        onParse = {
-                            showManualPaste = false
-                            onParseReceive(null)
-                        },
-                        onClose = { showManualPaste = false },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .widthIn(max = 640.dp)
-                            .fillMaxWidth(),
-                    )
-                }
-
-                receiveState.preview?.let { preview ->
-                    ScanImportConfirmCard(
-                        preview = preview,
-                        importProgress = receiveState.importProgress,
-                        isImporting = receiveState.isImporting,
-                        onToggleImportProgress = onUpdateReceiveImportProgress,
-                        onConfirm = onConfirmImport,
-                        onDismiss = onClearReceivePreview,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .widthIn(max = 640.dp)
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                    )
-                }
-            }
-        } else {
-            val r2Config = state.r2RelayConfig
-            Column(
+        if (showManualPaste) {
+            ManualReceiveOverlay(
+                state = receiveState,
+                onUpdateInput = onUpdateReceiveInput,
+                onPickFile = {
+                    showManualPaste = false
+                    offlinePkgLauncher.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+                },
+                onParse = {
+                    showManualPaste = false
+                    onParseReceive(null)
+                },
+                onClose = { showManualPaste = false },
                 modifier = Modifier
-                    .weight(1f)
-                    .banReadCenteredContent()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 640.dp)
+                    .fillMaxWidth(),
+            )
+        }
+
+        receiveState.preview?.let { preview ->
+            ScanImportConfirmCard(
+                preview = preview,
+                importProgress = receiveState.importProgress,
+                isImporting = receiveState.isImporting,
+                onToggleImportProgress = onUpdateReceiveImportProgress,
+                onConfirm = onConfirmImport,
+                onDismiss = onClearReceivePreview,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 640.dp)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TransferSendPage(
+    state: ShareHubUiState,
+    contentPadding: PaddingValues,
+    onOpenBookPicker: () -> Unit,
+    onUpdateSendOptions: ((ShareSendDialogState) -> ShareSendDialogState) -> Unit,
+    onToggleSendIncludeBody: () -> Unit,
+    onStartLan: () -> Unit,
+    onStopLan: () -> Unit,
+    onExportOffline: () -> Unit,
+    onConfigureR2Relay: () -> Unit,
+    onClearR2Relay: () -> Unit,
+    onSendViaR2Relay: () -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val context = LocalContext.current
+    val sendState = state.shareSend
+    val summary = remember(
+        state.shareWorks,
+        sendState.bookSelections,
+        sendState.bookManifests,
+        sendState.selectedWorkId,
+        sendState.previewManifest,
+    ) {
+        summarizeSelection(state.shareWorks, sendState)
+    }
+    val r2Config = state.r2RelayConfig
+    var showAdvancedR2 by remember { mutableStateOf(r2Config != null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .banReadCenteredContent()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "待发送",
+            color = palette.ink3,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        BanReadSurfaceCard(padding = PaddingValues(14.dp)) {
+            val count = summary.selectedBooks.size
+            val primaryBook = summary.selectedBooks.firstOrNull()
+            val headline = when {
+                count == 0 -> "未选择书籍"
+                count == 1 -> "《${primaryBook?.title.orEmpty()}》"
+                else -> "已选 $count 本书"
+            }
+            val meta = buildString {
+                if (count > 0) append("已选 $count 本")
+                if (summary.fullBookCount > 0) append(" · 含整书") else if (count > 0) append(" · 仅资料")
+                summary.sizeText?.let { append(" · 约 $it") }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                BookSummarySelectorCard(
-                    summary = summary,
-                    onClick = onOpenBookPicker,
-                )
-
-                BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
+                val badgeBg = primaryBook?.clothColor?.let { parseHexColorOrFallback(it) } ?: palette.ink
+                Box(
+                    modifier = Modifier
+                        .size(width = 38.dp, height = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(badgeBg),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        text = "发送内容范围",
-                        color = palette.ink,
+                        text = primaryBook?.title?.take(1)?.ifBlank { "书" } ?: "书",
+                        color = contrastOnColor(badgeBg),
+                        fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
+                        fontSize = 15.sp,
                     )
-                    Spacer(Modifier.height(4.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "统一筛选下方全部渠道实际打包与传输的数据内容",
-                        color = palette.ink3,
-                        fontSize = 11.5.sp,
+                        text = headline,
+                        color = palette.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    ContentScopeChips(
-                        sendState = sendState,
-                        onToggleIncludeBody = onToggleSendIncludeBody,
-                        onUpdateOptions = onUpdateSendOptions,
-                    )
-                }
-
-                LanDirectShareCard(
-                    sendState = sendState,
-                    summary = summary,
-                    lanStartLabel = "开启局域网直传（二维码与链接）",
-                    onStartLan = onStartLan,
-                    onStopLan = onStopLan,
-                    onCopy = { url -> copyShareText(context, url, onNotify) },
-                    onSystemShare = { url -> shareTextViaSystem(context, url) },
-                )
-
-                OfflinePackageShareCard(
-                    sendState = sendState,
-                    summary = summary,
-                    onOpenBookPicker = onOpenBookPicker,
-                    onExportOffline = onExportOffline,
-                )
-
-                if (r2Config != null) {
-                    R2RelayShareCard(
-                        relayBaseUrl = r2Config.relayBaseUrl,
-                        sendState = sendState,
-                        hasSelection = summary.selectedBooks.isNotEmpty(),
-                        onSendR2 = onSendViaR2Relay,
-                        onCopy = { url -> copyShareText(context, url, onNotify) },
-                        onSystemShare = { url -> shareTextViaSystem(context, url) },
-                    )
-                }
-
-                BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showAdvancedR2 = !showAdvancedR2 },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "高级：自定义 R2 / Worker 24h 临时链接中转",
-                                color = palette.ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (r2Config != null) "已启用第三渠道 · ${r2Config.relayBaseUrl}" else "可选：填入自建 Cloudflare Worker 地址后解锁第三发送渠道",
-                                color = palette.ink3,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            imageVector = if (showAdvancedR2) BanReadIcons.ChevronUp else BanReadIcons.ChevronDown,
-                            contentDescription = if (showAdvancedR2) "收起" else "展开",
-                            tint = palette.ink3,
-                            modifier = Modifier.size(16.dp),
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            color = palette.ink3,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (showAdvancedR2) {
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = sendState.r2RelayUrlInput,
-                            onValueChange = { v -> onUpdateSendOptions { it.copy(r2RelayUrlInput = v) } },
-                            label = { Text("自定义 R2 / Worker 中转地址") },
-                            placeholder = { Text("https://relay.example.com") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = sendState.r2RelayTokenInput,
-                            onValueChange = { v -> onUpdateSendOptions { it.copy(r2RelayTokenInput = v) } },
-                            label = { Text("上传认证令牌（可选）") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            CompactActionButton(
-                                label = "保存中转地址",
-                                primary = true,
-                                onClick = onConfigureR2Relay,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (r2Config != null) {
-                                CompactActionButton(
-                                    label = "移除中转",
-                                    onClick = onClearR2Relay,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
                 }
+                CompactActionButton(label = "更换", onClick = onOpenBookPicker)
+            }
 
-                sendState.errorMessage?.let { err ->
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = "包含内容",
+                color = palette.ink3,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            ContentScopeChips(
+                sendState = sendState,
+                onToggleIncludeBody = onToggleSendIncludeBody,
+                onUpdateOptions = onUpdateSendOptions,
+            )
+        }
+
+        Text(
+            text = "发送方式",
+            color = palette.ink3,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
+        )
+        BanReadSurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
+            LanDirectShareSection(
+                sendState = sendState,
+                summary = summary,
+                lanStartLabel = "生成二维码与链接",
+                onStartLan = onStartLan,
+                onStopLan = onStopLan,
+                onCopy = { url -> copyShareText(context, url, onNotify) },
+                onSystemShare = { url -> shareTextViaSystem(context, url) },
+            )
+            HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+            OfflinePackageShareSection(
+                sendState = sendState,
+                summary = summary,
+                onExportOffline = onExportOffline,
+            )
+        }
+
+        if (r2Config != null) {
+            R2RelayShareCard(
+                relayBaseUrl = r2Config.relayBaseUrl,
+                sendState = sendState,
+                hasSelection = summary.selectedBooks.isNotEmpty(),
+                onSendR2 = onSendViaR2Relay,
+                onCopy = { url -> copyShareText(context, url, onNotify) },
+                onSystemShare = { url -> shareTextViaSystem(context, url) },
+            )
+        }
+
+        Text(
+            text = "高级",
+            color = palette.ink3,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
+        )
+        BanReadSurfaceCard(padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvancedR2 = !showAdvancedR2 },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(BanReadIcons.CloudSync, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(18.dp))
                     Text(
-                        text = err,
-                        color = palette.danger,
-                        fontSize = 12.sp,
+                        text = "自定义中转服务",
+                        color = palette.ink,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium,
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (r2Config != null) "已配置" else "未配置",
+                        color = palette.ink3,
+                        fontSize = 12.sp,
+                    )
+                    Icon(
+                        imageVector = if (showAdvancedR2) BanReadIcons.ChevronUp else BanReadIcons.ChevronRight,
+                        contentDescription = if (showAdvancedR2) "收起" else "展开",
+                        tint = palette.ink3,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
+            if (showAdvancedR2) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = sendState.r2RelayUrlInput,
+                    onValueChange = { v -> onUpdateSendOptions { it.copy(r2RelayUrlInput = v) } },
+                    label = { Text("自定义 R2 / Worker 中转地址") },
+                    placeholder = { Text("https://relay.example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = sendState.r2RelayTokenInput,
+                    onValueChange = { v -> onUpdateSendOptions { it.copy(r2RelayTokenInput = v) } },
+                    label = { Text("上传认证令牌（可选）") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactActionButton(
+                        label = "保存中转地址",
+                        primary = true,
+                        onClick = onConfigureR2Relay,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (r2Config != null) {
+                        CompactActionButton(
+                            label = "移除中转",
+                            danger = true,
+                            onClick = onClearR2Relay,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        sendState.errorMessage?.let { err ->
+            Text(
+                text = err,
+                color = palette.danger,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 }

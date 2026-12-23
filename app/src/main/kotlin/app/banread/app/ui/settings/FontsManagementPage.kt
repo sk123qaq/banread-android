@@ -213,18 +213,27 @@ internal fun FontsManagementPage(
                         HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
                     }
                     val selected = defaultFontFamily == opt.fontFamily
+                    val optFontFamily = when (opt.fontFamily) {
+                        "Noto Serif CJK SC" -> FontFamily.Serif
+                        "Noto Sans CJK SC" -> FontFamily.SansSerif
+                        else -> FontFamily.Default
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelectFont(opt.fontFamily, opt.title) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text(opt.title, color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text(opt.subtitle, color = palette.ink3, fontSize = 11.5.sp)
-                        }
+                        Text(
+                            text = opt.title,
+                            color = palette.ink,
+                            fontFamily = optFontFamily,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        )
                         if (selected) {
                             Icon(
                                 imageVector = Icons.Filled.Check,
@@ -264,17 +273,16 @@ internal fun FontsManagementPage(
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text("尚未导入自定义字体", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "导入时将校验真实 SFNT 文件头并按 SHA-256 指纹与字族名自动去重。",
-                            color = palette.ink3,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center,
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(".ttf", ".otf", ".ttc").forEach { ext ->
+                                SingleLinePill(text = ext)
+                            }
+                        }
                         CompactActionButton(
-                            label = "+ 从本机选择字体文件",
+                            label = "+ 选择字体文件",
                             primary = true,
                             onClick = onImportFont,
                         )
