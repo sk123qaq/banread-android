@@ -245,7 +245,10 @@ data class BookSearchHit(
 enum class ReaderTheme {
     PAPER_LIGHT,
     SEPIA_WARM,
+    INK_WASH,
+    MINERAL_LANDSCAPE,
     SLATE_NIGHT,
+    INDIGO_NIGHT,
     AMOLED_BLACK,
     EINK_HIGH_CONTRAST,
 }

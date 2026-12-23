@@ -100,6 +100,7 @@ import app.banread.app.ui.components.MainTab
 import app.banread.app.ui.components.PerspectivePickerDialog
 import app.banread.app.ui.theme.parseHexColorOrFallback
 import app.banread.app.ui.components.SingleLinePill
+import app.banread.app.ui.components.resolveClothPreviewInks
 import app.banread.app.ui.components.SmallIconPillButton
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.CoverDisplayMode
@@ -223,8 +224,8 @@ fun BookshelfScreen(
                     item {
                         SingleLinePill(
                             text = "全部视角",
-                            containerColor = if (state.selectedProfileFilter == null) palette.cinnabarSoft else palette.surface,
-                            contentColor = if (state.selectedProfileFilter == null) palette.cinnabar else palette.ink2,
+                            containerColor = if (state.selectedProfileFilter == null) palette.selectedContainer else palette.surface,
+                            contentColor = if (state.selectedProfileFilter == null) palette.selectedContent else palette.ink2,
                             borderColor = if (state.selectedProfileFilter == null) palette.cinnabar else palette.line,
                             selected = state.selectedProfileFilter == null,
                             role = Role.Tab,
@@ -234,8 +235,8 @@ fun BookshelfScreen(
                     items(state.profiles) { profile ->
                         SingleLinePill(
                             text = profile.name,
-                            containerColor = if (state.selectedProfileFilter == profile.readType) palette.cinnabarSoft else palette.surface,
-                            contentColor = if (state.selectedProfileFilter == profile.readType) palette.cinnabar else palette.ink2,
+                            containerColor = if (state.selectedProfileFilter == profile.readType) palette.selectedContainer else palette.surface,
+                            contentColor = if (state.selectedProfileFilter == profile.readType) palette.selectedContent else palette.ink2,
                             borderColor = if (state.selectedProfileFilter == profile.readType) palette.cinnabar else palette.line,
                             selected = state.selectedProfileFilter == profile.readType,
                             role = Role.Tab,
@@ -262,8 +263,8 @@ fun BookshelfScreen(
                             Row(
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, palette.line, RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(palette.cornerButton))
+                                    .border(1.dp, palette.line, RoundedCornerShape(palette.cornerButton))
                                     .combinedClickable(onClick = { sortMenuOpen = true }),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -311,8 +312,8 @@ fun BookshelfScreen(
                     items(BookshelfStatusFilter.entries) { filter ->
                         SingleLinePill(
                             text = filter.labelZh(),
-                            containerColor = if (state.statusFilter == filter) palette.cinnabarSoft else palette.surface,
-                            contentColor = if (state.statusFilter == filter) palette.cinnabar else palette.ink3,
+                            containerColor = if (state.statusFilter == filter) palette.selectedContainer else palette.surface,
+                            contentColor = if (state.statusFilter == filter) palette.selectedContent else palette.ink3,
                             borderColor = if (state.statusFilter == filter) palette.cinnabar else palette.line,
                             selected = state.statusFilter == filter,
                             role = Role.Tab,
@@ -622,7 +623,7 @@ private fun SearchBarField(
     Surface(
         modifier = modifier.defaultMinSize(minHeight = 44.dp),
         color = palette.surface,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(palette.cornerCard),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
         shadowElevation = 0.dp,
     ) {
@@ -702,7 +703,7 @@ private fun BookshelfCoverCard(
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         color = palette.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(palette.cornerCard),
         border = BorderStroke(
             width = if (selected) 1.5.dp else palette.borderWidth,
             color = if (selected) palette.cinnabar else palette.line,
@@ -877,7 +878,7 @@ fun AdaptiveBookCover(
     }
 
     val effectiveMode = if (coverBitmap == null) CoverDisplayMode.CLOTH_FALLBACK else work.coverDisplayMode
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(palette.shapeSm)
 
     Box(
         modifier = modifier
@@ -913,6 +914,7 @@ fun AdaptiveBookCover(
             }
             CoverDisplayMode.CLOTH_FALLBACK -> {
                 val cloth = parseHexColorOrFallback(work.clothColor)
+                val (clothPrimary, clothSecondary) = resolveClothPreviewInks(cloth)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -932,7 +934,7 @@ fun AdaptiveBookCover(
                     ) {
                         Text(
                             text = work.title,
-                            color = Color(0xFFFBF8F1),
+                            color = clothPrimary,
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
@@ -944,8 +946,8 @@ fun AdaptiveBookCover(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = work.author,
-                                color = Color(0xFFD8CEBC),
-                                fontSize = 10.5.sp,
+                                color = clothSecondary,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -965,7 +967,7 @@ fun AdaptiveBookCover(
             Text(
                 text = work.format.uppercase(),
                 color = Color.White,
-                fontSize = 9.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,

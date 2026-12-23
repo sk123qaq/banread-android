@@ -173,7 +173,10 @@ internal fun PdfThemeSheet(
     val themes = listOf(
         ReaderTheme.PAPER_LIGHT,
         ReaderTheme.SEPIA_WARM,
+        ReaderTheme.INK_WASH,
+        ReaderTheme.MINERAL_LANDSCAPE,
         ReaderTheme.SLATE_NIGHT,
+        ReaderTheme.INDIGO_NIGHT,
         ReaderTheme.AMOLED_BLACK,
         ReaderTheme.EINK_HIGH_CONTRAST,
     )

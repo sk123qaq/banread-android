@@ -325,7 +325,7 @@ internal fun CompanionStageBody(
                             Text(
                                 text = "内容较长，可在容器内滚动",
                                 color = palette.ink3,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -443,13 +443,13 @@ private fun RunningToolCard(
                         Text(
                             text = "已用时 ${elapsedSeconds}s",
                             color = palette.ink3,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.5.sp,
                         )
                         if (estimateLabel != null) {
                             Text(
                                 text = estimateLabel,
                                 color = if (overContextWindow) palette.danger else palette.ink3,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
                             )
                         }
                     }
@@ -457,7 +457,7 @@ private fun RunningToolCard(
                         Text(
                             text = "预估超出当前模型上下文窗口，可能被截断",
                             color = palette.danger,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.5.sp,
                         )
                     }
                 }
@@ -551,7 +551,7 @@ private fun ArtifactHeader(
                 Text(
                     text = "${CompanionArtifactFormatter.formatTokenCount(state.activeArtifactTokenCost)} tokens",
                     color = palette.ink3,
-                    fontSize = 10.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -787,7 +787,7 @@ private fun ExtItemRow(
                             Text(
                                 text = "$label：$value",
                                 color = palette.ink2,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

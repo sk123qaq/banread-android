@@ -47,7 +47,9 @@ fun resolveEffectiveReaderTheme(
     systemIsDark: Boolean,
 ): ReaderTheme {
     if (!followSystemDark) return selectedTheme
-    val alreadyDark = selectedTheme == ReaderTheme.SLATE_NIGHT || selectedTheme == ReaderTheme.AMOLED_BLACK
+    val alreadyDark = selectedTheme == ReaderTheme.SLATE_NIGHT ||
+        selectedTheme == ReaderTheme.INDIGO_NIGHT ||
+        selectedTheme == ReaderTheme.AMOLED_BLACK
     return when {
         systemIsDark && alreadyDark -> selectedTheme
         systemIsDark -> ReaderTheme.SLATE_NIGHT
@@ -154,8 +156,14 @@ class SharedPrefsAppPreferencesStore(
         )
     }
 
-    private fun defaultFriendlyDeviceName(): String =
-        android.os.Build.MODEL?.trim()?.takeIf { it.isNotBlank() } ?: "BanRead 设备"
+    private fun defaultFriendlyDeviceName(): String {
+        val model = android.os.Build.MODEL?.trim().orEmpty()
+        val looksLikeEmulatorOrUnknown = model.isBlank() ||
+            model.contains("sdk", ignoreCase = true) ||
+            model.contains("emulator", ignoreCase = true) ||
+            model.contains("unknown", ignoreCase = true)
+        return if (looksLikeEmulatorOrUnknown) "我的伴读设备" else model
+    }
 
     private companion object {
         const val PREFS_NAME = "banread_app_prefs"

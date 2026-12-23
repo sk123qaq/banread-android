@@ -89,7 +89,7 @@ class CompanionSheetComposeTest {
         composeRule.onNodeWithText("重新生成").assertIsDisplayed()
         assertEquals(ToolId("chapter_map"), companionEngine.runToolRequests.single().tool)
 
-        composeRule.onNodeWithText("全屏 92%").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("全屏").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals(CompanionDetent.FULL, viewModel.uiState.value.detent)
 
@@ -106,7 +106,7 @@ class CompanionSheetComposeTest {
         assertTrue(viewModel.uiState.value.qaMessages[0].question.contains("张居正"))
         assertTrue(viewModel.uiState.value.qaMessages[1].question.contains("皇权"))
 
-        composeRule.onNodeWithText("收起 20%").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("收起").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForText("展开 ↑")
         assertEquals(CompanionDetent.PEEK, viewModel.uiState.value.detent)
     }

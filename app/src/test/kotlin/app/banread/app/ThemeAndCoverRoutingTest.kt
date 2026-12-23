@@ -1,6 +1,7 @@
 package app.banread.app
 
 import androidx.compose.ui.graphics.Color
+import app.banread.app.ui.theme.BanReadMotion
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.isLightSystemBars
 import app.banread.model.CoverDisplayMode
@@ -17,8 +18,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 class ThemeAndCoverRoutingTest {
 
     @Test
-    fun `all 5 ReaderTheme palettes match design invariants and EINK enforces 0ms and zero elevation`() {
-        assertEquals(5, ReaderTheme.entries.size)
+    fun `all 8 ReaderTheme palettes match design invariants and EINK enforces 0ms and zero elevation`() {
+        assertEquals(8, ReaderTheme.entries.size)
 
         val eink = BanReadPalettes.forTheme(ReaderTheme.EINK_HIGH_CONTRAST)
         assertTrue(eink.isEink)
@@ -52,6 +53,48 @@ class ThemeAndCoverRoutingTest {
         assertEquals(Color(0xFF0D0F12), amoled.surface)
         assertEquals(Color(0xFFE5E7EB), amoled.ink)
         assertTrue(amoled.isDark)
+
+        val inkWash = BanReadPalettes.forTheme(ReaderTheme.INK_WASH)
+        assertEquals(Color(0xFFF6F1E7), inkWash.paper)
+        assertEquals(Color(0xFF191919), inkWash.ink)
+        assertEquals(Color(0xFFB3402A), inkWash.cinnabar)
+        assertEquals(0f, inkWash.cardElevation.value, 0.001f)
+        assertFalse(inkWash.isDark)
+        assertFalse(inkWash.isEink)
+        assertEquals(8f, inkWash.cornerCard.value, 0.001f)
+        assertEquals(4f, inkWash.cornerButton.value, 0.001f)
+        assertEquals(6f, inkWash.cornerChip.value, 0.001f)
+        assertEquals(36f, inkWash.buttonHeight.value, 0.001f)
+        assertEquals(160, inkWash.animationDurationMs)
+        assertEquals(BanReadMotion.FADE, inkWash.motion)
+
+        val mineral = BanReadPalettes.forTheme(ReaderTheme.MINERAL_LANDSCAPE)
+        assertEquals(Color(0xFFF1EAD8), mineral.paper)
+        assertEquals(Color(0xFF173A36), mineral.ink)
+        assertEquals(Color(0xFF256B74), mineral.indigo)
+        assertEquals(Color(0xFF2F7050), mineral.pine)
+        assertFalse(mineral.isDark)
+        assertEquals(20f, mineral.cornerCard.value, 0.001f)
+        assertEquals(999f, mineral.cornerButton.value, 0.001f)
+        assertEquals(44f, mineral.buttonHeight.value, 0.001f)
+        assertEquals(280, mineral.animationDurationMs)
+        assertEquals(BanReadMotion.SLIDE_FADE, mineral.motion)
+
+        val indigoNight = BanReadPalettes.forTheme(ReaderTheme.INDIGO_NIGHT)
+        assertEquals(Color(0xFF141A26), indigoNight.paper)
+        assertEquals(Color(0xFF202938), indigoNight.surface)
+        assertEquals(Color(0xFFDEE4EE), indigoNight.ink)
+        assertEquals(Color(0xFFE8775C), indigoNight.cinnabar)
+        assertTrue(indigoNight.isDark)
+        assertFalse(indigoNight.isEink)
+        assertEquals(12f, indigoNight.cornerButton.value, 0.001f)
+        assertEquals(220, indigoNight.animationDurationMs)
+        assertEquals(BanReadMotion.FADE_SCALE, indigoNight.motion)
+        assertEquals(3f, indigoNight.cardElevation.value, 0.001f)
+
+        assertEquals(BanReadMotion.FADE, paper.motion)
+        assertEquals(8f, paper.cornerButton.value, 0.001f)
+        assertEquals(999f, paper.cornerChip.value, 0.001f)
     }
 
     @Test
@@ -86,11 +129,14 @@ class ThemeAndCoverRoutingTest {
     }
 
     @Test
-    fun `system bar light-dark mapping covers all 5 ReaderThemes`() {
+    fun `system bar light-dark mapping covers all 8 ReaderThemes`() {
         assertTrue(isLightSystemBars(ReaderTheme.SEPIA_WARM))
         assertTrue(isLightSystemBars(ReaderTheme.PAPER_LIGHT))
+        assertTrue(isLightSystemBars(ReaderTheme.INK_WASH))
+        assertTrue(isLightSystemBars(ReaderTheme.MINERAL_LANDSCAPE))
         assertTrue(isLightSystemBars(ReaderTheme.EINK_HIGH_CONTRAST))
         assertFalse(isLightSystemBars(ReaderTheme.SLATE_NIGHT))
+        assertFalse(isLightSystemBars(ReaderTheme.INDIGO_NIGHT))
         assertFalse(isLightSystemBars(ReaderTheme.AMOLED_BLACK))
     }
 

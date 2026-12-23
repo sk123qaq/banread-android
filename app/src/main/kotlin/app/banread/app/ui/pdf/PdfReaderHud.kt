@@ -176,8 +176,8 @@ internal fun PdfMiniChrome(
         ) {
             SingleLinePill(
                 text = if (state.cropModeEnabled) "退出框选" else "框选图问",
-                containerColor = if (state.cropModeEnabled) palette.cinnabar else palette.surface,
-                contentColor = if (state.cropModeEnabled) MaterialTheme.colorScheme.onPrimary else palette.cinnabar,
+                containerColor = if (state.cropModeEnabled) palette.selectedContainer else palette.surface,
+                contentColor = if (state.cropModeEnabled) palette.selectedContent else palette.cinnabar,
                 borderColor = palette.cinnabar,
                 leadingIcon = if (state.cropModeEnabled) null else BanReadIcons.Sparkles,
                 selected = state.cropModeEnabled,
@@ -368,18 +368,18 @@ internal fun PdfHud(
                 ) {
                     SingleLinePill(
                         text = "自动裁白边",
-                        containerColor = if (state.viewportState.autoCropEnabled) palette.pineSoft else palette.surface,
-                        contentColor = if (state.viewportState.autoCropEnabled) palette.pine else palette.ink2,
-                        borderColor = if (state.viewportState.autoCropEnabled) palette.pine else palette.lineStrong,
+                        containerColor = if (state.viewportState.autoCropEnabled) palette.selectedContainer else palette.surface,
+                        contentColor = if (state.viewportState.autoCropEnabled) palette.selectedContent else palette.ink2,
+                        borderColor = if (state.viewportState.autoCropEnabled) palette.cinnabar else palette.lineStrong,
                         leadingIcon = if (state.viewportState.autoCropEnabled) Icons.Filled.Check else null,
                         selected = state.viewportState.autoCropEnabled,
                         onClick = viewModel::toggleAutoCrop,
                     )
                     SingleLinePill(
                         text = "夜间反色",
-                        containerColor = if (state.viewportState.invertColors) palette.cinnabar else palette.surface,
+                        containerColor = if (state.viewportState.invertColors) palette.selectedContainer else palette.surface,
                         contentColor = if (state.viewportState.invertColors) {
-                            MaterialTheme.colorScheme.onPrimary
+                            palette.selectedContent
                         } else {
                             palette.ink2
                         },

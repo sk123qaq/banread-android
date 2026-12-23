@@ -320,8 +320,8 @@ internal fun FontsManagementPage(
                         ) {
                             SingleLinePill(
                                 text = if (isSelected) "使用中" else "选用",
-                                containerColor = if (isSelected) palette.cinnabarSoft else palette.surfaceSubtle,
-                                contentColor = if (isSelected) palette.cinnabar else palette.ink2,
+                                containerColor = if (isSelected) palette.selectedContainer else palette.surfaceSubtle,
+                                contentColor = if (isSelected) palette.selectedContent else palette.ink2,
                                 borderColor = if (isSelected) palette.cinnabar else palette.line,
                                 onClick = { onSelectFont(font.displayName, font.displayName) },
                             )

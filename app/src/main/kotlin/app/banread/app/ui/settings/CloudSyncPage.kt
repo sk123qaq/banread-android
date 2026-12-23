@@ -64,6 +64,7 @@ import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.banReadCenteredContent
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.SingleLinePill
+import app.banread.app.ui.components.banReadSwitchColors
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.sync.CloudSyncBackend
 import app.banread.sync.PendingSyncOpDetail
@@ -241,8 +242,8 @@ internal fun CloudSyncConfigPage(
                     val selected = panel.selectedCloudPresetId == preset.id
                     SingleLinePill(
                         text = preset.name,
-                        containerColor = if (selected) palette.cinnabarSoft else palette.surface,
-                        contentColor = if (selected) palette.cinnabar else palette.ink2,
+                        containerColor = if (selected) palette.selectedContainer else palette.surface,
+                        contentColor = if (selected) palette.selectedContent else palette.ink2,
                         borderColor = if (selected) palette.cinnabar else palette.lineStrong,
                         onClick = { onSelectPreset(preset.id) },
                     )
@@ -368,6 +369,7 @@ internal fun CloudSyncConfigPage(
                         ) {
                             Text("Bearer 令牌鉴权", color = palette.ink2, fontSize = 12.5.sp)
                             Switch(
+                                colors = banReadSwitchColors(),
                                 checked = panel.webDavUseBearer,
                                 onCheckedChange = { b ->
                                     onUpdateFields { it.copy(selectedCloudBackend = CloudSyncBackend.WEBDAV, webDavUseBearer = b) }

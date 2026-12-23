@@ -96,7 +96,7 @@ internal fun QaThreadSelector(
                                     )
                                     Text(
                                         text = "${thread.turnCount} 轮",
-                                        fontSize = 10.sp,
+                                        fontSize = 11.5.sp,
                                         color = palette.ink3,
                                     )
                                 }
@@ -129,7 +129,7 @@ internal fun QaThreadSelector(
         Text(
             text = "按章隔离",
             color = palette.ink3,
-            fontSize = 10.sp,
+            fontSize = 11.5.sp,
         )
     }
 }
@@ -262,7 +262,7 @@ internal fun CompanionQaInputBar(
                             Text(
                                 text = "附带：$attachedLabel",
                                 color = palette.indigo,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -280,7 +280,7 @@ internal fun CompanionQaInputBar(
                     Text(
                         text = "按章隔离",
                         color = palette.ink3,
-                        fontSize = 10.sp,
+                        fontSize = 11.5.sp,
                     )
                 }
             }

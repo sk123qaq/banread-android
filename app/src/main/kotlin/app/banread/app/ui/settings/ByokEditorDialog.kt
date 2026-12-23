@@ -59,6 +59,7 @@ import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.SingleLinePill
+import app.banread.app.ui.components.banReadSwitchColors
 import app.banread.app.ui.components.banReadCenteredContent
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.app.ui.theme.contrastOnColor
@@ -231,8 +232,8 @@ fun ByokEditorPage(
                                 val selected = editor.selectedPresetId == preset.id
                                 SingleLinePill(
                                     text = preset.displayName,
-                                    containerColor = if (selected) palette.cinnabarSoft else palette.surfaceSubtle,
-                                    contentColor = if (selected) palette.cinnabar else palette.ink,
+                                    containerColor = if (selected) palette.selectedContainer else palette.surfaceSubtle,
+                                    contentColor = if (selected) palette.selectedContent else palette.ink,
                                     borderColor = if (selected) palette.cinnabar else palette.line,
                                     onClick = { onApplyPreset(preset.id) },
                                     selected = selected,
@@ -401,8 +402,8 @@ fun ByokEditorPage(
                                 val shortLabel = model.id.substringAfterLast('/')
                                 SingleLinePill(
                                     text = if (model.supportsVision) "$shortLabel · 视觉" else shortLabel,
-                                    containerColor = if (picked) palette.cinnabarSoft else palette.surfaceSubtle,
-                                    contentColor = if (picked) palette.cinnabar else palette.ink2,
+                                    containerColor = if (picked) palette.selectedContainer else palette.surfaceSubtle,
+                                    contentColor = if (picked) palette.selectedContent else palette.ink2,
                                     borderColor = if (picked) palette.cinnabar else palette.line,
                                     onClick = { onSelectDiscoveredModel(model) },
                                     selected = picked,
@@ -482,6 +483,7 @@ fun ByokEditorPage(
                         Switch(
                             checked = editor.supportsVision,
                             onCheckedChange = onVisionChange,
+                            colors = banReadSwitchColors(),
                         )
                     }
 
@@ -500,6 +502,7 @@ fun ByokEditorPage(
                         Switch(
                             checked = editor.isDefaultCompanion,
                             onCheckedChange = onDefaultCompanionChange,
+                            colors = banReadSwitchColors(),
                         )
                     }
 
@@ -518,6 +521,7 @@ fun ByokEditorPage(
                         Switch(
                             checked = editor.isDefaultVision,
                             onCheckedChange = onDefaultVisionChange,
+                            colors = banReadSwitchColors(),
                         )
                     }
                 }

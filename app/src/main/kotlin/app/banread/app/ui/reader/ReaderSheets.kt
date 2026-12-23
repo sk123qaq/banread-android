@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -52,6 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.SingleLinePill
+import app.banread.app.ui.components.BanReadThemeDots
+import app.banread.app.ui.components.banReadSwitchColors
 import app.banread.app.ui.theme.BanReadPalettes
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.ReaderTheme
@@ -79,6 +83,7 @@ fun TypographySheet(
         onClose = onClose,
         modifier = modifier,
         scrollable = true,
+        dragToDismiss = onClose,
     ) {
         TypoSliderRow(
             label = "字号",
@@ -141,7 +146,7 @@ private fun AlignmentSegmentedRow(
         Text(
             text = "对齐",
             color = palette.ink2,
-            fontSize = 10.5.sp,
+            fontSize = 12.sp,
             modifier = Modifier.width(34.dp),
         )
         listOf(
@@ -151,8 +156,8 @@ private fun AlignmentSegmentedRow(
             val active = selected == alignment
             SingleLinePill(
                 text = label,
-                containerColor = if (active) palette.cinnabar else palette.surfaceSubtle,
-                contentColor = if (active) palette.onAccent else palette.ink,
+                containerColor = if (active) palette.selectedContainer else palette.surfaceSubtle,
+                contentColor = if (active) palette.selectedContent else palette.ink,
                 borderColor = if (active) palette.cinnabar else palette.lineStrong,
                 onClick = { onSelect(alignment) },
             )
@@ -172,9 +177,10 @@ fun ThemeSheet(
     val palette = BanReadTheme.palette
     ReaderSheetFrame(
         title = "主题",
-        subtitle = "5 套纸色 · 点选即换，正文与界面同步",
+        subtitle = "8 套纸色 · 点选即换，正文与界面同步",
         onClose = onClose,
         modifier = modifier,
+        dragToDismiss = onClose,
     ) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -184,9 +190,11 @@ fun ThemeSheet(
                 val pal = BanReadPalettes.forTheme(option)
                 val selected = state.theme == option
                 Surface(
-                    modifier = Modifier.clickable { onSelectTheme(option) },
-                    color = if (selected) palette.cinnabarSoft else palette.surfaceSubtle,
-                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(palette.cornerButton))
+                        .selectable(selected = selected, role = Role.RadioButton) { onSelectTheme(option) },
+                    color = if (selected) palette.selectedContainer else palette.surfaceSubtle,
+                    shape = RoundedCornerShape(palette.cornerButton),
                     border = BorderStroke(
                         width = if (selected) 1.5.dp else 1.dp,
                         color = if (selected) palette.cinnabar else palette.lineStrong,
@@ -206,20 +214,20 @@ fun ThemeSheet(
                             )
                             Text(
                                 text = pal.labelZh,
-                                color = palette.ink,
+                                color = if (selected) palette.selectedContent else palette.ink,
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 softWrap = false,
                             )
                         }
                         Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            ThemeDot(pal.paper)
-                            ThemeDot(pal.paperReading)
-                            ThemeDot(pal.ink)
-                            ThemeDot(pal.cinnabar)
-                        }
+                        BanReadThemeDots(
+                            paperReading = pal.paperReading,
+                            paper = pal.paper,
+                            ink = pal.ink,
+                            cinnabar = pal.cinnabar,
+                        )
                     }
                 }
             }
@@ -229,16 +237,16 @@ fun ThemeSheet(
 
         SwitchRow(
             title = "跟随系统深色",
-            subtitle = "系统切换到深色时自动改用夜墨主题",
+            subtitle = "系统切换到深色时自动改用深色主题",
             checked = state.followSystemDark,
             onCheckedChange = onToggleFollowSystemDark,
         )
 
         Text(
-            text = "亮度由系统控制；夜墨与纯黑承担夜间阅读，墨水屏强制关闭动画与阴影。",
+            text = "亮度由系统控制；夜墨、群青夜读与纯黑承担夜间阅读，墨水屏强制关闭动画与阴影。",
             color = palette.ink3,
-            fontSize = 9.5.sp,
-            lineHeight = 13.sp,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
         )
     }
 }
@@ -265,7 +273,7 @@ fun MoreSheet(
         modifier = modifier,
         dragToDismiss = onClose,
     ) {
-        Text("字体", color = palette.ink2, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+        Text("字体", color = palette.ink2, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -274,8 +282,8 @@ fun MoreSheet(
                 val selected = typo.fontFamily == family
                 SingleLinePill(
                     text = label,
-                    containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-                    contentColor = if (selected) palette.onAccent else palette.ink,
+                    containerColor = if (selected) palette.selectedContainer else palette.surfaceSubtle,
+                    contentColor = if (selected) palette.selectedContent else palette.ink,
                     borderColor = if (selected) palette.cinnabar else palette.lineStrong,
                     onClick = { onUpdateTypography(typo.copy(fontFamily = family)) },
                     selected = selected,
@@ -316,7 +324,7 @@ fun MoreSheet(
             onCheckedChange = onToggleKeepScreenOn,
         )
 
-        Text("翻页动画", color = palette.ink2, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+        Text("翻页动画", color = palette.ink2, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         if (eink) {
             SingleLinePill(
                 text = "无动画（墨水屏锁定）",
@@ -327,7 +335,7 @@ fun MoreSheet(
             Text(
                 text = "墨水屏主题下自动锁定无动画。",
                 color = palette.ink3,
-                fontSize = 9.5.sp,
+                fontSize = 11.5.sp,
             )
         } else {
             FlowRow(
@@ -338,8 +346,8 @@ fun MoreSheet(
                     val selected = state.paginationMode == mode
                     SingleLinePill(
                         text = label,
-                        containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-                        contentColor = if (selected) palette.onAccent else palette.ink,
+                        containerColor = if (selected) palette.selectedContainer else palette.surfaceSubtle,
+                        contentColor = if (selected) palette.selectedContent else palette.ink,
                         borderColor = if (selected) palette.cinnabar else palette.lineStrong,
                         onClick = { onSelectPagination(mode) },
                         selected = selected,
@@ -366,9 +374,14 @@ private fun ReaderSheetFrame(
             .fillMaxWidth()
             .padding(horizontal = 8.dp),
         color = palette.surface,
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 10.dp, bottomEnd = 10.dp),
+        shape = RoundedCornerShape(
+            topStart = palette.shapeLg,
+            topEnd = palette.shapeLg,
+            bottomStart = palette.shapeMd,
+            bottomEnd = palette.shapeMd,
+        ),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
-        shadowElevation = if (palette.isEink) 0.dp else 8.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(
             modifier = Modifier
@@ -378,7 +391,7 @@ private fun ReaderSheetFrame(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(18.dp)
+                    .height(28.dp)
                     .then(
                         if (dragToDismiss != null) {
                             Modifier.pointerInput(dragToDismiss) {
@@ -419,13 +432,13 @@ private fun ReaderSheetFrame(
                     Text(
                         text = title,
                         color = palette.ink,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
                     )
                     Text(
                         text = subtitle,
                         color = palette.ink3,
-                        fontSize = 9.5.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
@@ -485,7 +498,7 @@ private fun TypoSliderRow(
         Text(
             text = label,
             color = palette.ink2,
-            fontSize = 10.5.sp,
+            fontSize = 12.sp,
             modifier = Modifier.widthIn(min = 38.dp),
             maxLines = 1,
             softWrap = false,
@@ -575,10 +588,10 @@ private fun SwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = palette.ink, fontSize = 11.5.sp)
-            Text(subtitle, color = palette.ink3, fontSize = 8.5.sp)
+            Text(title, color = palette.ink, fontSize = 13.sp)
+            Text(subtitle, color = palette.ink3, fontSize = 11.5.sp)
         }
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, colors = banReadSwitchColors())
     }
 }
 
@@ -591,32 +604,14 @@ private fun FontPill(
     val palette = BanReadTheme.palette
     SingleLinePill(
         text = registered.displayName,
-        containerColor = if (selected) palette.cinnabar else palette.surfaceSubtle,
-        contentColor = if (selected) palette.onAccent else palette.ink,
+        containerColor = if (selected) palette.selectedContainer else palette.surfaceSubtle,
+        contentColor = if (selected) palette.selectedContent else palette.ink,
         borderColor = if (selected) palette.cinnabar else palette.lineStrong,
         onClick = onClick,
     )
 }
 
-@Composable
-private fun ThemeDot(color: Color) {
-    val palette = BanReadTheme.palette
-    Box(
-        modifier = Modifier
-            .size(9.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(0.5.dp, palette.line, CircleShape),
-    )
-}
-
-private val themeOrder = listOf(
-    ReaderTheme.SEPIA_WARM,
-    ReaderTheme.PAPER_LIGHT,
-    ReaderTheme.SLATE_NIGHT,
-    ReaderTheme.AMOLED_BLACK,
-    ReaderTheme.EINK_HIGH_CONTRAST,
-)
+private val themeOrder = ReaderTheme.entries
 
 private val builtinFonts = listOf(
     "" to "系统默认",

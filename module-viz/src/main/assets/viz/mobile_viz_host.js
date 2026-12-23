@@ -35,11 +35,17 @@
     SLATE_NIGHT: { themeKey: 'slate', colorScheme: 'dark' },
     AMOLED_BLACK: { themeKey: 'amoled', colorScheme: 'dark' },
     EINK_HIGH_CONTRAST: { themeKey: 'eink', colorScheme: 'light' },
+    INK_WASH: { themeKey: 'inkwash', colorScheme: 'light' },
+    MINERAL_LANDSCAPE: { themeKey: 'mineral', colorScheme: 'light' },
+    INDIGO_NIGHT: { themeKey: 'indigo', colorScheme: 'dark' },
     paper: { themeKey: 'paper', colorScheme: 'light' },
     warm: { themeKey: 'warm', colorScheme: 'light' },
     slate: { themeKey: 'slate', colorScheme: 'dark' },
     amoled: { themeKey: 'amoled', colorScheme: 'dark' },
     eink: { themeKey: 'eink', colorScheme: 'light' },
+    inkwash: { themeKey: 'inkwash', colorScheme: 'light' },
+    mineral: { themeKey: 'mineral', colorScheme: 'light' },
+    indigo: { themeKey: 'indigo', colorScheme: 'dark' },
   };
 
   var shellEl = document.getElementById('viz-shell');

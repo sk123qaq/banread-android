@@ -56,23 +56,23 @@ internal fun ContentScopeChips(
     ) {
         SingleLinePill(
             text = "含正文",
-            containerColor = if (sendState.includeBody) palette.cinnabarSoft else palette.surfaceSubtle,
-            contentColor = if (sendState.includeBody) palette.cinnabar else palette.ink2,
+            containerColor = if (sendState.includeBody) palette.selectedContainer else palette.surfaceSubtle,
+            contentColor = if (sendState.includeBody) palette.selectedContent else palette.ink2,
             borderColor = if (sendState.includeBody) palette.cinnabar else palette.line,
             onClick = onToggleIncludeBody,
         )
         SingleLinePill(
             text = "笔记与批注",
-            containerColor = if (sendState.includeNotes) palette.cinnabarSoft else palette.surfaceSubtle,
-            contentColor = if (sendState.includeNotes) palette.cinnabar else palette.ink2,
+            containerColor = if (sendState.includeNotes) palette.selectedContainer else palette.surfaceSubtle,
+            contentColor = if (sendState.includeNotes) palette.selectedContent else palette.ink2,
             borderColor = if (sendState.includeNotes) palette.cinnabar else palette.line,
             onClick = { onUpdateOptions { it.copy(includeNotes = !it.includeNotes) } },
         )
         val companionActive = sendState.includeMaps || sendState.includeQa
         SingleLinePill(
             text = "伴读图谱与档案",
-            containerColor = if (companionActive) palette.cinnabarSoft else palette.surfaceSubtle,
-            contentColor = if (companionActive) palette.cinnabar else palette.ink2,
+            containerColor = if (companionActive) palette.selectedContainer else palette.surfaceSubtle,
+            contentColor = if (companionActive) palette.selectedContent else palette.ink2,
             borderColor = if (companionActive) palette.cinnabar else palette.line,
             onClick = {
                 onUpdateOptions {
@@ -83,8 +83,8 @@ internal fun ContentScopeChips(
         )
         SingleLinePill(
             text = "阅读进度",
-            containerColor = if (sendState.includeProgress) palette.cinnabarSoft else palette.surfaceSubtle,
-            contentColor = if (sendState.includeProgress) palette.cinnabar else palette.ink2,
+            containerColor = if (sendState.includeProgress) palette.selectedContainer else palette.surfaceSubtle,
+            contentColor = if (sendState.includeProgress) palette.selectedContent else palette.ink2,
             borderColor = if (sendState.includeProgress) palette.cinnabar else palette.line,
             onClick = { onUpdateOptions { it.copy(includeProgress = !it.includeProgress) } },
         )

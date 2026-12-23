@@ -162,7 +162,7 @@ internal fun StorageManagementPage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("L3 AI 伴读缓存", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("AI 伴读缓存", color = palette.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(
                             text = "${ByteSizeFormatter.formatCompact(stats.l3TotalBytes)} / ${ByteSizeFormatter.formatCompact(stats.l3LimitBytes)} 上限",
                             color = palette.ink2,
@@ -294,7 +294,7 @@ internal fun StorageManagementPage(
             StorageCleanKind.COMPILED -> "清理排版编译缓存" to
                 "确定清理 ${ByteSizeFormatter.formatCompact(stats.compiledCacheBytes)} 编译缓存吗？打开书籍时会自动按需重建，不影响阅读进度和批注。"
             StorageCleanKind.L3_UNPINNED -> "清理未固定 AI 缓存" to
-                "将清除所有未固定的 L3 伴读缓存（${ByteSizeFormatter.formatCompact(stats.l3UnpinnedBytes)}），已手动固定的 ${stats.l3PinnedCount} 条重要 AI 结果将完整保留。"
+                "将清除所有未固定的伴读缓存（${ByteSizeFormatter.formatCompact(stats.l3UnpinnedBytes)}），已手动固定的 ${stats.l3PinnedCount} 条重要 AI 结果将完整保留。"
             StorageCleanKind.TEMP_RESIDUALS -> "清理临时文件与导出包残留" to
                 "将移除未完成的下载分片及历史分享导出文件（${ByteSizeFormatter.formatCompact(stats.tempResidualBytes)}）。"
         }

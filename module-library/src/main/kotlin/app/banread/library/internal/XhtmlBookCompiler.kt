@@ -165,6 +165,11 @@ internal object XhtmlBookCompiler {
         appendLine("""</html>""")
     }
 
+    private fun normalizeHeadingText(text: String): String =
+        text.lowercase().filterNot { ch ->
+            ch.isWhitespace() || ch in "《》「」『』“”‘’\"'·・:：,，.。!！?？、;；-—[]()（）"
+        }
+
     private fun buildChapterXhtml(
         chapter: RoleAndSplit.FinalizedChapter,
         bookTitle: String,
@@ -177,11 +182,15 @@ internal object XhtmlBookCompiler {
         appendLine("""<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh">""")
         appendLine("""<head><meta charset="utf-8"/><title>${xmlEscape(chTitle)}</title></head>""")
         appendLine("""<body data-chapter-ordinal="${chOrd.value}" data-chapter-role="${chapter.role.name.lowercase()}">""")
+        // Dedupe the chapter's own leading heading (h1 or h2, modulo
+        // punctuation/whitespace) so the generated header does not reprint it.
+        // Guard against empty normalized titles so punctuation-only headings are not swallowed.
+        val normalizedChTitle = normalizeHeadingText(chTitle)
         val leadingTitle = chapter.blocks.firstOrNull()?.takeIf { blk ->
-            chTitle.isNotBlank() &&
+            normalizedChTitle.isNotEmpty() &&
                 blk.kind == MarkdownBlockKind.HEADING &&
-                (blk.level ?: 0) == 1 &&
-                blk.cleanText.trim() == chTitle.trim()
+                (blk.level ?: 0) in 1..2 &&
+                normalizeHeadingText(blk.cleanText) == normalizedChTitle
         }
         if (chTitle.isNotBlank()) {
             val headerId = leadingTitle?.let {

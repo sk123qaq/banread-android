@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.CompactActionButton
+import app.banread.app.ui.components.banReadSwitchColors
 import app.banread.app.ui.theme.BanReadTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,9 +51,9 @@ internal fun ManualReceiveOverlay(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = palette.paper,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = palette.shapeLg, topEnd = palette.shapeLg),
         border = if (palette.isEink) BorderStroke(1.dp, palette.lineStrong) else null,
-        shadowElevation = if (palette.isEink) 0.dp else 12.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(
             modifier = Modifier
@@ -127,9 +128,9 @@ internal fun ScanImportConfirmCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = palette.surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(palette.shapeLg),
         border = BorderStroke(1.dp, palette.pine),
-        shadowElevation = if (palette.isEink) 0.dp else 10.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -197,6 +198,7 @@ internal fun ScanImportConfirmCard(
                 Switch(
                     checked = importProgress,
                     onCheckedChange = onToggleImportProgress,
+                    colors = banReadSwitchColors(),
                 )
             }
             CompactActionButton(
