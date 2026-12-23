@@ -386,6 +386,28 @@ internal fun CompanionStageBody(
                 )
             }
         }
+
+        is AuditedArtifact.CompanionGuide -> {
+            BanReadSurfaceCard {
+                ArtifactHeader(
+                    caption = artifact.caption,
+                    state = state,
+                    onTogglePin = onTogglePin,
+                    onExport = onExport,
+                    onSaveNote = onSaveNote,
+                    onRetryTool = onRetryTool,
+                )
+                if (artifact.pre.opening.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = artifact.pre.opening,
+                        color = palette.ink2,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
+                    )
+                }
+            }
+        }
     }
 
     if (state.desktopNotes.isNotEmpty()) {
@@ -933,5 +955,8 @@ private fun artifactBlocks(artifact: AuditedArtifact): List<BlockId> = when (art
         .flatMap { it.blocks }
         .distinct()
     is AuditedArtifact.FallbackList -> artifact.items.flatMap { it.blocks }.distinct()
-    is AuditedArtifact.StructuredDiagram, is AuditedArtifact.MarkdownReadCard -> emptyList()
+    is AuditedArtifact.StructuredDiagram,
+    is AuditedArtifact.MarkdownReadCard,
+    is AuditedArtifact.CompanionGuide,
+    -> emptyList()
 }

@@ -164,58 +164,131 @@ internal class RoomCompanionEngine(
             conversationId = "companion:${request.workId.raw}",
         )
 
-        var completedText: String? = null
-        var completedTokens: Long? = null
-        var failed: AppFailure? = null
-
-        aiRuntime.streamCompletion(llmRequest).collect { event ->
-            when (event) {
-                is LlmStreamEvent.ThinkingDelta -> {
-                    emit(CompanionEvent.StreamingDelta(delta = event.delta, isThinking = true))
-                }
-                is LlmStreamEvent.ContentDelta -> {
-                    if (!builtPrompt.expectJson) {
-                        emit(CompanionEvent.StreamingDelta(delta = event.delta, isThinking = false))
+        var rawResponse = ""
+        var completedTokens = 0L
+        val startedMs = System.currentTimeMillis()
+        val artifact: AuditedArtifact
+        if (effectiveToolId == CompanionGuideAuditor.TOOL_ID) {
+            val spec = profileRegistry.companionSpec(profileId, subKind)
+            var currentPrompt = builtPrompt.userPrompt
+            var outcome: CompanionGuideAuditOutcome? = null
+            var lastMissing: List<String> = emptyList()
+            var lastError: AppFailure? = null
+            for (attempt in 0..1) {
+                var attemptText: String? = null
+                var attemptTokens: Long? = null
+                var attemptFailed: AppFailure? = null
+                aiRuntime.streamCompletion(llmRequest.copy(userPrompt = currentPrompt)).collect { event ->
+                    when (event) {
+                        is LlmStreamEvent.ThinkingDelta -> {
+                            emit(CompanionEvent.StreamingDelta(delta = event.delta, isThinking = true))
+                        }
+                        is LlmStreamEvent.ContentDelta -> Unit
+                        is LlmStreamEvent.Completed -> {
+                            attemptText = event.fullText
+                            attemptTokens = event.usage?.effectiveTotal
+                        }
+                        is LlmStreamEvent.Failed -> {
+                            attemptFailed = event.failure
+                        }
                     }
                 }
-                is LlmStreamEvent.Completed -> {
-                    completedText = event.fullText
-                    completedTokens = event.usage?.effectiveTotal
+                if (attemptFailed != null) {
+                    emit(CompanionEvent.Failure(attemptFailed!!))
+                    return@flow
                 }
-                is LlmStreamEvent.Failed -> {
-                    failed = event.failure
+                rawResponse = attemptText.orEmpty()
+                completedTokens += (attemptTokens ?: 0L)
+                val audited = CompanionGuideAuditor.auditRawResponse(
+                    rawText = rawResponse,
+                    blocks = ctx.blocks,
+                    chapterTitle = ctx.chapterTitle,
+                    readType = profileId.raw,
+                    elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L),
+                )
+                if (audited != null && audited.missingSections.isEmpty()) {
+                    outcome = audited
+                    break
+                }
+                lastMissing = audited?.missingSections ?: listOf("valid_json")
+                lastError = AppFailure.NetworkOrSyncConflict(
+                    if (audited == null) {
+                        "模型返回未能解析为三态伴读 JSON，请重试"
+                    } else {
+                        "三态伴读缺少关键内容：${lastMissing.joinToString("、")}"
+                    },
+                )
+                if (attempt == 0 && audited != null) {
+                    currentPrompt = CompanionGuidePrompts.buildRetryUserPrompt(
+                        originalUserPrompt = builtPrompt.userPrompt,
+                        missing = audited.missingSections,
+                        spec = spec,
+                    )
+                } else {
+                    break
                 }
             }
-        }
-
-        failed?.let {
-            emit(CompanionEvent.Failure(it))
-            return@flow
-        }
-
-        val rawResponse = completedText.orEmpty()
-        val artifact: AuditedArtifact = if (builtPrompt.expectJson) {
-            BlueprintAuditor.auditRawResponse(
-                rawText = rawResponse,
-                validBlockIds = ctx.validBlockIds,
-                fallbackBlockIds = ctx.fallbackBlockIds,
-                requestedBlueprint = builtPrompt.effectiveBlueprint,
-                requestedAction = builtPrompt.effectiveAction,
-            )
+            val finalOutcome = outcome
+            if (finalOutcome == null) {
+                emit(CompanionEvent.Failure(lastError ?: AppFailure.NetworkOrSyncConflict("三态伴读生成未完成，请重试")))
+                return@flow
+            }
+            artifact = finalOutcome.guide
         } else {
-            AuditedArtifact.MarkdownReadCard(
-                caption = "${ctx.chapterTitle} · ${toolLabel(profileId, builtPrompt.effectiveAction)}",
-                readingNote = "可对照原文段落核验",
-                summary = rawResponse.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(140),
-                auditLog = listOf("Markdown伴读回答生成完成。"),
-                markdown = rawResponse,
-            )
+            var completedText: String? = null
+            var singleTokens: Long? = null
+            var failed: AppFailure? = null
+
+            aiRuntime.streamCompletion(llmRequest).collect { event ->
+                when (event) {
+                    is LlmStreamEvent.ThinkingDelta -> {
+                        emit(CompanionEvent.StreamingDelta(delta = event.delta, isThinking = true))
+                    }
+                    is LlmStreamEvent.ContentDelta -> {
+                        if (!builtPrompt.expectJson) {
+                            emit(CompanionEvent.StreamingDelta(delta = event.delta, isThinking = false))
+                        }
+                    }
+                    is LlmStreamEvent.Completed -> {
+                        completedText = event.fullText
+                        singleTokens = event.usage?.effectiveTotal
+                    }
+                    is LlmStreamEvent.Failed -> {
+                        failed = event.failure
+                    }
+                }
+            }
+
+            failed?.let {
+                emit(CompanionEvent.Failure(it))
+                return@flow
+            }
+
+            rawResponse = completedText.orEmpty()
+            completedTokens = singleTokens ?: 0L
+            artifact = if (builtPrompt.expectJson) {
+                BlueprintAuditor.auditRawResponse(
+                    rawText = rawResponse,
+                    validBlockIds = ctx.validBlockIds,
+                    fallbackBlockIds = ctx.fallbackBlockIds,
+                    requestedBlueprint = builtPrompt.effectiveBlueprint,
+                    requestedAction = builtPrompt.effectiveAction,
+                )
+            } else {
+                AuditedArtifact.MarkdownReadCard(
+                    caption = "${ctx.chapterTitle} · ${toolLabel(profileId, builtPrompt.effectiveAction)}",
+                    readingNote = "可对照原文段落核验",
+                    summary = rawResponse.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(140),
+                    auditLog = listOf("Markdown伴读回答生成完成。"),
+                    markdown = rawResponse,
+                )
+            }
         }
 
         val serialized = json.encodeToString(AuditedArtifact.serializer(), artifact)
         val now = System.currentTimeMillis()
         val approxTokens = ceil((builtPrompt.systemPrompt.length + builtPrompt.userPrompt.length + rawResponse.length) * 1.1).toLong()
-        val tokenCost = completedTokens?.takeIf { it > 0L } ?: approxTokens
+        val tokenCost = completedTokens.takeIf { it > 0L } ?: approxTokens
         val previousPin = evictedPinned || (dao.getExactResult(
             workId = request.workId.raw,
             scopeKey = scopeKey,
@@ -443,7 +516,11 @@ internal class RoomCompanionEngine(
         }
         val totalChars = builtPrompt.systemPrompt.length + builtPrompt.userPrompt.length
         val inputTokens = ceil(totalChars * 1.15).toLong()
-        val outputTokens = if (builtPrompt.expectJson) 1_200L else 800L
+        val outputTokens = when {
+            effectiveToolId.raw == CompanionGuideAuditor.TOOL_ID -> 2_400L
+            builtPrompt.expectJson -> 1_200L
+            else -> 800L
+        }
         val providerProfiles = aiRuntime.listProviderProfiles()
         val contextWindow = (
             providerProfiles.firstOrNull { it.isDefaultCompanion }
@@ -517,6 +594,7 @@ internal class RoomCompanionEngine(
                 .firstOrNull { it.isNotBlank() }
                 ?.trimStart('#', ' ')
                 .orEmpty()
+            is AuditedArtifact.CompanionGuide -> artifact.pre.opening.ifBlank { artifact.post.coreThesis }
             is AuditedArtifact.FallbackList -> artifact.fallbackNotice
             else -> ""
         }
@@ -825,6 +903,7 @@ internal class RoomCompanionEngine(
         profile.blueprints.firstOrNull { it.blueprint == action }?.let { return it.label }
         profile.extensions.firstOrNull { it.action == action }?.let { return it.label }
         return when (action) {
+            CompanionGuideAuditor.TOOL_ID -> "三态伴读"
             "chapter_map" -> "章节导图"
             "diagram" -> "一键图解"
             "explain" -> "白话解释"

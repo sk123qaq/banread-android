@@ -96,6 +96,39 @@ sealed interface AuditedArtifact {
         override val auditLog: List<String> = emptyList(),
         val markdown: String,
     ) : AuditedArtifact
+
+    @Serializable
+    data class CompanionGuide(
+        @OptIn(ExperimentalSerializationApi::class)
+        @EncodeDefault
+        override val blueprint: String = "companion_guide",
+        override val caption: String = "三态伴读",
+        @SerialName("reading_note")
+        override val readingNote: String = "",
+        override val summary: String = "",
+        @SerialName("audit_log")
+        override val auditLog: List<String> = emptyList(),
+        val schema: String = COMPANION_GUIDE_SCHEMA,
+        @SerialName("read_type")
+        val readType: String = "",
+        val model: String = "",
+        @SerialName("elapsed_ms")
+        val elapsedMs: Long = 0L,
+        @SerialName("genre_label")
+        val genreLabel: String = "",
+        @SerialName("read_minutes")
+        val readMinutes: String = "",
+        @SerialName("concept_terms")
+        val conceptTerms: List<String> = emptyList(),
+        val people: List<CompanionPerson> = emptyList(),
+        val pre: CompanionPre = CompanionPre(),
+        val during: CompanionDuring = CompanionDuring(),
+        val post: CompanionPost = CompanionPost(),
+    ) : AuditedArtifact {
+        companion object {
+            const val COMPANION_GUIDE_SCHEMA = "reading.companion.v1"
+        }
+    }
 }
 
 @Serializable
@@ -130,6 +163,7 @@ object AuditedArtifactSerializer : JsonContentPolymorphicSerializer<AuditedArtif
         val obj = element.jsonObject
         val bp = obj["blueprint"]?.jsonPrimitive?.contentOrNull.orEmpty()
         return when {
+            bp == "companion_guide" -> AuditedArtifact.CompanionGuide.serializer()
             bp == "fallback_list" -> AuditedArtifact.FallbackList.serializer()
             bp in EXTENSION_BLUEPRINTS -> AuditedArtifact.ExtensionDossier.serializer()
             bp == "markdown_read_card" || "markdown" in obj -> AuditedArtifact.MarkdownReadCard.serializer()

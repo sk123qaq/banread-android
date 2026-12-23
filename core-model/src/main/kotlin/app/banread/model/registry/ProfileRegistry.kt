@@ -147,6 +147,9 @@ class ProfileRegistry private constructor(
     fun profileById(id: ReadProfileId): ReadProfile =
         profilesById[id.raw] ?: profilesById.getValue(defaultReadType.raw)
 
+    fun companionSpec(id: ReadProfileId, subKind: String? = null): CompanionProfileSpec =
+        CompanionProfileSpecs.forReadType(id, subKind)
+
     fun resolveProfile(subject1: String?, subject2: String? = null): ResolvedProfile {
         val cleaned = listOfNotNull(subject1, subject2)
             .map { it.trim() }

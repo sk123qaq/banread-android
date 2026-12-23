@@ -297,7 +297,7 @@ internal object PromptCatalog {
 
     fun isStructuredTool(toolId: ToolId, profileRegistry: ProfileRegistry, readProfileId: ReadProfileId): Boolean {
         val raw = toolId.raw.trim().lowercase()
-        if (raw == "diagram" || raw == "chapter_map") return true
+        if (raw == "diagram" || raw == "chapter_map" || raw == CompanionGuideAuditor.TOOL_ID) return true
         if (raw in BLUEPRINT_SCHEMA_HINTS || raw in EXTENSION_PROMPT_SPECS) return true
         val profile = profileRegistry.profileById(readProfileId)
         return profile.blueprints.any { it.blueprint == raw } || profile.extensions.any { it.action == raw }
@@ -312,6 +312,9 @@ internal object PromptCatalog {
         question: String = "",
     ): BuiltPrompt {
         val rawTool = toolId.raw.trim().lowercase()
+        if (rawTool == CompanionGuideAuditor.TOOL_ID) {
+            return CompanionGuidePrompts.build(readProfileId, literatureSubKind, ctx)
+        }
         val readType = readProfileId.raw
         val profile = profileRegistry.profileById(readProfileId)
 

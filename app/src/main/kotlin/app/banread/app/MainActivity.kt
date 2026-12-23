@@ -461,10 +461,13 @@ private fun BanReadAppRoot(
         val vm = companionVm
         when {
             vm != null && companionState.isFullscreenVizOpen -> vm.setFullscreenVizOpen(false)
-            vm != null && (companionState.detent == CompanionDetent.FULL || companionState.detent == CompanionDetent.HALF) -> {
-                vm.setDetent(CompanionDetent.PEEK)
+            vm != null && companionState.detent != CompanionDetent.CLOSED && companionState.inToolDetail -> {
+                vm.exitToolDetail()
             }
-            vm != null && companionState.detent == CompanionDetent.PEEK -> {
+            vm != null && companionState.detent != CompanionDetent.CLOSED && companionState.showGlossary -> {
+                vm.closeGlossary()
+            }
+            vm != null && companionState.detent != CompanionDetent.CLOSED -> {
                 vm.setDetent(CompanionDetent.CLOSED)
             }
             else -> popBack()

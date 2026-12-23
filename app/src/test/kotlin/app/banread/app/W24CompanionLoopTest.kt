@@ -263,7 +263,7 @@ class W24CompanionLoopTest {
         assertEquals(true, companion.pinnedUpdates.last().second)
         assertTrue(vm.uiState.value.isActiveArtifactPinned)
 
-        vm.selectTool(ToolId("compare_context"))
+        vm.selectTool(ToolId("historical_dossier"))
         vm.startActiveTool()
         val stale = vm.uiState.value
         assertTrue(stale.isActiveArtifactStale)
@@ -366,9 +366,9 @@ class W24CompanionLoopTest {
         }
 
         vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
-        vm.selectTool(ToolId("compare_context"))
+        vm.selectTool(ToolId("historical_dossier"))
         vm.startActiveTool()
-        assertEquals("多史家视角对照", vm.uiState.value.attachedContextLabel)
+        assertEquals("人物与名物档案", vm.uiState.value.attachedContextLabel)
 
         vm.askFollowUp("这段档案可靠吗")
 
@@ -481,20 +481,35 @@ class W24CompanionLoopTest {
             }
         }
 
-        // 章节作用域下有两个已缓存维度：打开抽屉即自动从缓存加载，不再停在「开始生成」。
+        // 章节作用域下打开抽屉时仅自动加载三态伴读缓存，独立工具按需点选读缓存（不抢占三态主视图）。
+        val cachedGuide = AuditedArtifact.CompanionGuide(caption = "缓存三态伴读", readType = "history")
+        companion.runToolHandler = { request ->
+            when {
+                request.tool.raw == "companion_guide" -> listOf(CompanionEvent.CachedHit(cachedGuide, isStale = false, isPinned = false, tokenCost = 30L))
+                request.forceRefresh -> listOf(CompanionEvent.Done(freshCard))
+                else -> listOf(CompanionEvent.CachedHit(cachedCard, isStale = false, isPinned = true, tokenCost = 42L))
+            }
+        }
         companion.cachedToolsByChapter[1] = listOf(
+            CachedToolSummary(ToolId("companion_guide"), "chapter:01", isPinned = false, isStale = false, tokenCost = 30L, updatedAtMs = 3L),
             CachedToolSummary(ToolId("parallel_timeline"), "chapter:01", isPinned = true, isStale = false, tokenCost = 42L, updatedAtMs = 1L),
             CachedToolSummary(ToolId("chapter_map"), "chapter:01", isPinned = false, isStale = false, tokenCost = 8L, updatedAtMs = 2L),
         )
         vm.openSheet(workId = workId, currentOrdinal = ChapterOrdinal(1), detent = CompanionDetent.HALF)
-        assertEquals("缓存的平行时间线", vm.uiState.value.activeArtifact?.caption)
-        assertEquals(42L, vm.uiState.value.activeArtifactTokenCost)
+        assertEquals("缓存三态伴读", vm.uiState.value.companionGuide?.caption)
         assertTrue(vm.uiState.value.cachedToolIds.contains(ToolId("parallel_timeline")))
         assertEquals(1, companion.runToolRequests.size)
+        assertEquals(ToolId("companion_guide"), companion.runToolRequests.single().tool)
 
-        // 点选另一个绿点维度同样直接读缓存（forceRefresh = false）。
-        vm.selectTool(ToolId("chapter_map"))
+        // 点选已缓存的读后工具同样直接读缓存（forceRefresh = false）。
+        vm.selectTool(ToolId("parallel_timeline"))
+        assertEquals("缓存的平行时间线", vm.uiState.value.activeArtifact?.caption)
+        assertEquals(42L, vm.uiState.value.activeArtifactTokenCost)
         assertEquals(2, companion.runToolRequests.size)
+        assertFalse(companion.runToolRequests.last().forceRefresh)
+
+        vm.selectTool(ToolId("chapter_map"))
+        assertEquals(3, companion.runToolRequests.size)
         assertFalse(companion.runToolRequests.last().forceRefresh)
 
         // 选段作用域不串用章节绿点。

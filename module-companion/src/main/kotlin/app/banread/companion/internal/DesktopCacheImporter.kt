@@ -52,6 +52,11 @@ internal class DesktopCacheImporter(
                 importChapterMap(workId, scopeKey, chapterSha, mapFile, validBlockIds, fallbackBlocks)
             }
 
+            val companionFile = File(chDir, "companion.json")
+            if (companionFile.isFile) {
+                importCompanionGuide(workId, scopeKey, chapterSha, companionFile, chSlice?.title.orEmpty(), chSlice?.blocks.orEmpty())
+            }
+
             val toolsDir = File(chDir, "chapter_tools")
             if (toolsDir.isDirectory) {
                 toolsDir.listFiles()
@@ -96,6 +101,36 @@ internal class DesktopCacheImporter(
             toolId = "chapter_map",
             chapterSha = effectiveSha,
             artifact = artifact,
+            tokenCost = 0L,
+            isPinned = false,
+        )
+    }
+
+    private suspend fun importCompanionGuide(
+        workId: WorkId,
+        scopeKey: String,
+        chapterSha: String,
+        file: File,
+        chapterTitle: String,
+        blocks: List<app.banread.model.BookBlock>,
+    ) {
+        val rawText = file.readText(Charsets.UTF_8)
+        val obj = JsonRepair.parseObject(rawText) ?: return
+        val effectiveSha = chapterSha.ifEmpty { obj.str("source_sha256") }
+        val outcome = CompanionGuideAuditor.auditJsonObject(
+            parsed = obj,
+            blocks = blocks,
+            chapterTitle = chapterTitle,
+            readType = obj.str("read_type"),
+            model = obj.str("model"),
+            elapsedMs = (obj["elapsed_ms"] as? JsonPrimitive)?.longOrNull ?: 0L,
+        )
+        saveCacheRow(
+            workId = workId,
+            scopeKey = scopeKey,
+            toolId = CompanionGuideAuditor.TOOL_ID,
+            chapterSha = effectiveSha,
+            artifact = outcome.guide,
             tokenCost = 0L,
             isPinned = false,
         )
