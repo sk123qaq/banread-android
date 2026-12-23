@@ -65,6 +65,7 @@ internal suspend fun exportActiveArtifact(
         }
         is AuditedArtifact.ExtensionDossier,
         is AuditedArtifact.MarkdownReadCard,
+        is AuditedArtifact.CompanionGuide,
         -> {
             file = File(dir, "companion_$stamp.md")
             val markdown = CompanionArtifactFormatter.formatArtifactAsMarkdown(artifact)

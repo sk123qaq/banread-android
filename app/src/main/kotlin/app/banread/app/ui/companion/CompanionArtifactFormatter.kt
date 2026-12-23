@@ -49,9 +49,50 @@ object CompanionArtifactFormatter {
                 }
                 appendStructuredDiagramBody(artifact)
             }
+            is AuditedArtifact.CompanionGuide -> appendCompanionGuide(artifact)
         }
-        if (artifact.readingNote.isNotBlank() && artifact !is AuditedArtifact.StructuredDiagram) {
+        if (artifact.readingNote.isNotBlank() && artifact !is AuditedArtifact.StructuredDiagram && artifact !is AuditedArtifact.CompanionGuide) {
             append("\n---\n\n> ").append(artifact.readingNote.trim()).append('\n')
+        }
+    }
+
+    private fun StringBuilder.appendCompanionGuide(guide: AuditedArtifact.CompanionGuide) {
+        if (guide.genreLabel.isNotBlank() || guide.readMinutes.isNotBlank()) {
+            append(listOf(guide.genreLabel, guide.readMinutes).filter { it.isNotBlank() }.joinToString(" · "))
+            append("\n\n")
+        }
+        if (guide.pre.opening.isNotBlank()) {
+            append("## 读前\n\n").append(guide.pre.opening).append("\n\n")
+        }
+        if (guide.pre.stops.isNotEmpty()) {
+            append("### 阅读路标\n\n")
+            guide.pre.stops.forEachIndexed { idx, s ->
+                append(idx + 1).append(". **").append(s.title).append("**")
+                if (s.pctLabel.isNotBlank()) append("（").append(s.pctLabel).append('）')
+                if (s.desc.isNotBlank()) append("：").append(s.desc)
+                append('\n')
+            }
+            append('\n')
+        }
+        if (guide.during.notes.isNotEmpty()) {
+            append("## 读中\n\n")
+            guide.during.notes.forEach { n ->
+                append("### ").append(n.title)
+                if (n.pctLabel.isNotBlank()) append("（").append(n.pctLabel).append('）')
+                append('\n')
+                if (n.move.isNotBlank()) append(n.move).append('\n')
+                n.quotes.forEach { q -> append("> “").append(q.text).append("”\n") }
+                append('\n')
+            }
+        }
+        append("## 读后\n\n")
+        if (guide.post.coreThesis.isNotBlank()) {
+            append("**核心论点**：").append(guide.post.coreThesis).append("\n\n")
+        }
+        guide.post.hooks.forEach { h ->
+            append("- **").append(h.headline).append("**")
+            if (h.quote.isNotBlank()) append(" — “").append(h.quote).append('”')
+            append('\n')
         }
     }
 
@@ -75,6 +116,12 @@ object CompanionArtifactFormatter {
             }
             is AuditedArtifact.FallbackList -> artifact.items.joinToString("\n") { "${it.label}：${it.detail}" }
             is AuditedArtifact.StructuredDiagram -> formatArtifactAsMarkdown(artifact)
+            is AuditedArtifact.CompanionGuide -> buildString {
+                if (artifact.pre.opening.isNotBlank()) append("开卷：").append(artifact.pre.opening).append('\n')
+                if (artifact.post.coreThesis.isNotBlank()) append("核心论点：").append(artifact.post.coreThesis).append('\n')
+                artifact.pre.stops.take(5).forEach { append("路标：").append(it.title).append(" — ").append(it.desc).append('\n') }
+                artifact.post.hooks.take(3).forEach { append("锚点：").append(it.headline).append('\n') }
+            }
         }
         val clean = full.trim()
         if (clean.length <= maxChars) return clean

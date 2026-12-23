@@ -28,6 +28,7 @@ internal data class BuiltCompanionContext(
     val fallbackBlockIds: List<BlockId>,
     val coveredBlocks: Int,
     val sampled: Boolean,
+    val blocks: List<BookBlock> = emptyList(),
 )
 
 internal sealed interface ContextBuildOutcome {
@@ -131,6 +132,7 @@ internal class ContextBuilder(
                 fallbackBlockIds = fallbackIds,
                 coveredBlocks = selectedIds.size,
                 sampled = false,
+                blocks = ch.blocks,
             ),
         )
     }
@@ -169,6 +171,7 @@ internal class ContextBuilder(
                 fallbackBlockIds = fallbackIds,
                 coveredBlocks = covered,
                 sampled = sampled,
+                blocks = ch.blocks,
             ),
         )
     }

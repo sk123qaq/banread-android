@@ -9,22 +9,21 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -40,20 +39,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.banread.app.ui.components.BanReadIcons
-import app.banread.app.ui.components.BanReadSealDot
 import app.banread.app.ui.components.SingleLinePill
-import app.banread.app.ui.components.banReadFloatingShadow
 import app.banread.app.ui.components.formatProfileBadge
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.BlockId
-import app.banread.model.ToolId
 import kotlinx.coroutines.delay
 
 @Composable
@@ -63,9 +60,7 @@ internal fun CompanionToastBanner(
     modifier: Modifier = Modifier,
 ) {
     val palette = BanReadTheme.palette
-    if (message == null) {
-        return
-    }
+    if (message == null) return
     LaunchedEffect(message) {
         delay(3_500)
         onDismiss()
@@ -127,7 +122,7 @@ internal fun CompanionDragHandleHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.paper)
+            .background(palette.surface)
             .pointerInput(isLandscape) {
                 detectVerticalDragGestures(
                     onDragStart = { latestOnDragStart() },
@@ -136,17 +131,18 @@ internal fun CompanionDragHandleHeader(
                     onDragCancel = { latestOnDragEnd() },
                 )
             }
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 0.dp),
     ) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
+                .padding(end = 10.dp)
                 .width(34.dp)
                 .height(3.5.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(palette.lineStrong),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -154,7 +150,7 @@ internal fun CompanionDragHandleHeader(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Row(
@@ -162,7 +158,7 @@ internal fun CompanionDragHandleHeader(
                         .clip(RoundedCornerShape(palette.cornerButton))
                         .clickable(onClick = onPerspectiveClick)
                         .defaultMinSize(minHeight = 44.dp)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
@@ -176,25 +172,24 @@ internal fun CompanionDragHandleHeader(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "视角",
+                        text = "▾",
                         color = palette.ink3,
                         fontSize = 11.sp,
                     )
                 }
-                Surface(
-                    color = palette.surfaceSubtle,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        text = "第 ${state.currentChapterOrdinal.value} 章",
-                        color = palette.ink3,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
-                }
+                Text(
+                    text = "·",
+                    color = palette.ink3,
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = "第 ${state.currentChapterOrdinal.value} 章",
+                    color = palette.ink3,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
 
             Row(
@@ -205,18 +200,17 @@ internal fun CompanionDragHandleHeader(
                     Surface(
                         modifier = Modifier
                             .matchParentSize()
-                            .padding(vertical = 5.dp),
+                            .padding(vertical = 6.dp),
                         color = palette.surfaceSubtle,
-                        shape = RoundedCornerShape(palette.shapeSm),
+                        shape = RoundedCornerShape(999.dp),
                         border = BorderStroke(palette.borderWidth, palette.line),
                     ) {}
                     Row(
-                        modifier = Modifier.padding(horizontal = 2.dp),
+                        modifier = Modifier.padding(horizontal = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         listOf(
-                            CompanionDetent.PEEK to "收起",
                             CompanionDetent.HALF to "半屏",
                             CompanionDetent.FULL to "全屏",
                         ).forEach { (detent, label) ->
@@ -224,15 +218,15 @@ internal fun CompanionDragHandleHeader(
                             Box(
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 44.dp)
-                                    .clip(RoundedCornerShape(palette.shapeXs))
+                                    .clip(RoundedCornerShape(999.dp))
                                     .selectable(selected = active, role = Role.RadioButton) { onSnapClick(detent) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(palette.shapeXs))
+                                        .clip(RoundedCornerShape(999.dp))
                                         .background(if (active) palette.selectedContainer else Color.Transparent)
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        .padding(horizontal = 11.dp, vertical = 4.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -254,7 +248,7 @@ internal fun CompanionDragHandleHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
-                        contentDescription = "收起伴读抽屉",
+                        contentDescription = "关闭伴读抽屉",
                         tint = palette.ink3,
                         modifier = Modifier.size(16.dp),
                     )
@@ -265,23 +259,112 @@ internal fun CompanionDragHandleHeader(
 }
 
 @Composable
+internal fun CompanionStageNavBar(
+    activeStage: CompanionStage,
+    showGlossary: Boolean,
+    inToolDetail: Boolean,
+    glossaryCount: Int,
+    onSelectStage: (CompanionStage) -> Unit,
+    onToggleGlossary: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    val hairline = if (palette.isEink) palette.borderWidth else 0.75.dp
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompanionStage.entries.forEach { stage ->
+                    val selected = !showGlossary && !inToolDetail && stage == activeStage
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .semantics { this.selected = selected }
+                            .clickable(role = Role.Tab) { onSelectStage(stage) },
+                    ) {
+                        Text(
+                            text = stage.labelZh,
+                            color = if (selected) palette.ink else palette.ink3,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(bottom = 2.dp),
+                        )
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .width(28.dp)
+                                    .height(2.dp)
+                                    .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+                                    .background(palette.cinnabar),
+                            )
+                        }
+                    }
+                }
+            }
+
+            val glossaryActive = showGlossary && !inToolDetail
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 44.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onToggleGlossary)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "术语",
+                    color = if (glossaryActive) palette.cinnabar else palette.ink2,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (glossaryActive) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                if (glossaryCount > 0) {
+                    Text(
+                        text = glossaryCount.toString(),
+                        color = if (glossaryActive) palette.cinnabar else palette.ink3,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        HorizontalDivider(thickness = hairline, color = palette.line)
+    }
+}
+
+@Composable
 internal fun CompanionSelectionBanner(
     state: CompanionUiState,
     onSelectChapter: () -> Unit,
     onJumpToBlock: (BlockId) -> Unit,
 ) {
     val palette = BanReadTheme.palette
-    val blockLabel = when {
-        state.selectedBlockIds.size > 1 ->
-            "跨 ${state.selectedBlockIds.size} 段 [${state.selectedBlockIds.first().value}–${state.selectedBlockIds.last().value}]"
-        state.selectedBlockIds.size == 1 -> "[${state.selectedBlockIds.first().value}]"
-        else -> "所选内容"
-    }
+    val hairline = if (palette.isEink) palette.borderWidth else 0.75.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.surfaceSubtle)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -290,7 +373,7 @@ internal fun CompanionSelectionBanner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "选文精读 · $blockLabel（${state.selectedText.length} 字）",
+                text = "选段精读 · ${state.selectedText.length} 字",
                 color = palette.indigo,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -310,7 +393,7 @@ internal fun CompanionSelectionBanner(
                     )
                 }
                 SingleLinePill(
-                    text = "切到章节",
+                    text = "返回本章",
                     containerColor = palette.surface,
                     contentColor = palette.ink2,
                     borderColor = palette.lineStrong,
@@ -327,117 +410,7 @@ internal fun CompanionSelectionBanner(
             overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-@Composable
-internal fun CompanionToolMatrix(
-    tools: List<CompanionToolItem>,
-    activeToolId: ToolId,
-    greenToolIds: Set<ToolId>,
-    runningToolIds: Set<ToolId>,
-    onSelectTool: (ToolId) -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    val columns = 3
-    val rows = tools.chunked(columns)
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        rows.forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                rowItems.forEach { tool ->
-                    val selected = tool.toolId == activeToolId
-                    val isReady = tool.toolId in greenToolIds
-                    val isRunning = tool.toolId in runningToolIds
-                    val useFloating = palette.floatingStyle
-                    val tileShape = RoundedCornerShape(palette.cornerCard)
-                    val bgColor = when {
-                        useFloating -> palette.surface
-                        selected -> palette.selectedContainer
-                        else -> palette.surface
-                    }
-                    val fgColor = if (selected) palette.selectedContent else palette.ink
-                    val border = when {
-                        useFloating -> null
-                        selected -> BorderStroke(palette.borderWidth, palette.cinnabar)
-                        isReady -> BorderStroke(palette.borderWidth, palette.pine.copy(alpha = 0.45f))
-                        else -> BorderStroke(palette.borderWidth, palette.line)
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(64.dp)
-                            .then(
-                                if (useFloating) {
-                                    Modifier.banReadFloatingShadow(if (selected) 6.dp else 2.dp, tileShape, palette)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .clip(tileShape)
-                            .clickable { onSelectTool(tool.toolId) },
-                        color = bgColor,
-                        shape = tileShape,
-                        border = border,
-                        shadowElevation = 0.dp,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 6.dp, vertical = 7.dp),
-                        ) {
-                            if (isReady || isRunning) {
-                                val dotColor = if (isRunning) palette.amber else palette.pine
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor),
-                                )
-                            } else if (useFloating && selected) {
-                                BanReadSealDot(
-                                    color = palette.cinnabar,
-                                    size = 5.dp,
-                                    modifier = Modifier.align(Alignment.TopEnd),
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = toolIcon(tool.toolId.raw),
-                                    contentDescription = null,
-                                    tint = if (selected) fgColor else if (isReady) palette.pine else palette.ink2,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Text(
-                                    text = tool.label,
-                                    color = fgColor,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    lineHeight = 15.sp,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-                repeat(columns - rowItems.size) {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-    }
+    HorizontalDivider(thickness = hairline, color = palette.line)
 }
 
 internal fun toolIcon(toolId: String): ImageVector = when (toolId) {
@@ -449,7 +422,7 @@ internal fun toolIcon(toolId: String): ImageVector = when (toolId) {
         BanReadIcons.GraphNodes
     "spatial_route" -> BanReadIcons.LinkArrow
     "method_audit", "boundary_check", "counterexample_lab", "critique" -> BanReadIcons.ShieldAudit
-    "actor_incentives", "sparring_dossier", "compare_context" -> BanReadIcons.ShieldAudit
+    "actor_incentives", "sparring_dossier" -> BanReadIcons.ShieldAudit
     "checklist", "historical_dossier", "concept_glossary", "craft_notes" -> BanReadIcons.ListBullet
     "explain", "translate", "ask" -> BanReadIcons.Sparkles
     else -> BanReadIcons.ListBullet

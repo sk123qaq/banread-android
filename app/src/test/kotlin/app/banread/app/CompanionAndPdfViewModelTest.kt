@@ -60,11 +60,10 @@ class CompanionAndPdfViewModelTest {
         )
 
         val toolIds = vm.uiState.value.tools.map { it.toolId.raw }
-        // 章节与全书 scope：chapter_map + 蓝图 + 扩展；通用工具（explain/translate 等）只在 SELECTION scope
         assertTrue("chapter_map" in toolIds)
         assertTrue("parallel_timeline" in toolIds)
         assertTrue("historical_causality" in toolIds)
-        assertTrue("compare_context" in toolIds)
+        assertFalse("compare_context" in toolIds)
         assertFalse("explain" in toolIds)
         assertFalse("ask" in toolIds)
 
@@ -73,11 +72,11 @@ class CompanionAndPdfViewModelTest {
         assertEquals(ToolScope.Chapter(ChapterOrdinal(3)), companion.runToolRequests.last().scope)
 
         val tokensBefore = companion.llmTokenCalls
-        vm.selectTool(ToolId("compare_context"))
+        vm.selectTool(ToolId("historical_dossier"))
         vm.startActiveTool()
         assertTrue(companion.llmTokenCalls > tokensBefore)
         assertNull(vm.uiState.value.toolFailure)
-        assertEquals(ToolId("compare_context"), companion.runToolRequests.last().tool)
+        assertEquals(ToolId("historical_dossier"), companion.runToolRequests.last().tool)
         assertEquals(ToolScope.Chapter(ChapterOrdinal(3)), companion.runToolRequests.last().scope)
 
         vizHost.hostCallback?.invoke(VizHostEvent.OpenFullscreen)
