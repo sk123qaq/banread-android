@@ -23,6 +23,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -275,7 +276,7 @@ fun ReflowReaderScreen(
                         }
                     },
                     color = palette.ink3,
-                    fontSize = 10.5.sp,
+                    fontSize = 11.5.sp,
                 )
                 CompanionPill(
                     runningCount = companionRunningCount,
@@ -301,8 +302,8 @@ fun ReflowReaderScreen(
                 Surface(
                     modifier = Modifier.clickable { viewModel.returnToPreFootnoteLocation() },
                     color = palette.pine,
-                    shape = RoundedCornerShape(999.dp),
-                    shadowElevation = if (palette.isEink) 0.dp else 3.dp,
+                    shape = RoundedCornerShape(palette.cornerChip),
+                    shadowElevation = palette.hudElevation,
                 ) {
                     Text(
                         text = "↩ 返回原阅读处",
@@ -324,8 +325,8 @@ fun ReflowReaderScreen(
                         onOpenCompanion(ord, null, "", null, emptyList())
                     },
                     color = palette.indigo,
-                    shape = RoundedCornerShape(999.dp),
-                    shadowElevation = if (palette.isEink) 0.dp else 3.dp,
+                    shape = RoundedCornerShape(palette.cornerChip),
+                    shadowElevation = palette.hudElevation,
                 ) {
                     Text(
                         text = "↩ 返回伴读图谱",
@@ -622,15 +623,21 @@ private fun CompanionPill(
         hasUnreadDone -> "已生成 · 查看"
         else -> "伴读"
     }
-    Surface(
-        modifier = Modifier.clickable(onClick = onClick),
-        color = fabBg,
-        shape = RoundedCornerShape(999.dp),
-        shadowElevation = if (palette.isEink) 0.dp else 3.dp,
-        border = if (palette.isEink) BorderStroke(1.dp, Color.Black) else null,
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(RoundedCornerShape(palette.cornerChip))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
+        Surface(
+            color = fabBg,
+            shape = RoundedCornerShape(palette.cornerChip),
+            shadowElevation = palette.hudElevation,
+            border = if (palette.isEink) BorderStroke(1.dp, Color.Black) else null,
+        ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -656,6 +663,7 @@ private fun CompanionPill(
                 maxLines = 1,
                 softWrap = false,
             )
+            }
         }
     }
 }
@@ -666,7 +674,7 @@ private fun LoadingSkeleton(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         color = palette.surface.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(palette.shapeMd),
         border = BorderStroke(palette.borderWidth, palette.line),
     ) {
         Row(
@@ -695,9 +703,9 @@ private fun ReaderErrorCard(
     Surface(
         modifier = modifier,
         color = palette.surface,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(palette.shapeMd),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
-        shadowElevation = if (palette.isEink) 0.dp else 6.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -745,7 +753,7 @@ private fun ReaderTopHud(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = palette.surface.copy(alpha = 0.96f),
-        shadowElevation = if (palette.isEink) 0.dp else 3.dp,
+        shadowElevation = palette.hudElevation,
     ) {
         Column(
             modifier = Modifier
@@ -828,7 +836,7 @@ private fun ReaderBottomHud(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = palette.surface.copy(alpha = 0.96f),
-        shadowElevation = if (palette.isEink) 0.dp else 4.dp,
+        shadowElevation = palette.hudElevation,
     ) {
         Column {
             HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
@@ -875,7 +883,7 @@ private fun ReaderBottomHud(
                 )
                 CompactActionButton(
                     label = "伴读",
-                    primary = true,
+                    primary = false,
                     onClick = onOpenCompanion,
                 )
                 CompactActionButton(
@@ -919,11 +927,12 @@ private fun ProgressSeekRow(
     ) {
         Text(
             text = "‹ 上一章",
-            color = if (state.hasPreviousChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
+            color = if (state.hasPreviousChapter) palette.ink else palette.disabledContent,
             fontSize = 11.5.sp,
             modifier = Modifier
+                .defaultMinSize(minHeight = 44.dp)
                 .clickable(enabled = state.hasPreviousChapter, onClick = onPrevChapter)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
         )
         Slider(
             value = sliderFraction,
@@ -940,11 +949,12 @@ private fun ProgressSeekRow(
         )
         Text(
             text = "下一章 ›",
-            color = if (state.hasNextChapter) palette.ink else palette.ink3.copy(alpha = 0.4f),
+            color = if (state.hasNextChapter) palette.ink else palette.disabledContent,
             fontSize = 11.5.sp,
             modifier = Modifier
+                .defaultMinSize(minHeight = 44.dp)
                 .clickable(enabled = state.hasNextChapter, onClick = onNextChapter)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
         )
     }
 }
@@ -976,9 +986,9 @@ private fun SelectionFloatingActionBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = palette.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(palette.cornerCard),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
-        shadowElevation = if (palette.isEink) 0.dp else 6.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),

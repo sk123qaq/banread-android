@@ -467,7 +467,7 @@ fun BookDetailScreen(
             onDismissRequest = { confirmClearCache = false },
             containerColor = palette.surface,
             title = { Text("清理本书伴读缓存？") },
-            text = { Text("将释放本书未置顶的 L3 伴读缓存产物（置顶笔记与图谱保持豁免）。") },
+            text = { Text("将释放本书未置顶的伴读缓存产物（置顶笔记与图谱保持豁免）。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearCache = false
@@ -660,8 +660,8 @@ private fun DetailTabBar(
                         onClick = { onSelect(tab) },
                         role = Role.Tab,
                     ),
-                color = if (selected) palette.cinnabarSoft else palette.surface,
-                shape = RoundedCornerShape(10.dp),
+                color = if (selected) palette.selectedContainer else palette.surface,
+                shape = RoundedCornerShape(palette.cornerButton),
                 border = BorderStroke(
                     if (selected) 1.5.dp else palette.borderWidth,
                     if (selected) palette.cinnabar else palette.line,
@@ -674,7 +674,7 @@ private fun DetailTabBar(
                 ) {
                     Text(
                         text = label,
-                        color = if (selected) palette.cinnabar else palette.ink2,
+                        color = if (selected) palette.selectedContent else palette.ink2,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
@@ -711,8 +711,8 @@ private fun AnnotationFilterRow(
             items(AnnotationFilter.entries, key = { it.name }) { filter ->
                 SingleLinePill(
                     text = filter.label,
-                    containerColor = if (filter == selected) palette.cinnabarSoft else palette.surface,
-                    contentColor = if (filter == selected) palette.cinnabar else palette.ink2,
+                    containerColor = if (filter == selected) palette.selectedContainer else palette.surface,
+                    contentColor = if (filter == selected) palette.selectedContent else palette.ink2,
                     borderColor = if (filter == selected) palette.cinnabar else palette.line,
                     selected = filter == selected,
                     role = Role.Tab,
@@ -1033,8 +1033,8 @@ private fun ChapterOutlineRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        color = if (isCurrent) palette.cinnabarSoft else palette.surface,
-        shape = RoundedCornerShape(10.dp),
+        color = if (isCurrent) palette.selectedContainer else palette.surface,
+        shape = RoundedCornerShape(palette.cornerCard),
         border = BorderStroke(if (isCurrent) 1.5.dp else palette.borderWidth, borderColor),
         shadowElevation = 0.dp,
     ) {
@@ -1047,7 +1047,7 @@ private fun ChapterOutlineRow(
         ) {
             Text(
                 text = item.ordinal.twoDigit(),
-                color = if (isCurrent) palette.cinnabar else palette.ink3,
+                color = if (isCurrent) palette.selectedContent else palette.ink3,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.5.sp,

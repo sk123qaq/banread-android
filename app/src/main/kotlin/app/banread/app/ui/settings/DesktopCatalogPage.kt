@@ -203,8 +203,8 @@ internal fun DesktopCatalogPage(
                     SingleLinePill(
                         text = "全选",
                         leadingIcon = Icons.Filled.Check,
-                        containerColor = if (allVisibleSelected) palette.cinnabarSoft else palette.surface,
-                        contentColor = if (allVisibleSelected) palette.cinnabar else if (visibleIds.isEmpty()) palette.ink3 else palette.ink,
+                        containerColor = if (allVisibleSelected) palette.selectedContainer else palette.surface,
+                        contentColor = if (allVisibleSelected) palette.selectedContent else if (visibleIds.isEmpty()) palette.ink3 else palette.ink,
                         borderColor = if (allVisibleSelected) palette.cinnabar else palette.lineStrong,
                         onClick = if (visibleIds.isNotEmpty() && !allVisibleSelected) {
                             { onSelectAllVisible(visibleIds) }
@@ -336,8 +336,8 @@ private fun CatalogBookRow(
 ) {
     val palette = BanReadTheme.palette
     Surface(
-        color = if (selected) palette.cinnabarSoft else palette.surface,
-        shape = RoundedCornerShape(10.dp),
+        color = if (selected) palette.selectedContainer else palette.surface,
+        shape = RoundedCornerShape(palette.cornerCard),
         border = BorderStroke(palette.borderWidth, if (selected) palette.cinnabar else palette.line),
     ) {
         Row(

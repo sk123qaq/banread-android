@@ -135,9 +135,9 @@ fun CompanionSheetOverlay(
                 .height(sheetHeightDp)
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             color = palette.paper,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = palette.shapeLg, topEnd = palette.shapeLg),
             border = BorderStroke(palette.borderWidth, palette.lineStrong),
-            shadowElevation = if (palette.isEink) 0.dp else 10.dp,
+            shadowElevation = palette.sheetElevation,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 CompanionDragHandleHeader(

@@ -219,7 +219,7 @@ internal fun DesktopConnectionHomePage(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "不连接桌面端亦可完整使用本地导入 EPUB/PDF/TXT、离线 L3 缓存、BYOK AI 伴读问答与云端分片同步。",
+                        text = "不连接桌面端亦可完整使用本地导入 EPUB/PDF/TXT、离线伴读缓存、BYOK AI 伴读问答与云端分片同步。",
                         color = palette.ink2,
                         fontSize = 12.sp,
                     )
@@ -486,7 +486,7 @@ private fun DesktopNavRow(
                     Text(
                         text = badge,
                         color = if (badgePrimary) palette.onAccent else palette.ink2,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                     )

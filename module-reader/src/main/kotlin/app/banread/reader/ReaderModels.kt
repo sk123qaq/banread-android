@@ -68,6 +68,33 @@ object ThemePalette {
             isDark = true,
             isEink = false,
         )
+        ReaderTheme.INK_WASH -> ThemeColorSpec(
+            backgroundHex = "#FAF6EE",
+            foregroundHex = "#191919",
+            linkHex = "#3D5468",
+            selectionHex = "rgba(179, 64, 42, 0.20)",
+            accentHex = "#B3402A",
+            isDark = false,
+            isEink = false,
+        )
+        ReaderTheme.MINERAL_LANDSCAPE -> ThemeColorSpec(
+            backgroundHex = "#F6F0DF",
+            foregroundHex = "#173A36",
+            linkHex = "#1F5E68",
+            selectionHex = "rgba(47, 112, 80, 0.22)",
+            accentHex = "#B23B26",
+            isDark = false,
+            isEink = false,
+        )
+        ReaderTheme.INDIGO_NIGHT -> ThemeColorSpec(
+            backgroundHex = "#1B2333",
+            foregroundHex = "#DEE4EE",
+            linkHex = "#8FB4E8",
+            selectionHex = "rgba(232, 119, 92, 0.28)",
+            accentHex = "#E8775C",
+            isDark = true,
+            isEink = false,
+        )
         ReaderTheme.EINK_HIGH_CONTRAST -> ThemeColorSpec(
             backgroundHex = "#FFFFFF",
             foregroundHex = "#000000",

@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -154,9 +157,10 @@ internal fun CompanionDragHandleHeader(
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(palette.cornerButton))
                         .clickable(onClick = onPerspectiveClick)
-                        .padding(vertical = 2.dp),
+                        .defaultMinSize(minHeight = 44.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
@@ -182,7 +186,7 @@ internal fun CompanionDragHandleHeader(
                     Text(
                         text = "第 ${state.currentChapterOrdinal.value} 章",
                         color = palette.ink3,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
@@ -195,36 +199,49 @@ internal fun CompanionDragHandleHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Surface(
-                    color = palette.surfaceSubtle,
-                    shape = RoundedCornerShape(8.dp),
-                ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Surface(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .padding(vertical = 5.dp),
+                        color = palette.surfaceSubtle,
+                        shape = RoundedCornerShape(palette.shapeSm),
+                        border = BorderStroke(palette.borderWidth, palette.line),
+                    ) {}
                     Row(
-                        modifier = Modifier.padding(2.dp),
+                        modifier = Modifier.padding(horizontal = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         listOf(
-                            CompanionDetent.PEEK to if (isLandscape) "收起 32%" else "收起 20%",
-                            CompanionDetent.HALF to if (isLandscape) "半屏 74%" else "半屏 60%",
-                            CompanionDetent.FULL to if (isLandscape) "全屏 95%" else "全屏 92%",
+                            CompanionDetent.PEEK to "收起",
+                            CompanionDetent.HALF to "半屏",
+                            CompanionDetent.FULL to "全屏",
                         ).forEach { (detent, label) ->
                             val active = state.detent == detent
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (active) palette.surface else Color.Transparent)
-                                    .clickable { onSnapClick(detent) }
-                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(palette.shapeXs))
+                                    .selectable(selected = active, role = Role.RadioButton) { onSnapClick(detent) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = label,
-                                    color = if (active) palette.ink else palette.ink3,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(palette.shapeXs))
+                                        .background(if (active) palette.selectedContainer else Color.Transparent)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (active) palette.selectedContent else palette.ink3,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
@@ -335,10 +352,10 @@ internal fun CompanionToolMatrix(
                     val selected = tool.toolId == activeToolId
                     val isReady = tool.toolId in greenToolIds
                     val isRunning = tool.toolId in runningToolIds
-                    val bgColor = if (selected) palette.ink else palette.surface
-                    val fgColor = if (selected) palette.surface else palette.ink
+                    val bgColor = if (selected) palette.selectedContainer else palette.surface
+                    val fgColor = if (selected) palette.selectedContent else palette.ink
                     val borderColor = when {
-                        selected -> palette.ink
+                        selected -> palette.cinnabar
                         isReady -> palette.pine.copy(alpha = 0.45f)
                         else -> palette.line
                     }
@@ -348,7 +365,7 @@ internal fun CompanionToolMatrix(
                             .height(64.dp)
                             .clickable { onSelectTool(tool.toolId) },
                         color = bgColor,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(palette.cornerCard),
                         border = BorderStroke(palette.borderWidth, borderColor),
                         shadowElevation = 0.dp,
                     ) {
@@ -358,12 +375,7 @@ internal fun CompanionToolMatrix(
                                 .padding(horizontal = 6.dp, vertical = 7.dp),
                         ) {
                             if (isReady || isRunning) {
-                                val dotColor = when {
-                                    isRunning -> palette.amber
-                                    selected && palette.isEink -> Color.White
-                                    selected -> Color(0xFF6EE7B7)
-                                    else -> palette.pine
-                                }
+                                val dotColor = if (isRunning) palette.amber else palette.pine
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -386,9 +398,9 @@ internal fun CompanionToolMatrix(
                                 Text(
                                     text = tool.label,
                                     color = fgColor,
-                                    fontSize = 10.8.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    lineHeight = 13.5.sp,
+                                    lineHeight = 15.sp,
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,

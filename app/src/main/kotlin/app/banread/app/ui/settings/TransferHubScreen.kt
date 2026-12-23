@@ -240,10 +240,10 @@ internal fun TransferHubContent(
                             this.role = Role.Tab
                             this.selected = selected
                         },
-                    color = if (selected) palette.surface else Color.Transparent,
-                    shape = RoundedCornerShape(10.dp),
-                    border = if (selected) BorderStroke(palette.borderWidth, palette.lineStrong) else null,
-                    shadowElevation = if (selected && !palette.isEink) 1.dp else 0.dp,
+                    color = if (selected) palette.selectedContainer else Color.Transparent,
+                    shape = RoundedCornerShape(palette.cornerButton),
+                    border = if (selected) BorderStroke(palette.borderWidth, palette.cinnabar) else null,
+                    shadowElevation = if (selected) palette.hudElevation.coerceAtMost(1.dp) else 0.dp,
                 ) {
                     Row(
                         modifier = Modifier.padding(vertical = 8.dp),

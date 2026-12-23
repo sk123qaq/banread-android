@@ -205,7 +205,7 @@ fun EditBookMetadataDialog(
                                 )
                                 Text(
                                     text = author.ifBlank { " " },
-                                    fontSize = 9.sp,
+                                    fontSize = 11.sp,
                                     color = secondaryInk,
                                     maxLines = 2,
                                 )

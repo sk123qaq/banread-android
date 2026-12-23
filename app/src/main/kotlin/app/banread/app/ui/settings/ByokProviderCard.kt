@@ -173,8 +173,8 @@ internal fun SwipeToDeleteProviderCard(
             ) {
                 SingleLinePill(
                     text = if (summary.isDefaultCompanion) "● 默认伴读" else "○ 默认伴读",
-                    containerColor = if (summary.isDefaultCompanion) palette.cinnabarSoft else palette.surfaceSubtle,
-                    contentColor = if (summary.isDefaultCompanion) palette.cinnabar else palette.ink2,
+                    containerColor = if (summary.isDefaultCompanion) palette.selectedContainer else palette.surfaceSubtle,
+                    contentColor = if (summary.isDefaultCompanion) palette.selectedContent else palette.ink2,
                     borderColor = if (summary.isDefaultCompanion) palette.cinnabar else palette.line,
                     onClick = onSetDefaultCompanion,
                 )

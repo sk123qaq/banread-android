@@ -90,9 +90,14 @@ fun ReaderTocDrawer(
             .navigationBarsPadding()
             .padding(horizontal = 6.dp),
         color = palette.surface,
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp),
+        shape = RoundedCornerShape(
+            topStart = palette.shapeLg,
+            topEnd = palette.shapeLg,
+            bottomStart = palette.shapeSm,
+            bottomEnd = palette.shapeSm,
+        ),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
-        shadowElevation = if (palette.isEink) 0.dp else 10.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(
@@ -319,7 +324,7 @@ private fun AnnotationList(
                     Text(
                         text = chapterTitleOf(entry, chapterTitles),
                         color = palette.ink3,
-                        fontSize = 10.sp,
+                        fontSize = 11.5.sp,
                     )
                     Spacer(Modifier.weight(1f))
                     if (onEdit != null) {
@@ -383,9 +388,14 @@ fun ReaderSearchOverlay(
             .padding(horizontal = 6.dp)
             .fillMaxHeight(0.62f),
         color = palette.surface,
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp),
+        shape = RoundedCornerShape(
+            topStart = palette.shapeLg,
+            topEnd = palette.shapeLg,
+            bottomStart = palette.shapeSm,
+            bottomEnd = palette.shapeSm,
+        ),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
-        shadowElevation = if (palette.isEink) 0.dp else 10.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -436,13 +446,13 @@ fun ReaderSearchOverlay(
                         else -> "命中 ${results.size} 处"
                     },
                     color = palette.ink3,
-                    fontSize = 10.5.sp,
+                    fontSize = 11.5.sp,
                 )
                 if (query.isNotBlank() && !isSearching) {
                     Text(
                         text = "重新搜索",
                         color = palette.cinnabar,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.5.sp,
                         modifier = Modifier.clickable { onSearch(query) },
                     )
                 }
@@ -459,7 +469,7 @@ fun ReaderSearchOverlay(
                         Text(
                             text = hit.chapterTitle.ifBlank { "第 ${hit.ordinal.value} 章" },
                             color = palette.ink3,
-                            fontSize = 10.sp,
+                            fontSize = 11.5.sp,
                         )
                         Text(
                             text = highlightedSnippet(hit),
@@ -492,9 +502,9 @@ fun AnnotationEditBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = palette.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(palette.cornerCard),
         border = BorderStroke(palette.borderWidth, palette.lineStrong),
-        shadowElevation = if (palette.isEink) 0.dp else 6.dp,
+        shadowElevation = palette.sheetElevation,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),

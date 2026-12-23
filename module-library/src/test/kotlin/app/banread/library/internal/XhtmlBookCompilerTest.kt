@@ -219,6 +219,79 @@ class XhtmlBookCompilerTest {
         assertTrue(xhtml.contains("""<tr><td>1587</td><td>丁亥年</td></tr>"""))
     }
 
+    @Test
+    fun `dedupes leading h2 heading modulo punctuation and whitespace`() {
+        val chapter = RoleAndSplit.FinalizedChapter(
+            ordinal = 1,
+            originalOrdinal = 1,
+            n = "1",
+            title = "第一章：汴京漕运",
+            role = ChapterRole.BODY,
+            merged = false,
+            sourceFiles = listOf("ch1.md"),
+            contentSha256 = "",
+            chars = 16,
+            blocks = listOf(
+                block(0, MarkdownBlockKind.HEADING, "《第一章 汴京漕运》", level = 2),
+                block(1, MarkdownBlockKind.PARAGRAPH, "正文开篇。"),
+            ),
+            virtualSplitParentOrdinal = null,
+            oldToNewBlockMap = emptyMap(),
+        )
+        val compiled = File(tempFolder.root, "compiled-dedupe-h2")
+        XhtmlBookCompiler.compile(
+            compiled,
+            XhtmlBookCompiler.CompileInput(
+                workId = "test-dedupe-h2",
+                title = "江河纪事",
+                author = "林栖",
+                chapters = listOf(chapter),
+                inlineTargets = emptyMap(),
+                images = emptyMap(),
+            ),
+        )
+        val xhtml = File(compiled, "OEBPS/ch_01.xhtml").readText()
+        assertEquals(1, Regex("<h1[ >]").findAll(xhtml).count())
+        assertEquals(0, Regex("<h2[ >]").findAll(xhtml).count())
+        assertTrue(xhtml.contains("""<header class="book-chapter-head" id="B01" data-block-id="B01" data-block-index="0">"""))
+        assertTrue(xhtml.contains("正文开篇。"))
+    }
+
+    @Test
+    fun `does not swallow punctuation-only leading heading when normalized title is empty`() {
+        val chapter = RoleAndSplit.FinalizedChapter(
+            ordinal = 1,
+            originalOrdinal = 1,
+            n = "1",
+            title = "——",
+            role = ChapterRole.BODY,
+            merged = false,
+            sourceFiles = listOf("ch1.md"),
+            contentSha256 = "",
+            chars = 8,
+            blocks = listOf(
+                block(0, MarkdownBlockKind.HEADING, "···", level = 2),
+                block(1, MarkdownBlockKind.PARAGRAPH, "正文开篇。"),
+            ),
+            virtualSplitParentOrdinal = null,
+            oldToNewBlockMap = emptyMap(),
+        )
+        val compiled = File(tempFolder.root, "compiled-punct-heading")
+        XhtmlBookCompiler.compile(
+            compiled,
+            XhtmlBookCompiler.CompileInput(
+                workId = "test-punct-heading",
+                title = "测试书",
+                author = "作者",
+                chapters = listOf(chapter),
+                inlineTargets = emptyMap(),
+                images = emptyMap(),
+            ),
+        )
+        val xhtml = File(compiled, "OEBPS/ch_01.xhtml").readText()
+        assertEquals(1, Regex("<h2[ >]").findAll(xhtml).count())
+    }
+
     private fun block(
         index: Int,
         kind: MarkdownBlockKind,

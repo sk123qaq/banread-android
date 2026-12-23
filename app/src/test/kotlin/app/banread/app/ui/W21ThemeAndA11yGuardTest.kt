@@ -52,13 +52,7 @@ class W21ThemeAndA11yGuardTest {
 
     @Test
     fun `contrast foreground tokens meet wcag aa on their own accents`() {
-        for (palette in listOf(
-            BanReadPalettes.PAPER_LIGHT,
-            BanReadPalettes.SEPIA_WARM,
-            BanReadPalettes.EINK_HIGH_CONTRAST,
-            BanReadPalettes.SLATE_NIGHT,
-            BanReadPalettes.AMOLED_BLACK,
-        )) {
+        for (palette in ReaderTheme.entries.map { BanReadPalettes.forTheme(it) }) {
             assertContrast(palette, palette.cinnabar, palette.onAccent)
             assertContrast(palette, palette.pine, palette.onPine)
             assertContrast(palette, palette.danger, palette.onDanger)
@@ -67,15 +61,36 @@ class W21ThemeAndA11yGuardTest {
     }
 
     @Test
+    fun `ink3 selected and disabled tokens meet contrast invariants across all 8 themes`() {
+        for (palette in ReaderTheme.entries.map { BanReadPalettes.forTheme(it) }) {
+            assertContrast(palette, palette.paper, palette.ink3)
+            assertContrast(palette, palette.surface, palette.ink3)
+            assertContrast(palette, palette.surfaceSubtle, palette.ink3)
+
+            assertEquals(
+                "${palette.readerTheme}: selectedContainer must be opaque",
+                1f,
+                palette.selectedContainer.alpha,
+                0.001f,
+            )
+            assertContrast(palette, palette.selectedContainer, palette.selectedContent)
+
+            val disabledRatio = ratio(palette.surface, palette.disabledContent)
+            assertTrue(
+                "${palette.readerTheme}: disabledContent contrast $disabledRatio below 3.0",
+                disabledRatio >= 3.0f,
+            )
+            assertTrue(
+                "${palette.readerTheme}: disabledContent must stay visually distinct from ink3",
+                palette.disabledContent != palette.ink3,
+            )
+        }
+    }
+
+    @Test
     fun `metadata dialog cloth and paperDeep previews meet wcag aa contrast`() {
         val allClothHexes = (BookClothPaletteColors + ProfileRegistry.DEFAULT_CLOTH_PALETTE).distinct()
-        for (palette in listOf(
-            BanReadPalettes.PAPER_LIGHT,
-            BanReadPalettes.SEPIA_WARM,
-            BanReadPalettes.EINK_HIGH_CONTRAST,
-            BanReadPalettes.SLATE_NIGHT,
-            BanReadPalettes.AMOLED_BLACK,
-        )) {
+        for (palette in ReaderTheme.entries.map { BanReadPalettes.forTheme(it) }) {
             val (fgPrimary, fgSecondary) = resolveClothPreviewInks(palette.paperDeep)
             assertContrast(palette, palette.paperDeep, fgPrimary)
             assertContrast(palette, palette.paperDeep, fgSecondary)

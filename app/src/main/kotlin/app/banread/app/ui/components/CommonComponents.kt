@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -54,9 +56,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -79,6 +89,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.banread.app.ui.theme.BanReadMotion
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.BlockId
 import app.banread.model.ChapterOrdinal
@@ -132,6 +143,7 @@ fun Modifier.banReadCenteredContent(maxWidth: Dp = 640.dp): Modifier =
 fun BanReadCenteredLazyColumn(
     modifier: Modifier = Modifier,
     maxWidth: Dp = 640.dp,
+    state: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(0.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     content: LazyListScope.() -> Unit,
@@ -141,6 +153,7 @@ fun BanReadCenteredLazyColumn(
         val layoutDirection = LocalLayoutDirection.current
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            state = state,
             contentPadding = PaddingValues(
                 start = contentPadding.calculateStartPadding(layoutDirection) + extraSide,
                 end = contentPadding.calculateEndPadding(layoutDirection) + extraSide,
@@ -292,7 +305,7 @@ private fun BottomNavItem(
     val tint = if (selected) palette.cinnabar else palette.ink3
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(palette.cornerButton))
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -336,7 +349,7 @@ fun BanReadSurfaceCard(
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         color = palette.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(palette.cornerCard),
         border = BorderStroke(borderW, borderColor),
         shadowElevation = palette.cardElevation,
     ) {
@@ -344,6 +357,166 @@ fun BanReadSurfaceCard(
     }
 }
 
+/** Paper-ink switch colors; replaces default Material unchecked lavender-grey. */
+@Composable
+fun banReadSwitchColors(): SwitchColors {
+    val palette = BanReadTheme.palette
+    return SwitchDefaults.colors(
+        checkedThumbColor = palette.onAccent,
+        checkedTrackColor = palette.cinnabar,
+        checkedBorderColor = palette.cinnabar,
+        uncheckedThumbColor = palette.ink2,
+        uncheckedTrackColor = palette.surfaceSubtle,
+        uncheckedBorderColor = palette.lineStrong,
+        disabledCheckedThumbColor = palette.onAccent.copy(alpha = 0.6f),
+        disabledCheckedTrackColor = palette.cinnabar.copy(alpha = 0.4f),
+        disabledCheckedBorderColor = palette.cinnabar.copy(alpha = 0.4f),
+        disabledUncheckedThumbColor = palette.disabledContent.copy(alpha = 0.5f),
+        disabledUncheckedTrackColor = palette.surfaceSubtle,
+        disabledUncheckedBorderColor = palette.line,
+    )
+}
+
+/** Compact non-interactive tag (badges like EPUB / 在读). No touch target. */
+@Composable
+fun BanReadTag(
+    text: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    borderColor: Color? = null,
+    leadingIcon: ImageVector? = null,
+) {
+    val palette = BanReadTheme.palette
+    val bg = containerColor ?: palette.surfaceSubtle
+    val fg = contentColor ?: palette.ink2
+    val border = borderColor ?: palette.line
+    Surface(
+        modifier = modifier,
+        color = bg,
+        shape = RoundedCornerShape(palette.cornerChip),
+        border = BorderStroke(if (palette.isEink) 1.dp else 0.75.dp, border),
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            PillLabel(text = text, color = fg)
+        }
+    }
+}
+
+/**
+ * Interactive chip: compact visual pill centered in a 44dp touch region, so
+ * rows stay dense while the hit area meets the minimum touch target.
+ */
+@Composable
+fun BanReadChip(
+    text: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    borderColor: Color? = null,
+    onClick: () -> Unit,
+    selected: Boolean? = null,
+    role: Role = Role.Button,
+    leadingIcon: ImageVector? = null,
+) {
+    val palette = BanReadTheme.palette
+    val bg = containerColor ?: palette.surfaceSubtle
+    val fg = contentColor ?: palette.ink2
+    val border = borderColor ?: palette.line
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(RoundedCornerShape(palette.cornerChip))
+            .clickable(role = role, onClick = onClick)
+            .then(
+                if (selected != null) {
+                    Modifier.semantics {
+                        this.role = role
+                        this.selected = selected
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = bg,
+            shape = RoundedCornerShape(palette.cornerChip),
+            border = BorderStroke(if (palette.isEink) 1.dp else 0.75.dp, border),
+            shadowElevation = 0.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                PillLabel(text = text, color = fg)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PillLabel(text: String, color: Color) {
+    Text(
+        text = text,
+        color = color,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Four-dot theme thumbnail shared by the settings grid and the reader theme sheet. */
+@Composable
+fun BanReadThemeDots(
+    paperReading: Color,
+    paper: Color,
+    ink: Color,
+    cinnabar: Color,
+    modifier: Modifier = Modifier,
+) {
+    val palette = BanReadTheme.palette
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        listOf(paperReading, paper, ink, cinnabar).forEach { dot ->
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(dot)
+                    .border(0.5.dp, palette.line, androidx.compose.foundation.shape.CircleShape),
+            )
+        }
+    }
+}
+
+/**
+ * Compatibility entry point: clickable calls render as [BanReadChip]
+ * (44dp touch region), non-clickable calls render as compact [BanReadTag].
+ */
 @Composable
 fun SingleLinePill(
     text: String,
@@ -356,59 +529,27 @@ fun SingleLinePill(
     role: Role = Role.Button,
     leadingIcon: ImageVector? = null,
 ) {
-    val palette = BanReadTheme.palette
-    val bg = containerColor ?: palette.surfaceSubtle
-    val fg = contentColor ?: palette.ink2
-    val border = borderColor ?: palette.line
-    Surface(
-        modifier = modifier
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .defaultMinSize(minHeight = 36.dp)
-                        .clickable(role = role, onClick = onClick)
-                        .then(
-                            if (selected != null) {
-                                Modifier.semantics {
-                                    this.role = role
-                                    this.selected = selected
-                                }
-                            } else {
-                                Modifier
-                            },
-                        )
-                } else {
-                    Modifier
-                },
-            ),
-        color = bg,
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(if (palette.isEink) 1.dp else 0.75.dp, border),
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = fg,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-            Text(
-                text = text,
-                color = fg,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+    if (onClick != null) {
+        BanReadChip(
+            text = text,
+            modifier = modifier,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            borderColor = borderColor,
+            onClick = onClick,
+            selected = selected,
+            role = role,
+            leadingIcon = leadingIcon,
+        )
+    } else {
+        BanReadTag(
+            text = text,
+            modifier = modifier,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            borderColor = borderColor,
+            leadingIcon = leadingIcon,
+        )
     }
 }
 
@@ -659,13 +800,24 @@ fun CompactActionButton(
     enabled: Boolean = true,
 ) {
     val palette = BanReadTheme.palette
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (palette.motion == BanReadMotion.FADE_SCALE && pressed) 0.97f else 1f,
+        animationSpec = palette.tweenSpec(),
+        label = "compactButtonPress",
+    )
+    val buttonModifier = modifier
+        .defaultMinSize(minHeight = palette.buttonHeight)
+        .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
     if (primary) {
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.defaultMinSize(minHeight = 40.dp),
+            interactionSource = interactionSource,
+            modifier = buttonModifier,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(palette.cornerButton),
             colors = ButtonDefaults.buttonColors(
                 containerColor = palette.cinnabar,
                 contentColor = palette.onAccent,
@@ -677,9 +829,10 @@ fun CompactActionButton(
         OutlinedButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.defaultMinSize(minHeight = 40.dp),
+            interactionSource = interactionSource,
+            modifier = buttonModifier,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(palette.cornerButton),
             border = BorderStroke(1.dp, palette.lineStrong),
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = palette.surface,
@@ -699,34 +852,40 @@ fun SmallIconPillButton(
     modifier: Modifier = Modifier,
 ) {
     val palette = BanReadTheme.palette
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        color = palette.surface,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, palette.lineStrong),
-        shadowElevation = 0.dp,
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(RoundedCornerShape(palette.cornerButton))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Surface(
+            color = palette.surface,
+            shape = RoundedCornerShape(palette.cornerButton),
+            border = BorderStroke(1.dp, palette.lineStrong),
+            shadowElevation = 0.dp,
         ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = palette.ink,
-                    modifier = Modifier.size(15.dp),
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = palette.ink,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = label,
+                    color = palette.ink,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
-            Text(
-                text = label,
-                color = palette.ink,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-            )
         }
     }
 }

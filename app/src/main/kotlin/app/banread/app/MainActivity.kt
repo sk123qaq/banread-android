@@ -494,8 +494,7 @@ private fun BanReadAppRoot(
             if (routePalette.isEink) {
                 EnterTransition.None togetherWith ExitTransition.None
             } else {
-                fadeIn(animationSpec = routePalette.tweenSpec()) togetherWith
-                    fadeOut(animationSpec = routePalette.tweenSpec())
+                routePalette.routeEnter() togetherWith routePalette.routeExit()
             }
         },
         label = "banread_route",

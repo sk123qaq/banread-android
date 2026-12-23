@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -45,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -80,6 +83,11 @@ import app.banread.app.ui.components.BanReadBottomNav
 import app.banread.app.ui.components.BanReadCenteredLazyColumn
 import app.banread.app.ui.components.BanReadIcons
 import app.banread.app.ui.components.BanReadSurfaceCard
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import app.banread.app.ui.components.BanReadThemeDots
+import app.banread.app.ui.components.banReadSwitchColors
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.IconAdd
@@ -126,6 +134,7 @@ fun SettingsScreen(
     val palette = BanReadTheme.palette
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val mainListState = rememberLazyListState()
     val uiScope = rememberCoroutineScope()
     var subPage by rememberSaveable { mutableStateOf(SettingsSubPage.MAIN) }
     var transferTab by rememberSaveable { mutableStateOf(TransferHubTab.SEND) }
@@ -507,6 +516,7 @@ fun SettingsScreen(
                     byokState = byokState,
                     syncState = syncState,
                     appearanceState = appearanceState,
+                    listState = mainListState,
                     contentPadding = innerPadding,
                     onOpenScanReceive = ::openReceiveHub,
                     onOpenSendShare = ::openSendHub,
@@ -691,6 +701,7 @@ private fun SettingsMainContent(
     byokState: ByokUiState,
     syncState: SyncSettingsUiState,
     appearanceState: AppearanceSettingsUiState,
+    listState: LazyListState,
     contentPadding: PaddingValues,
     onOpenScanReceive: () -> Unit,
     onOpenSendShare: () -> Unit,
@@ -738,13 +749,14 @@ private fun SettingsMainContent(
     } else {
         "$activeFontLabel · 已导入 ${appearanceState.customFonts.size}"
     }
-    val storageSummary = "${ByteSizeFormatter.formatCompact(appearanceState.storageStats.totalBytes)} · L3 ${ByteSizeFormatter.formatCompact(appearanceState.storageStats.l3TotalBytes)}"
+    val storageSummary = "${ByteSizeFormatter.formatCompact(appearanceState.storageStats.totalBytes)} · 伴读缓存 ${ByteSizeFormatter.formatCompact(appearanceState.storageStats.l3TotalBytes)}"
 
     BanReadCenteredLazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        state = listState,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -793,7 +805,7 @@ private fun SettingsMainContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "本机名称 · 跨端进度提示显示此名（ID：${appearanceState.deviceId.ifBlank { "-" }}）",
+                                text = "本机名称 · 跨端进度提示显示此名",
                                 color = palette.ink3,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
@@ -821,45 +833,68 @@ private fun SettingsMainContent(
 
         item(key = "reading_card") {
             BanReadSurfaceCard(padding = PaddingValues(0.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ReaderTheme.entries.forEach { themeOption ->
-                        val pal = BanReadPalettes.forTheme(themeOption)
-                        val selected = appearanceState.theme == themeOption
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) palette.cinnabarSoft else Color.Transparent)
-                                .border(
-                                    width = if (selected) 1.5.dp else 0.dp,
-                                    color = if (selected) palette.cinnabar else Color.Transparent,
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .clickable { onSelectTheme(themeOption) }
-                                .padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Box(
+                Text(
+                    text = "阅读主题",
+                    color = palette.ink2,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 2.dp),
+                )
+                ReaderTheme.entries.chunked(4).forEachIndexed { rowIndex, rowThemes ->
+                    if (rowIndex > 0) {
+                        HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        rowThemes.forEach { themeOption ->
+                            val pal = BanReadPalettes.forTheme(themeOption)
+                            val selected = appearanceState.theme == themeOption
+                            Column(
                                 modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(pal.paperReading)
-                                    .border(1.dp, pal.lineStrong, CircleShape),
-                            )
-                            Text(
-                                text = pal.labelZh,
-                                color = if (selected) palette.cinnabar else palette.ink2,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(palette.cornerButton))
+                                    .background(if (selected) palette.selectedContainer else Color.Transparent)
+                                    .border(
+                                        width = if (selected) 1.5.dp else 0.dp,
+                                        color = if (selected) palette.cinnabar else Color.Transparent,
+                                        shape = RoundedCornerShape(palette.cornerButton),
+                                    )
+                                    .selectable(selected = selected, role = Role.RadioButton) { onSelectTheme(themeOption) }
+                                    .padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(pal.paperReading)
+                                            .border(1.dp, pal.lineStrong, CircleShape),
+                                    )
+                                    Text(
+                                        text = pal.labelZh,
+                                        color = if (selected) palette.selectedContent else palette.ink2,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                                BanReadThemeDots(
+                                    paperReading = pal.paperReading,
+                                    paper = pal.paper,
+                                    ink = pal.ink,
+                                    cinnabar = pal.cinnabar,
+                                )
+                            }
                         }
                     }
                 }
@@ -886,6 +921,7 @@ private fun SettingsMainContent(
                     Switch(
                         checked = appearanceState.keepScreenOn,
                         onCheckedChange = onToggleKeepScreenOn,
+                        colors = banReadSwitchColors(),
                     )
                 }
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)
@@ -910,14 +946,19 @@ private fun SettingsMainContent(
                             softWrap = false,
                         )
                     }
-                    Surface(
-                        color = palette.surfaceSubtle,
-                        shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(palette.borderWidth, palette.line),
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Surface(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .padding(vertical = 5.dp),
+                            color = palette.surfaceSubtle,
+                            shape = RoundedCornerShape(palette.shapeSm),
+                            border = BorderStroke(palette.borderWidth, palette.line),
+                        ) {}
                         Row(
-                            modifier = Modifier.padding(2.dp),
+                            modifier = Modifier.padding(horizontal = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             listOf(
                                 TextAlignment.JUSTIFY to "两端对齐",
@@ -926,19 +967,27 @@ private fun SettingsMainContent(
                                 val selected = appearanceState.defaultAlignment == align
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(if (selected) palette.surface else Color.Transparent)
-                                        .clickable { onSelectAlignment(align) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .defaultMinSize(minHeight = 44.dp)
+                                        .clip(RoundedCornerShape(palette.shapeXs))
+                                        .selectable(selected = selected, role = Role.RadioButton) { onSelectAlignment(align) },
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) palette.cinnabar else palette.ink2,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(palette.shapeXs))
+                                            .background(if (selected) palette.selectedContainer else Color.Transparent)
+                                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) palette.selectedContent else palette.ink2,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -967,6 +1016,7 @@ private fun SettingsMainContent(
                     Switch(
                         checked = appearanceState.volumeKeyPageTurn,
                         onCheckedChange = onToggleVolumeKey,
+                        colors = banReadSwitchColors(),
                     )
                 }
                 HorizontalDivider(thickness = palette.borderWidth, color = palette.line)

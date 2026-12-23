@@ -5,8 +5,16 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.view.View
 import android.view.Window
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -19,6 +27,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -29,6 +38,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import app.banread.model.ReaderTheme
+
+enum class BanReadMotion {
+    /** Fade only — ink-dry, page-turn feel. */
+    FADE,
+
+    /** Fade with a short horizontal drift — unfurling scroll. */
+    SLIDE_FADE,
+
+    /** Fade with a gentle scale — lamplight bloom. */
+    FADE_SCALE,
+}
 
 @Immutable
 data class BanReadPalette(
@@ -62,8 +82,60 @@ data class BanReadPalette(
     val animationDurationMs: Int,
     val borderWidth: Dp,
     val cardElevation: Dp,
+    val shapeXs: Dp = 6.dp,
+    val shapeSm: Dp = 8.dp,
+    val shapeMd: Dp = 14.dp,
+    val shapeLg: Dp = 16.dp,
+    val cornerCard: Dp = 12.dp,
+    val cornerButton: Dp = 8.dp,
+    val cornerChip: Dp = 999.dp,
+    val buttonHeight: Dp = 40.dp,
+    val motion: BanReadMotion = BanReadMotion.FADE,
 ) {
+    /**
+     * Single selected-state vocabulary for tabs/chips/segmented controls.
+     * Opaque soft tint + contrast-adjusted accent ink guarantees WCAG AA (>= 4.5:1)
+     * regardless of whether the control sits on `paper`, `surface`, or `surfaceSubtle`.
+     */
+    val selectedContainer: Color
+        get() = if (isEink) surfaceSubtle else lerp(surface, cinnabar, if (isDark) 0.18f else 0.11f)
+    val selectedContent: Color
+        get() = if (isEink) {
+            ink
+        } else {
+            lerp(cinnabar, if (isDark) Color.White else Color.Black, if (isDark) 0.25f else 0.18f)
+        }
+
+    /**
+     * Disabled foreground: clearly dimmer than active `ink3` metadata while staying
+     * far more legible (~3.0-3.8:1) than alpha-faded 1.75:1 labels.
+     */
+    val disabledContent: Color
+        get() = if (isEink) Color(0xFF555555) else lerp(surface, ink3, 0.74f)
+
+    /** Sheet/modal elevation derived from cardElevation; flat themes stay flat. */
+    val sheetElevation: Dp get() = if (isEink) 0.dp else (cardElevation * 4f).coerceAtMost(8.dp)
+
+    /** HUD chrome elevation derived from cardElevation. */
+    val hudElevation: Dp get() = if (isEink) 0.dp else (cardElevation * 2f).coerceAtMost(4.dp)
+
     fun <T> tweenSpec(): FiniteAnimationSpec<T> = tween(durationMillis = animationDurationMs)
+
+    fun routeEnter(): EnterTransition = when (motion) {
+        BanReadMotion.FADE -> fadeIn(animationSpec = tweenSpec())
+        BanReadMotion.SLIDE_FADE -> fadeIn(animationSpec = tweenSpec()) +
+            slideInHorizontally(animationSpec = tweenSpec(), initialOffsetX = { it / 8 })
+        BanReadMotion.FADE_SCALE -> fadeIn(animationSpec = tweenSpec()) +
+            scaleIn(animationSpec = tweenSpec(), initialScale = 0.96f)
+    }
+
+    fun routeExit(): ExitTransition = when (motion) {
+        BanReadMotion.FADE -> fadeOut(animationSpec = tweenSpec())
+        BanReadMotion.SLIDE_FADE -> fadeOut(animationSpec = tweenSpec()) +
+            slideOutHorizontally(animationSpec = tweenSpec(), targetOffsetX = { -it / 12 })
+        BanReadMotion.FADE_SCALE -> fadeOut(animationSpec = tweenSpec()) +
+            scaleOut(animationSpec = tweenSpec(), targetScale = 0.97f)
+    }
 }
 
 object BanReadPalettes {
@@ -133,6 +205,90 @@ object BanReadPalettes {
         cardElevation = 1.dp,
     )
 
+    val INK_WASH = BanReadPalette(
+        readerTheme = ReaderTheme.INK_WASH,
+        labelZh = "水墨留白",
+        paper = Color(0xFFF6F1E7),
+        paperReading = Color(0xFFFAF6EE),
+        paperDeep = Color(0xFFEBE4D4),
+        surface = Color(0xFFFDFBF6),
+        surfaceSubtle = Color(0xFFEFE9DB),
+        ink = Color(0xFF191919),
+        ink2 = Color(0xFF4B4A45),
+        ink3 = Color(0xFF655F53),
+        line = Color(0xFFDDD6C6),
+        lineStrong = Color(0xFFB9B09C),
+        cinnabar = Color(0xFFB3402A),
+        cinnabarSoft = Color(0x1CB3402A),
+        pine = Color(0xFF46584C),
+        pineSoft = Color(0x1C46584C),
+        amber = Color(0xFF7A6A4F),
+        amberSoft = Color(0x247A6A4F),
+        indigo = Color(0xFF3B4653),
+        danger = Color(0xFFA93226),
+        dangerSoft = Color(0x1CA93226),
+        onAccent = Color.White,
+        onPine = Color.White,
+        onDanger = Color.White,
+        onIndigo = Color.White,
+        isDark = false,
+        isEink = false,
+        animationDurationMs = 160,
+        borderWidth = 1.dp,
+        cardElevation = 0.dp,
+        shapeXs = 2.dp,
+        shapeSm = 4.dp,
+        shapeMd = 8.dp,
+        shapeLg = 10.dp,
+        cornerCard = 8.dp,
+        cornerButton = 4.dp,
+        cornerChip = 6.dp,
+        buttonHeight = 36.dp,
+        motion = BanReadMotion.FADE,
+    )
+
+    val MINERAL_LANDSCAPE = BanReadPalette(
+        readerTheme = ReaderTheme.MINERAL_LANDSCAPE,
+        labelZh = "青绿千里",
+        paper = Color(0xFFF1EAD8),
+        paperReading = Color(0xFFF6F0DF),
+        paperDeep = Color(0xFFE4D9BC),
+        surface = Color(0xFFFAF5E8),
+        surfaceSubtle = Color(0xFFEAE0C6),
+        ink = Color(0xFF173A36),
+        ink2 = Color(0xFF41584F),
+        ink3 = Color(0xFF4E6455),
+        line = Color(0xFFD5C9A8),
+        lineStrong = Color(0xFFB3A37E),
+        cinnabar = Color(0xFFB23B26),
+        cinnabarSoft = Color(0x1CB23B26),
+        pine = Color(0xFF2F7050),
+        pineSoft = Color(0x1C2F7050),
+        amber = Color(0xFF8F6A1D),
+        amberSoft = Color(0x248F6A1D),
+        indigo = Color(0xFF256B74),
+        danger = Color(0xFFA93226),
+        dangerSoft = Color(0x1CA93226),
+        onAccent = Color.White,
+        onPine = Color.White,
+        onDanger = Color.White,
+        onIndigo = Color.White,
+        isDark = false,
+        isEink = false,
+        animationDurationMs = 280,
+        borderWidth = 1.dp,
+        cardElevation = 2.dp,
+        shapeXs = 10.dp,
+        shapeSm = 16.dp,
+        shapeMd = 20.dp,
+        shapeLg = 24.dp,
+        cornerCard = 20.dp,
+        cornerButton = 999.dp,
+        cornerChip = 999.dp,
+        buttonHeight = 44.dp,
+        motion = BanReadMotion.SLIDE_FADE,
+    )
+
     val SLATE_NIGHT = BanReadPalette(
         readerTheme = ReaderTheme.SLATE_NIGHT,
         labelZh = "夜墨",
@@ -143,7 +299,8 @@ object BanReadPalettes {
         surfaceSubtle = Color(0xFF2B3343),
         ink = Color(0xFFD8DEE9),
         ink2 = Color(0xFFB0B9C8),
-        ink3 = Color(0xFF8590A3),
+        // Lightened from #8590A3: ink3 on surface (#232A37) was 4.47:1, below AA.
+        ink3 = Color(0xFF93A2BC),
         line = Color(0xFF313A4B),
         lineStrong = Color(0xFF465268),
         cinnabar = Color(0xFFDF745D),
@@ -164,6 +321,49 @@ object BanReadPalettes {
         animationDurationMs = 180,
         borderWidth = 1.dp,
         cardElevation = 2.dp,
+    )
+
+    val INDIGO_NIGHT = BanReadPalette(
+        readerTheme = ReaderTheme.INDIGO_NIGHT,
+        labelZh = "群青夜读",
+        paper = Color(0xFF141A26),
+        paperReading = Color(0xFF1B2333),
+        paperDeep = Color(0xFF0E1219),
+        surface = Color(0xFF202938),
+        surfaceSubtle = Color(0xFF28344A),
+        ink = Color(0xFFDEE4EE),
+        ink2 = Color(0xFFAEBAD0),
+        // Lightened from #8494B0: ink3 on surfaceSubtle (#28344A) was 4.07:1, below AA.
+        ink3 = Color(0xFF93A6C4),
+        line = Color(0xFF2C3A54),
+        lineStrong = Color(0xFF44597A),
+        cinnabar = Color(0xFFE8775C),
+        cinnabarSoft = Color(0x2EE8775C),
+        pine = Color(0xFF5FB39A),
+        pineSoft = Color(0x2E5FB39A),
+        amber = Color(0xFFE0A94F),
+        amberSoft = Color(0x29E0A94F),
+        indigo = Color(0xFF86AEDD),
+        danger = Color(0xFFF07167),
+        dangerSoft = Color(0x2EF07167),
+        onAccent = Color(0xFF141A26),
+        onPine = Color(0xFF10141C),
+        onDanger = Color(0xFF10141C),
+        onIndigo = Color(0xFF10141C),
+        isDark = true,
+        isEink = false,
+        animationDurationMs = 220,
+        borderWidth = 1.dp,
+        cardElevation = 3.dp,
+        shapeXs = 6.dp,
+        shapeSm = 10.dp,
+        shapeMd = 14.dp,
+        shapeLg = 18.dp,
+        cornerCard = 14.dp,
+        cornerButton = 12.dp,
+        cornerChip = 999.dp,
+        buttonHeight = 40.dp,
+        motion = BanReadMotion.FADE_SCALE,
     )
 
     val AMOLED_BLACK = BanReadPalette(
@@ -238,17 +438,14 @@ object BanReadPalettes {
         ReaderTheme.SLATE_NIGHT -> SLATE_NIGHT
         ReaderTheme.AMOLED_BLACK -> AMOLED_BLACK
         ReaderTheme.EINK_HIGH_CONTRAST -> EINK_HIGH_CONTRAST
+        ReaderTheme.INK_WASH -> INK_WASH
+        ReaderTheme.MINERAL_LANDSCAPE -> MINERAL_LANDSCAPE
+        ReaderTheme.INDIGO_NIGHT -> INDIGO_NIGHT
     }
 }
 
 val LocalBanReadPalette = staticCompositionLocalOf { BanReadPalettes.SEPIA_WARM }
 
-private val BanReadShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(16.dp),
-)
 
 private val BanReadTypography = Typography(
     headlineSmall = TextStyle(
@@ -284,7 +481,24 @@ private val BanReadTypography = Typography(
     labelSmall = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
+        lineHeight = 16.sp,
+    ),
+    // Ladder above the 11sp floor for informational meta text; new code should
+    // prefer these styles over ad-hoc fontSize overrides (floor: 11.sp).
+    labelLarge = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp,
     ),
 )
 
@@ -342,7 +556,12 @@ fun BanReadTheme(
     CompositionLocalProvider(LocalBanReadPalette provides palette) {
         MaterialTheme(
             colorScheme = colorScheme,
-            shapes = BanReadShapes,
+            shapes = Shapes(
+                extraSmall = RoundedCornerShape(palette.shapeXs),
+                small = RoundedCornerShape(palette.shapeSm),
+                medium = RoundedCornerShape(palette.shapeMd),
+                large = RoundedCornerShape(palette.shapeLg),
+            ),
             typography = BanReadTypography,
             content = content,
         )

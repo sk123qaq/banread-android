@@ -102,8 +102,8 @@ internal fun ShareBookPickerPage(
                 )
                 SingleLinePill(
                     text = "全部整书+资料",
-                    containerColor = if (allFull) palette.cinnabarSoft else palette.surfaceSubtle,
-                    contentColor = if (allFull) palette.cinnabar else palette.ink2,
+                    containerColor = if (allFull) palette.selectedContainer else palette.surfaceSubtle,
+                    contentColor = if (allFull) palette.selectedContent else palette.ink2,
                     borderColor = if (allFull) palette.cinnabar else palette.lineStrong,
                     onClick = { onSetAllMode(BookShareMode.FULL_BOOK) },
                 )
@@ -227,7 +227,7 @@ internal fun ShareBookPickerPage(
                                         Text(
                                             text = "仅资料",
                                             color = if (isNote) palette.pine else palette.ink3,
-                                            fontSize = 10.5.sp,
+                                            fontSize = 11.5.sp,
                                             fontWeight = if (isNote) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1,
                                             softWrap = false,
@@ -243,7 +243,7 @@ internal fun ShareBookPickerPage(
                                         Text(
                                             text = "整书+资料",
                                             color = if (isFull) palette.onAccent else palette.ink3,
-                                            fontSize = 10.5.sp,
+                                            fontSize = 11.5.sp,
                                             fontWeight = if (isFull) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1,
                                             softWrap = false,
@@ -342,7 +342,7 @@ internal fun BookSummarySelectorCard(
                                 color = contrastOnColor(parseHexColorOrFallback(b.clothColor)),
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.5.sp,
                             )
                         }
                     }
