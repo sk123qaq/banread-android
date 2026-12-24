@@ -763,6 +763,9 @@ internal class FakeCompanionEngine(
         ordinal: ChapterOrdinal,
     ): List<CompanionQaThreadSummary> = qaThreadsByChapter[ordinal.value].orEmpty()
 
+    override suspend fun listAllQaThreads(workId: WorkId): List<CompanionQaThreadSummary> =
+        qaThreadsByChapter.values.flatten().sortedByDescending { it.lastUpdatedAtMs }
+
     override suspend fun getQaThreadTurns(workId: WorkId, threadId: String): List<CompanionQaTurn> =
         qaTurnsByThread[threadId].orEmpty()
 

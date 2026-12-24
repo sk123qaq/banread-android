@@ -723,21 +723,32 @@ internal class RoomCompanionEngine(
             selectionPrefix = prefix,
             selectionPrefixEnd = prefixRangeEnd(prefix),
         )
+        buildQaThreadSummaries(turns)
+    }
+
+    override suspend fun listAllQaThreads(
+        workId: WorkId,
+    ): List<CompanionQaThreadSummary> = withContext(Dispatchers.IO) {
+        buildQaThreadSummaries(dao.getAllQaTurnsForWork(workId.raw))
+    }
+
+    private fun buildQaThreadSummaries(turns: List<QaThreadEntity>): List<CompanionQaThreadSummary> =
         turns.groupBy { it.threadId }
             .map { (threadId, threadTurns) ->
                 val ordered = threadTurns.sortedBy { it.turnIndex }
                 val firstQuestion = ordered.firstOrNull { it.role == "user" }?.content
                     ?: ordered.firstOrNull()?.content.orEmpty()
+                val scopeKey = ordered.firstOrNull()?.scopeKey.orEmpty()
                 CompanionQaThreadSummary(
                     threadId = threadId,
-                    scopeKey = ordered.firstOrNull()?.scopeKey.orEmpty(),
+                    scopeKey = scopeKey,
                     previewTitle = firstQuestion.replace('\n', ' ').trim().take(40),
                     turnCount = ordered.size,
                     lastUpdatedAtMs = ordered.maxOfOrNull { it.createdAtMs } ?: 0L,
+                    ordinal = ordinalFromScopeKey(scopeKey),
                 )
             }
             .sortedByDescending { it.lastUpdatedAtMs }
-    }
 
     override suspend fun getQaThreadTurns(
         workId: WorkId,

@@ -12,6 +12,8 @@ import app.banread.model.ChapterOrdinal
 import app.banread.model.ChapterOutlineItem
 import app.banread.model.CompanionArchiveItem
 import app.banread.model.CompanionEngine
+import app.banread.model.CompanionQaThreadSummary
+import app.banread.model.CompanionQaTurn
 import app.banread.model.LibraryVault
 import app.banread.model.NoteLogEntry
 import app.banread.model.ReadProfileId
@@ -56,6 +58,7 @@ data class PendingArchiveJump(
     val toolId: ToolId?,
     val isDesktopNote: Boolean,
     val scopeKey: String,
+    val threadId: String? = null,
 )
 
 data class BookDetailUiState(
@@ -79,16 +82,34 @@ data class BookDetailUiState(
     val totalPdfPages: Int = 0,
     val notes: List<NoteLogEntry> = emptyList(),
     val archiveItems: List<CompanionArchiveItem> = emptyList(),
+    val qaThreads: List<CompanionQaThreadSummary> = emptyList(),
+    val expandedQaThreadId: String? = null,
+    val qaTurnsByThread: Map<String, List<CompanionQaTurn>> = emptyMap(),
+    val loadingQaThreadId: String? = null,
     val selectedTab: BookDetailTab = BookDetailTab.TOC,
     val annotationFilter: AnnotationFilter = AnnotationFilter.ALL,
+    val archiveFilter: ArchiveFilter = ArchiveFilter.ALL,
+    val highlightColorFilter: String? = null,
+    val searchQuery: String = "",
+    val sortOrder: ArchiveSortOrder = ArchiveSortOrder.BY_CHAPTER,
+    val collapsedGroupKeys: Set<String> = emptySet(),
     val editingNote: NoteLogEntry? = null,
     val isCompanionBusy: Boolean = false,
+    val isExportingArchive: Boolean = false,
     val isSavingMetadata: Boolean = false,
     val showEditMetadata: Boolean = false,
     val snackbarMessage: String? = null,
     val exportedMarkdown: String? = null,
     val bookDeleted: Boolean = false,
 ) {
+    val isPdfOnly: Boolean
+        get() = summary != null &&
+            ReadingSurfaceMode.PDF_FIXED in summary.supportedModes &&
+            ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes
+
+    val unpinnedCompanionCount: Int
+        get() = archiveItems.count { !it.isPinned }
+
     val filteredNotes: List<NoteLogEntry>
         get() = when (annotationFilter) {
             AnnotationFilter.ALL -> notes
@@ -98,6 +119,32 @@ data class BookDetailUiState(
                 !AnnotationTokens.isBookmark(it.colorToken) &&
                     AnnotationTokens.parseColorKey(it.colorToken) == annotationFilter.name
             }
+        }
+
+    val allArchiveEntries: List<BookArchiveEntry>
+        get() = mergeBookArchiveEntries(notes, archiveItems, qaThreads)
+
+    val filteredArchiveEntries: List<BookArchiveEntry>
+        get() = filterBookArchiveEntries(
+            entries = allArchiveEntries,
+            outline = outline,
+            filter = archiveFilter,
+            colorFilter = highlightColorFilter,
+            query = searchQuery,
+        )
+
+    val groupedArchiveEntries: List<BookArchiveGroup>
+        get() = groupBookArchiveEntries(
+            entries = filteredArchiveEntries,
+            outline = outline,
+            sortOrder = sortOrder,
+            isPdfOnly = isPdfOnly,
+        )
+
+    val allGroupsCollapsed: Boolean
+        get() {
+            val keys = groupedArchiveEntries.map { it.groupKey }
+            return keys.isNotEmpty() && keys.all { it in collapsedGroupKeys }
         }
 }
 
@@ -188,6 +235,19 @@ class BookDetailViewModel(
                         emptyList()
                     }
                 }.orEmpty()
+                val qaThreads = companionEngine?.let { engine ->
+                    try {
+                        engine.listAllQaThreads(workId)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        BanReadLog.w("BookDetailViewModel", "listAllQaThreads failed workId=${workId.raw}", t)
+                        emptyList()
+                    }
+                }.orEmpty()
+                val validThreadIds = qaThreads.mapTo(mutableSetOf()) { it.threadId }
+                val prunedTurns = _uiState.value.qaTurnsByThread.filterKeys { it in validThreadIds }
+                val expandedThread = _uiState.value.expandedQaThreadId?.takeIf { it in validThreadIds }
                 val currentOrdinal = readerEngine.activeState.value
                     .takeIf { it.workId == workId }
                     ?.currentCursor
@@ -209,6 +269,9 @@ class BookDetailViewModel(
                     totalPdfPages = pageCount,
                     notes = notes,
                     archiveItems = archive,
+                    qaThreads = qaThreads,
+                    qaTurnsByThread = prunedTurns,
+                    expandedQaThreadId = expandedThread,
                     errorMessage = null,
                     bookDeleted = false,
                 )
@@ -219,12 +282,12 @@ class BookDetailViewModel(
                 _uiState.value = if (current.outline != null) {
                     current.copy(
                         isLoading = false,
-                        snackbarMessage = userFacingErrorText(failure, "无法刷新书籍详情"),
+                        snackbarMessage = userFacingErrorText(failure, "无法刷新读书档案"),
                     )
                 } else {
                     current.copy(
                         isLoading = false,
-                        errorMessage = userFacingErrorText(failure, "无法加载书籍目录"),
+                        errorMessage = userFacingErrorText(failure, "无法加载读书档案"),
                     )
                 }
             }
@@ -242,7 +305,11 @@ class BookDetailViewModel(
         viewModelScope.launch {
             try {
                 val items = engine.listArchiveItems(workId)
-                _uiState.value = _uiState.value.copy(archiveItems = items)
+                val threads = engine.listAllQaThreads(workId)
+                _uiState.value = _uiState.value.copy(
+                    archiveItems = items,
+                    qaThreads = threads,
+                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (failure: Throwable) {
@@ -270,6 +337,116 @@ class BookDetailViewModel(
 
     fun setAnnotationFilter(filter: AnnotationFilter) {
         _uiState.value = _uiState.value.copy(annotationFilter = filter)
+    }
+
+    fun setArchiveFilter(filter: ArchiveFilter) {
+        val clearColor = filter != ArchiveFilter.ALL &&
+            filter != ArchiveFilter.HIGHLIGHT &&
+            filter != ArchiveFilter.WITH_NOTE
+        _uiState.value = _uiState.value.copy(
+            archiveFilter = filter,
+            highlightColorFilter = if (clearColor) null else _uiState.value.highlightColorFilter,
+        )
+    }
+
+    fun toggleHighlightColorFilter(colorKey: String) {
+        val current = _uiState.value.highlightColorFilter
+        _uiState.value = _uiState.value.copy(
+            highlightColorFilter = if (current == colorKey) null else colorKey,
+        )
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.value = _uiState.value.copy(searchQuery = query)
+    }
+
+    fun setSortOrder(order: ArchiveSortOrder) {
+        _uiState.value = _uiState.value.copy(sortOrder = order)
+    }
+
+    fun toggleGroupCollapsed(groupKey: String) {
+        val cur = _uiState.value.collapsedGroupKeys
+        _uiState.value = _uiState.value.copy(
+            collapsedGroupKeys = if (groupKey in cur) cur - groupKey else cur + groupKey,
+        )
+    }
+
+    fun toggleCollapseAllGroups() {
+        val state = _uiState.value
+        val keys = state.groupedArchiveEntries.map { it.groupKey }.toSet()
+        _uiState.value = state.copy(
+            collapsedGroupKeys = if (state.allGroupsCollapsed) emptySet() else keys,
+        )
+    }
+
+    fun resetArchiveFilters() {
+        _uiState.value = _uiState.value.copy(
+            archiveFilter = ArchiveFilter.ALL,
+            highlightColorFilter = null,
+            searchQuery = "",
+        )
+    }
+
+    fun toggleExpandQaThread(threadId: String) {
+        val state = _uiState.value
+        if (state.expandedQaThreadId == threadId) {
+            _uiState.value = state.copy(expandedQaThreadId = null)
+            return
+        }
+        val cached = state.qaTurnsByThread[threadId]
+        if (cached != null) {
+            _uiState.value = state.copy(
+                expandedQaThreadId = threadId,
+                loadingQaThreadId = null,
+            )
+            return
+        }
+        val engine = companionEngine ?: return
+        _uiState.value = state.copy(
+            expandedQaThreadId = threadId,
+            loadingQaThreadId = threadId,
+        )
+        viewModelScope.launch {
+            try {
+                val turns = engine.getQaThreadTurns(workId, threadId)
+                _uiState.value = _uiState.value.copy(
+                    qaTurnsByThread = _uiState.value.qaTurnsByThread + (threadId to turns),
+                    loadingQaThreadId = if (_uiState.value.loadingQaThreadId == threadId) null else _uiState.value.loadingQaThreadId,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    loadingQaThreadId = if (_uiState.value.loadingQaThreadId == threadId) null else _uiState.value.loadingQaThreadId,
+                    snackbarMessage = userFacingErrorText(failure, "加载追问记录失败"),
+                )
+            }
+        }
+    }
+
+    fun deleteQaThread(threadId: String) {
+        val engine = companionEngine ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isCompanionBusy = true)
+            try {
+                engine.deleteQaThread(workId, threadId)
+                val cur = _uiState.value
+                _uiState.value = cur.copy(
+                    qaThreads = cur.qaThreads.filterNot { it.threadId == threadId },
+                    qaTurnsByThread = cur.qaTurnsByThread - threadId,
+                    expandedQaThreadId = cur.expandedQaThreadId.takeUnless { it == threadId },
+                    snackbarMessage = "已删除该追问记录",
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "删除追问记录失败"),
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(isCompanionBusy = false)
+            }
+        }
     }
 
     fun toggleFrontBackExpanded() {
@@ -406,6 +583,36 @@ class BookDetailViewModel(
         }
     }
 
+    fun jumpToQaThread(thread: CompanionQaThreadSummary) {
+        val ordinal = thread.ordinal ?: return
+        val mode = resolveReaderMode(_uiState.value.summary)
+        if (mode != ReadingSurfaceMode.REFLOWABLE) return
+        if (navigationJob?.isActive == true) return
+        navigationJob = viewModelScope.launch {
+            try {
+                readerEngine.open(workId, mode)
+                readerEngine.goTo(resolveAnchorFor(mode, ordinal), highlightPulseMs = 0L)
+                readerEngine.flushPendingProgress()
+                _uiState.value = _uiState.value.copy(
+                    currentOrdinal = ordinal,
+                    pendingCompanionOpen = PendingArchiveJump(
+                        ordinal = ordinal,
+                        toolId = ToolId("ask"),
+                        isDesktopNote = false,
+                        scopeKey = thread.scopeKey,
+                        threadId = thread.threadId,
+                    ),
+                )
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "直达历史追问失败"),
+                )
+            }
+        }
+    }
+
     fun consumePendingCompanionOpen() {
         _uiState.value = _uiState.value.copy(pendingCompanionOpen = null)
     }
@@ -414,14 +621,14 @@ class BookDetailViewModel(
         if (AnnotationTokens.isBookmark(entry.colorToken)) return
         viewModelScope.launch {
             try {
-                val keys = listOf("YELLOW", "GREEN", "BLUE", "PINK", "PURPLE")
+                val keys = archiveHighlightColorKeys
                 val style = AnnotationTokens.parseStyle(entry.colorToken)
                 val current = keys.indexOf(AnnotationTokens.parseColorKey(entry.colorToken))
                 val next = keys[(current + 1).coerceAtLeast(0) % keys.size]
                 val token = AnnotationTokens.encode(style, next)
                 val updated = readerEngine.updateAnnotation(workId, entry.noteId, token, entry.comment)
                 _uiState.value = _uiState.value.copy(
-                    snackbarMessage = if (updated) "已换为${colorLabel(next)}高亮" else "换色失败",
+                    snackbarMessage = if (updated) "已换为${archiveColorLabel(next)}高亮" else "换色失败",
                     notes = if (updated) {
                         _uiState.value.notes.map {
                             if (it.noteId == entry.noteId) it.copy(colorToken = token) else it
@@ -508,6 +715,56 @@ class BookDetailViewModel(
                 titles,
             ),
         )
+    }
+
+    fun exportArchive(filteredOnly: Boolean) {
+        val state = _uiState.value
+        val outline = state.outline ?: return
+        if (state.isExportingArchive) return
+        val entries = if (filteredOnly) state.filteredArchiveEntries else state.allArchiveEntries
+        val qaIds = entries.filterIsInstance<BookArchiveEntry.QaThread>().map { it.thread.threadId }
+        val engine = companionEngine
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isExportingArchive = true)
+            try {
+                val turnsMap = _uiState.value.qaTurnsByThread.toMutableMap()
+                if (engine != null) {
+                    for (threadId in qaIds) {
+                        if (threadId !in turnsMap) {
+                            val turns = try {
+                                engine.getQaThreadTurns(workId, threadId)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                BanReadLog.w("BookDetailViewModel", "getQaThreadTurns export failed threadId=$threadId", t)
+                                emptyList()
+                            }
+                            turnsMap[threadId] = turns
+                        }
+                    }
+                }
+                val markdown = formatBookArchiveAsMarkdown(
+                    bookTitle = state.summary?.title ?: outline.title,
+                    outline = outline,
+                    entries = entries,
+                    sortOrder = state.sortOrder,
+                    isPdfOnly = state.isPdfOnly,
+                    qaTurnsByThread = turnsMap,
+                )
+                _uiState.value = _uiState.value.copy(
+                    qaTurnsByThread = turnsMap,
+                    exportedMarkdown = markdown,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (failure: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = userFacingErrorText(failure, "导出读书档案失败"),
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(isExportingArchive = false)
+            }
+        }
     }
 
     fun consumeExportedMarkdown() {
@@ -732,14 +989,6 @@ class BookDetailViewModel(
         } else {
             ReadingSurfaceMode.REFLOWABLE
         }
-    }
-
-    private fun colorLabel(key: String): String = when (key) {
-        "GREEN" -> "竹青"
-        "BLUE" -> "群青"
-        "PINK" -> "胭脂"
-        "PURPLE" -> "丁香"
-        else -> "鹅黄"
     }
 
     companion object {

@@ -241,6 +241,65 @@ class W25CompanionArchiveTest {
         )
     }
 
+    @Test
+    fun `listAllQaThreads returns threads across chapters sorted newest first with parsed ordinals`() = runTest {
+        val dao = db.companionDao()
+        dao.insertQaTurn(
+            app.banread.companion.internal.QaThreadEntity(
+                threadId = "t-ch1",
+                workId = work.raw,
+                scopeKey = "chapter:01",
+                turnIndex = 0,
+                role = "user",
+                content = "第一章的核心矛盾是什么？",
+                createdAtMs = 1_000L,
+            ),
+        )
+        dao.insertQaTurn(
+            app.banread.companion.internal.QaThreadEntity(
+                threadId = "t-ch1",
+                workId = work.raw,
+                scopeKey = "chapter:01",
+                turnIndex = 1,
+                role = "assistant",
+                content = "是制度与人性的张力。",
+                createdAtMs = 1_200L,
+            ),
+        )
+        dao.insertQaTurn(
+            app.banread.companion.internal.QaThreadEntity(
+                threadId = "t-ch3-sel",
+                workId = work.raw,
+                scopeKey = "selection:03:B02",
+                turnIndex = 0,
+                role = "user",
+                content = "这段隐喻如何理解？",
+                createdAtMs = 5_000L,
+            ),
+        )
+        dao.insertQaTurn(
+            app.banread.companion.internal.QaThreadEntity(
+                threadId = "t-other-work",
+                workId = "OTHER",
+                scopeKey = "chapter:02",
+                turnIndex = 0,
+                role = "user",
+                content = "其他书籍的提问",
+                createdAtMs = 9_999L,
+            ),
+        )
+
+        val allThreads = engine.listAllQaThreads(work)
+
+        assertEquals(listOf("t-ch3-sel", "t-ch1"), allThreads.map { it.threadId })
+        assertEquals(ChapterOrdinal(3), allThreads[0].ordinal)
+        assertEquals(1, allThreads[0].turnCount)
+        assertEquals("这段隐喻如何理解？", allThreads[0].previewTitle)
+        assertEquals(ChapterOrdinal(1), allThreads[1].ordinal)
+        assertEquals(2, allThreads[1].turnCount)
+        assertEquals(1_200L, allThreads[1].lastUpdatedAtMs)
+    }
+
     private fun result(
         scopeKey: String,
         toolId: String,

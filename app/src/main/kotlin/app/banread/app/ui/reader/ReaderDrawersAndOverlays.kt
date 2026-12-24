@@ -77,7 +77,6 @@ fun ReaderTocDrawer(
     onJumpToAnnotation: (NoteLogEntry) -> Unit,
     onEditAnnotation: (NoteLogEntry) -> Unit,
     onDeleteAnnotation: (String) -> Unit,
-    onExportMarkdown: () -> Unit,
     modifier: Modifier = Modifier,
     chapterTitles: Map<ChapterOrdinal, String> = chapterTitlesOf(state.outline),
 ) {
@@ -152,29 +151,15 @@ fun ReaderTocDrawer(
                     state = state,
                     onJumpToChapter = onJumpToChapter,
                 )
-                ReaderTocTab.ANNOTATIONS -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        SingleLinePill(
-                            text = "导出 Markdown",
-                            containerColor = palette.surface,
-                            contentColor = palette.cinnabar,
-                            borderColor = palette.cinnabar,
-                            onClick = onExportMarkdown,
-                        )
-                    }
-                    AnnotationList(
-                        entries = state.annotations,
-                        emptyHint = "暂无批注",
-                        chapterTitles = chapterTitles,
-                        bookmarkTab = false,
-                        onJump = onJumpToAnnotation,
-                        onEdit = onEditAnnotation,
-                        onDelete = onDeleteAnnotation,
-                    )
-                }
+                ReaderTocTab.ANNOTATIONS -> AnnotationList(
+                    entries = state.annotations,
+                    emptyHint = "暂无批注",
+                    chapterTitles = chapterTitles,
+                    bookmarkTab = false,
+                    onJump = onJumpToAnnotation,
+                    onEdit = onEditAnnotation,
+                    onDelete = onDeleteAnnotation,
+                )
                 ReaderTocTab.BOOKMARKS -> AnnotationList(
                     entries = state.bookmarks,
                     emptyHint = "暂无书签",

@@ -18,6 +18,7 @@ class MainActivityNavigationStateTest {
             BanReadRoute.Bookshelf,
             BanReadRoute.Settings,
             BanReadRoute.BookDetail(bookId),
+            BanReadRoute.BookDetail(bookId, fromBookshelf = true),
             BanReadRoute.ReflowReader(bookId),
             BanReadRoute.ReflowReader(WorkId("B0002"), forceReopen = true),
             BanReadRoute.PdfReader(WorkId("B0003")),
@@ -33,7 +34,41 @@ class MainActivityNavigationStateTest {
         assertNull(decodeBanReadRoute(""))
         assertNull(decodeBanReadRoute("unknown"))
         assertNull(decodeBanReadRoute("detail|"))
+        assertNull(decodeBanReadRoute("detail||1"))
         assertNull(decodeBanReadRoute("reflow|B0001"))
+    }
+
+    @Test
+    fun `readerRouteForSummary picks pdf only for fixed-layout books and pops back to matching reader`() {
+        val pdfOnly = sampleWorkSummary("p1", "PDF书", format = "PDF").copy(
+            supportedModes = setOf(app.banread.model.ReadingSurfaceMode.PDF_FIXED),
+        )
+        val epub = sampleWorkSummary("e1", "EPUB书", format = "EPUB")
+        val hybridPdf = sampleWorkSummary("h1", "混合PDF", format = "PDF").copy(
+            supportedModes = setOf(
+                app.banread.model.ReadingSurfaceMode.PDF_FIXED,
+                app.banread.model.ReadingSurfaceMode.REFLOWABLE,
+            ),
+        )
+
+        assertEquals(BanReadRoute.PdfReader(WorkId("p1")), readerRouteForSummary(pdfOnly))
+        assertEquals(BanReadRoute.ReflowReader(WorkId("e1")), readerRouteForSummary(epub))
+        assertEquals(BanReadRoute.ReflowReader(WorkId("h1")), readerRouteForSummary(hybridPdf))
+
+        val fromReflow = listOf(
+            BanReadRoute.Bookshelf,
+            BanReadRoute.ReflowReader(bookId),
+            BanReadRoute.BookDetail(bookId, fromBookshelf = false),
+        )
+        assertTrue(shouldPopBackToExistingReader(fromReflow, bookId, app.banread.model.ReadingSurfaceMode.REFLOWABLE))
+        assertFalse(shouldPopBackToExistingReader(fromReflow, bookId, app.banread.model.ReadingSurfaceMode.PDF_FIXED))
+        assertFalse(shouldPopBackToExistingReader(fromReflow, WorkId("OTHER"), app.banread.model.ReadingSurfaceMode.REFLOWABLE))
+
+        val fromShelf = listOf(
+            BanReadRoute.Bookshelf,
+            BanReadRoute.BookDetail(bookId, fromBookshelf = true),
+        )
+        assertFalse(shouldPopBackToExistingReader(fromShelf, bookId, app.banread.model.ReadingSurfaceMode.REFLOWABLE))
     }
 
     @Test

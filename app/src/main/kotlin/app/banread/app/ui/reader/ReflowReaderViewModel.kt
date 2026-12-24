@@ -260,6 +260,7 @@ class ReflowReaderViewModel(
             val effectiveTheme = resolveEffectiveReaderTheme(prefs.theme, prefs.followSystemDark, systemIsDark)
             val appearance = Triple(effectiveTheme, prefs.typography, prefs.paginationMode)
             if (cachedOutline != null && lastSyncedAppearance == appearance) {
+                refreshAnnotations()
                 return@launch
             }
             val outline = runCatchingCancellable { libraryVault.getWorkOutline(workId) }
@@ -273,6 +274,7 @@ class ReflowReaderViewModel(
                 .getOrDefault(emptyList())
             readerEngine.applyAppearance(effectiveTheme, prefs.typography, prefs.paginationMode)
             lastSyncedAppearance = appearance
+            refreshAnnotations()
             val chTitle = resolveChapterTitle(readerEngine.activeState.value.currentCursor?.ordinal)
             _uiState.value = _uiState.value.copy(
                 bookTitle = (outline ?: cachedOutline)?.title.orEmpty(),

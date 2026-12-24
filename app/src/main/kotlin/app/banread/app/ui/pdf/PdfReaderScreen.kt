@@ -32,6 +32,7 @@ fun PdfReaderScreen(
     onBack: () -> Unit,
     onSwitchedToReflow: () -> Unit,
     onOpenSettingsForVision: () -> Unit,
+    onOpenArchive: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     val palette = BanReadTheme.palette
@@ -97,6 +98,7 @@ fun PdfReaderScreen(
                 PdfHud(
                     state = state,
                     onBack = onBack,
+                    onOpenArchive = onOpenArchive,
                     viewModel = viewModel,
                 )
             } else {
