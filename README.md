@@ -119,6 +119,15 @@ sdk.dir=/path/to/Android/Sdk
 # 编译并运行 Android 模块单元测试
 ./gradlew :core-model:test :module-library:testDebugUnitTest :app:compileDebugKotlin --info
 
-# 构建 Debug APK
+# 构建 Debug APK（仅用于模拟器验证 / 调试）
 ./gradlew :app:assembleDebug
+
+# 构建签名 Release APK（统一用于真机安装与原地升级，包名 app.banread.app）
+./gradlew :app:assembleRelease
 ```
+
+### 真机安装与跨机原地升级约定
+
+- **统一安装 `app-release.apk`（包名 `app.banread.app`）**，不要在真机上混装 `app-debug.apk`（`app.banread.app.debug`）。
+- **`versionCode` 自动递增**：默认取 `git rev-list --count HEAD`（也支持通过环境变量 `BANREAD_VERSION_CODE` 或 `-Pbanread.versionCode=<N>` 覆盖），保证每次合并新代码后构建的 APK 均可覆盖更新。
+- **固定签名配置**（仓库外管理，切勿提交到 Git）：默认读取 `~/.config/banread/signing.properties`（可通过 `BANREAD_SIGNING_PROPS` / `-Pbanread.signingProps` 覆盖），也支持 `BANREAD_KEYSTORE_*` 环境变量或 `banread.keystore.*` Gradle 属性。其中 `storeFile` 写为相对文件名时会自动按 `signing.properties` 所在目录解析，**多台电脑打包时直接将整个 `~/.config/banread/` 目录安全复制过去即可保持同一签名**。
