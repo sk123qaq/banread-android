@@ -1,25 +1,67 @@
+import java.io.File
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
-val releaseKeystorePath = providers.environmentVariable("BANREAD_KEYSTORE_PATH").orNull
+val signingPropsPath = providers.environmentVariable("BANREAD_SIGNING_PROPS").orNull
+    ?: providers.gradleProperty("banread.signingProps").orNull
+    ?: File(System.getProperty("user.home"), ".config/banread/signing.properties").path
+val signingPropsFile = File(signingPropsPath)
+val localSigningProps = Properties().apply {
+    val content = providers.fileContents(
+        layout.projectDirectory.file(signingPropsFile.absolutePath),
+    ).asText.orNull
+    if (!content.isNullOrBlank()) {
+        load(StringReader(content))
+    }
+}
+
+val explicitKeystorePath = providers.environmentVariable("BANREAD_KEYSTORE_PATH").orNull
     ?: providers.gradleProperty("banread.keystore.path").orNull
+val propsKeystorePath = localSigningProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+val releaseKeystoreFile = when {
+    !explicitKeystorePath.isNullOrBlank() -> file(explicitKeystorePath)
+    propsKeystorePath != null -> {
+        val candidate = File(propsKeystorePath)
+        if (candidate.isAbsolute) candidate else File(signingPropsFile.parentFile, propsKeystorePath)
+    }
+    else -> null
+}
 val releaseKeystorePassword = providers.environmentVariable("BANREAD_KEYSTORE_PASSWORD").orNull
     ?: providers.gradleProperty("banread.keystore.password").orNull
+    ?: localSigningProps.getProperty("storePassword")?.takeIf { it.isNotBlank() }
 val releaseKeyAlias = providers.environmentVariable("BANREAD_KEY_ALIAS").orNull
     ?: providers.gradleProperty("banread.key.alias").orNull
+    ?: localSigningProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
 val releaseKeyPassword = providers.environmentVariable("BANREAD_KEY_PASSWORD").orNull
     ?: providers.gradleProperty("banread.key.password").orNull
+    ?: localSigningProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
 
-val hasCustomReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+val hasCustomReleaseSigning = releaseKeystoreFile?.isFile == true &&
     !releaseKeystorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
 val allowUnsignedRelease = providers.gradleProperty("banread.allowUnsignedRelease").orNull
     ?.equals("true", ignoreCase = true) == true
+
+val computedVersionCode = (
+    providers.environmentVariable("BANREAD_VERSION_CODE").orNull
+        ?: providers.gradleProperty("banread.versionCode").orNull
+        ?: providers.exec {
+            commandLine("git", "rev-list", "--count", "HEAD")
+            workingDir(rootProject.projectDir)
+            isIgnoreExitValue = true
+        }.standardOutput.asText.orNull?.trim()
+    )
+    ?.toIntOrNull()
+    ?.coerceAtLeast(1)
+    ?: 1
 
 android {
     namespace = "app.banread.app"
@@ -29,14 +71,14 @@ android {
         applicationId = "app.banread.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = computedVersionCode
         versionName = "0.1.0"
     }
 
     signingConfigs {
         if (hasCustomReleaseSigning) {
             create("release") {
-                storeFile = file(releaseKeystorePath!!)
+                storeFile = releaseKeystoreFile
                 storePassword = releaseKeystorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -99,8 +141,10 @@ val verifyReleaseSigningConfig = tasks.register("verifyReleaseSigningConfig") {
                 "Release build is missing signing credentials: set BANREAD_KEYSTORE_PATH, " +
                     "BANREAD_KEYSTORE_PASSWORD, BANREAD_KEY_ALIAS and BANREAD_KEY_PASSWORD, or the " +
                     "gradle properties banread.keystore.path, banread.keystore.password, " +
-                    "banread.key.alias and banread.key.password. If an unsigned release APK is " +
-                    "acceptable (CI/R8 verification), pass -Pbanread.allowUnsignedRelease=true.",
+                    "banread.key.alias and banread.key.password, or create " +
+                    "~/.config/banread/signing.properties (override path via BANREAD_SIGNING_PROPS). " +
+                    "If an unsigned release APK is acceptable (CI/R8 verification), pass " +
+                    "-Pbanread.allowUnsignedRelease=true.",
             )
         }
     }

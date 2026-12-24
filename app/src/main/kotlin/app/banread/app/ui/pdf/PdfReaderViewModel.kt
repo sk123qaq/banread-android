@@ -410,7 +410,9 @@ class PdfReaderViewModel(
                 bookmarkNoteIds.clear()
                 bookmarkNoteIds.putAll(bookmarks)
                 _uiState.value = _uiState.value.copy(
-                    renderedPage = page,
+                    renderedPage = page?.copy(
+                        overlays = pdfSurfaceController.annotationsForPage(target),
+                    ),
                     bookmarkedPages = bookmarks.keys.toSet(),
                     isCurrentPageBookmarked = bookmarks.containsKey(target),
                     pendingCropRect = null,

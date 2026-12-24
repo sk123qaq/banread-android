@@ -81,6 +81,7 @@ import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.ToolId
 import app.banread.model.WorkId
+import app.banread.model.WorkSummary
 import app.banread.reader.VolumeKeyPager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,7 +91,7 @@ import kotlinx.coroutines.launch
 sealed interface BanReadRoute {
     data object Bookshelf : BanReadRoute
     data object Settings : BanReadRoute
-    data class BookDetail(val workId: WorkId) : BanReadRoute
+    data class BookDetail(val workId: WorkId, val fromBookshelf: Boolean = false) : BanReadRoute
     data class ReflowReader(val workId: WorkId, val forceReopen: Boolean = false) : BanReadRoute
     data class PdfReader(val workId: WorkId) : BanReadRoute
 }
@@ -98,7 +99,7 @@ sealed interface BanReadRoute {
 internal fun BanReadRoute.encodeForSave(): String = when (this) {
     BanReadRoute.Bookshelf -> "bookshelf"
     BanReadRoute.Settings -> "settings"
-    is BanReadRoute.BookDetail -> "detail|${workId.raw}"
+    is BanReadRoute.BookDetail -> if (fromBookshelf) "detail|${workId.raw}|1" else "detail|${workId.raw}"
     is BanReadRoute.ReflowReader -> "reflow|${workId.raw}|${if (forceReopen) 1 else 0}"
     is BanReadRoute.PdfReader -> "pdf|${workId.raw}"
 }
@@ -109,7 +110,20 @@ internal fun decodeBanReadRoute(encoded: String): BanReadRoute? {
     val parts = encoded.split('|', limit = 2)
     if (parts.size != 2 || parts[1].isEmpty()) return null
     return when (parts[0]) {
-        "detail" -> BanReadRoute.BookDetail(WorkId(parts[1]))
+        "detail" -> {
+            val payload = parts[1]
+            when {
+                payload.endsWith("|1") -> {
+                    val raw = payload.removeSuffix("|1")
+                    if (raw.isEmpty()) null else BanReadRoute.BookDetail(WorkId(raw), fromBookshelf = true)
+                }
+                payload.endsWith("|0") -> {
+                    val raw = payload.removeSuffix("|0")
+                    if (raw.isEmpty()) null else BanReadRoute.BookDetail(WorkId(raw), fromBookshelf = false)
+                }
+                else -> BanReadRoute.BookDetail(WorkId(payload), fromBookshelf = false)
+            }
+        }
         "pdf" -> BanReadRoute.PdfReader(WorkId(parts[1]))
         "reflow" -> {
             val payload = parts[1]
@@ -121,6 +135,27 @@ internal fun decodeBanReadRoute(encoded: String): BanReadRoute? {
             )
         }
         else -> null
+    }
+}
+
+internal fun readerRouteForSummary(summary: WorkSummary): BanReadRoute =
+    if (ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes &&
+        ReadingSurfaceMode.PDF_FIXED in summary.supportedModes
+    ) {
+        BanReadRoute.PdfReader(summary.workId)
+    } else {
+        BanReadRoute.ReflowReader(summary.workId)
+    }
+
+internal fun shouldPopBackToExistingReader(
+    backStack: List<BanReadRoute>,
+    workId: WorkId,
+    mode: ReadingSurfaceMode,
+): Boolean {
+    val previous = backStack.getOrNull(backStack.lastIndex - 1) ?: return false
+    return when (mode) {
+        ReadingSurfaceMode.PDF_FIXED -> previous is BanReadRoute.PdfReader && previous.workId == workId
+        ReadingSurfaceMode.REFLOWABLE -> previous is BanReadRoute.ReflowReader && previous.workId == workId
     }
 }
 
@@ -340,6 +375,7 @@ private data class PendingCompanionOpenRequest(
     val selectedText: String,
     val toolId: ToolId?,
     val selectedBlockIds: List<app.banread.model.BlockId> = emptyList(),
+    val threadId: String? = null,
 )
 
 @Composable
@@ -526,10 +562,16 @@ private fun BanReadAppRoot(
                         onConsumeIncomingIntent()
                     }
                 }
+                LaunchedEffect(Unit) {
+                    container.foliateWebAdapter.prewarm(context)
+                }
                 BookshelfScreen(
                     viewModel = bookshelfVm,
                     onOpenBook = { summary ->
-                        navigateTo(BanReadRoute.BookDetail(summary.workId))
+                        navigateTo(readerRouteForSummary(summary))
+                    },
+                    onOpenDetail = { summary ->
+                        navigateTo(BanReadRoute.BookDetail(summary.workId, fromBookshelf = true))
                     },
                     onOpenSettings = {
                         if (currentRoute != BanReadRoute.Settings) {
@@ -632,14 +674,17 @@ private fun BanReadAppRoot(
                     ),
                 )
                 LaunchedEffect(route.workId) {
-                    container.foliateWebAdapter.prewarm(context)
                     detailVm.refresh()
                 }
                 BookDetailScreen(
                     viewModel = detailVm,
                     onBack = { popBack() },
+                    showContinueReadingButton = route.fromBookshelf,
+                    onBookDeleted = { navigateTo(BanReadRoute.Bookshelf) },
                     onNavigateToReader = { mode ->
-                        if (mode == ReadingSurfaceMode.PDF_FIXED) {
+                        if (shouldPopBackToExistingReader(backStack, route.workId, mode)) {
+                            popBack()
+                        } else if (mode == ReadingSurfaceMode.PDF_FIXED) {
                             navigateTo(BanReadRoute.PdfReader(route.workId))
                         } else {
                             navigateTo(BanReadRoute.ReflowReader(route.workId))
@@ -656,9 +701,14 @@ private fun BanReadAppRoot(
                             ordinal = jump.ordinal,
                             selectionAnchor = null,
                             selectedText = "",
-                            toolId = jump.toolId.takeIf { !jump.isDesktopNote && jump.scopeKey.startsWith("chapter:") },
+                            toolId = jump.toolId.takeIf { !jump.isDesktopNote },
+                            threadId = jump.threadId,
                         )
-                        navigateTo(BanReadRoute.ReflowReader(route.workId))
+                        if (shouldPopBackToExistingReader(backStack, route.workId, ReadingSurfaceMode.REFLOWABLE)) {
+                            popBack()
+                        } else {
+                            navigateTo(BanReadRoute.ReflowReader(route.workId))
+                        }
                     },
                 )
             }
@@ -740,6 +790,7 @@ private fun BanReadAppRoot(
                     selectedText = req.selectedText,
                     initialToolId = req.toolId,
                     selectedBlockIds = req.selectedBlockIds,
+                    initialThreadId = req.threadId,
                     onJumpedToReader = { readerVm.markJumpedFromCompanion() },
                 )
             }
@@ -761,6 +812,10 @@ private fun BanReadAppRoot(
                 },
                 onReaderChapterChanged = { ordinal ->
                     companionVm?.onReaderChapterChanged(ordinal)
+                },
+                onOpenArchive = {
+                    companionVm?.setDetent(CompanionDetent.CLOSED)
+                    navigateTo(BanReadRoute.BookDetail(route.workId, fromBookshelf = false))
                 },
                 companionRunningCount = companionState.runningTaskCount,
                 companionHasUnreadDone = companionState.hasUnreadBackgroundCompletion,
@@ -891,6 +946,9 @@ private fun BanReadAppRoot(
                 },
                 onOpenSettingsForVision = {
                     navigateTo(BanReadRoute.Settings)
+                },
+                onOpenArchive = {
+                    navigateTo(BanReadRoute.BookDetail(route.workId, fromBookshelf = false))
                 },
             )
         }

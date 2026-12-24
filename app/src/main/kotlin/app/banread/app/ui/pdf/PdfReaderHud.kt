@@ -206,6 +206,7 @@ internal fun PdfMiniChrome(
 internal fun PdfHud(
     state: PdfReaderUiState,
     onBack: () -> Unit,
+    onOpenArchive: () -> Unit = {},
     viewModel: PdfReaderViewModel,
 ) {
     val palette = BanReadTheme.palette
@@ -273,6 +274,17 @@ internal fun PdfHud(
                         imageVector = if (state.isCurrentPageBookmarked) BookmarkGlyph else BookmarkOutlineGlyph,
                         contentDescription = if (state.isCurrentPageBookmarked) "取消本页书签" else "添加本页书签",
                         tint = if (state.isCurrentPageBookmarked) palette.cinnabar else palette.ink2,
+                    )
+                }
+                IconButton(
+                    onClick = onOpenArchive,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = BanReadIcons.BookArchive,
+                        contentDescription = "读书档案",
+                        tint = palette.ink2,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

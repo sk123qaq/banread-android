@@ -88,12 +88,14 @@ class ReflowReaderScreenComposeTest {
             appPreferences = prefs,
         )
 
+        var archiveOpened = 0
         composeRule.setContent {
             BanReadTestHost {
                 ReflowReaderScreen(
                     viewModel = viewModel,
                     foliateWebAdapter = adapter,
                     onBackToDetail = {},
+                    onOpenArchive = { archiveOpened += 1 },
                     onOpenCompanion = { _, _, _, _, _ -> },
                     companionOverlay = {},
                 )
@@ -103,9 +105,12 @@ class ReflowReaderScreenComposeTest {
         composeRule.waitForText("第 2 章")
 
         surface.emitTapZone(ReaderTapZone.CENTER)
-        composeRule.waitForContentDescription("返回目录")
+        composeRule.waitForContentDescription("返回")
         composeRule.onNodeWithContentDescription("书内搜索").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("添加书签").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("读书档案").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("读书档案").performClick()
+        assertEquals(1, archiveOpened)
         composeRule.onNodeWithText("目录与批注").assertIsDisplayed()
         composeRule.onNodeWithText("Aa 排版").assertIsDisplayed()
         composeRule.onNodeWithText("主题").assertIsDisplayed()
@@ -176,8 +181,8 @@ class ReflowReaderScreenComposeTest {
         composeRule.onNodeWithText("目录与批注").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForText("批注 1")
         composeRule.onNodeWithText("批注 1").performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForText("导出 Markdown")
-        composeRule.onNodeWithText("海瑞罢官").assertIsDisplayed()
+        composeRule.waitForText("海瑞罢官")
+        composeRule.onNodeWithText("导出 Markdown").assertDoesNotExist()
         composeRule.onNodeWithText("笔记：初读札记").assertIsDisplayed()
 
         composeRule.onNodeWithText("编辑").performSemanticsAction(SemanticsActions.OnClick)
@@ -199,10 +204,9 @@ class ReflowReaderScreenComposeTest {
         composeRule.onNodeWithText("目录与批注").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForText("批注 1")
         composeRule.onNodeWithText("批注 1").performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForText("导出 Markdown")
-        composeRule.onNodeWithText("笔记：修订后札记").assertIsDisplayed()
+        composeRule.waitForText("笔记：修订后札记")
+        composeRule.onNodeWithText("导出 Markdown").assertDoesNotExist()
 
-        composeRule.onNodeWithText("导出 Markdown").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("删除").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForText("批注 0")
         assertTrue(savedNote.noteId in engine.deletedNoteIds)

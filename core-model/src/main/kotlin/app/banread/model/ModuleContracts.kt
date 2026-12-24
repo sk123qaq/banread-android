@@ -329,6 +329,8 @@ interface CompanionEngine {
 
     suspend fun listQaThreads(workId: WorkId, ordinal: ChapterOrdinal): List<CompanionQaThreadSummary> = emptyList()
 
+    suspend fun listAllQaThreads(workId: WorkId): List<CompanionQaThreadSummary> = emptyList()
+
     suspend fun getQaThreadTurns(workId: WorkId, threadId: String): List<CompanionQaTurn> = emptyList()
 
     suspend fun deleteQaThread(workId: WorkId, threadId: String) {}
@@ -408,6 +410,7 @@ data class CompanionQaThreadSummary(
     val previewTitle: String,
     val turnCount: Int,
     val lastUpdatedAtMs: Long,
+    val ordinal: ChapterOrdinal? = null,
 )
 
 /** A tool result pinned under a paragraph, with the passage the result answered. */

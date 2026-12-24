@@ -117,6 +117,7 @@ fun BookshelfScreen(
     onOpenBook: (WorkSummary) -> Unit,
     onOpenSettings: () -> Unit,
     onShareBooks: (List<WorkId>) -> Unit = {},
+    onOpenDetail: (WorkSummary) -> Unit = onOpenBook,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = BanReadTheme.palette
@@ -378,7 +379,7 @@ fun BookshelfScreen(
             onDismiss = { menuWork = null },
             onOpenDetail = {
                 menuWork = null
-                onOpenBook(work)
+                onOpenDetail(work)
             },
             onSwitchPerspective = {
                 menuWork = null
@@ -583,7 +584,7 @@ private fun BookCardActionSheet(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
-            SheetActionRow("查看详情与目录", onOpenDetail)
+            SheetActionRow("读书档案（笔记与伴读）", onOpenDetail)
             SheetActionRow("切换阅读视角（$profileLabel）", onSwitchPerspective)
             SheetActionRow("编辑书名 / 作者 / 封面", onEditMetadata)
             SheetActionRow("分享此书", onShare)

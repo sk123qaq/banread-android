@@ -7,6 +7,9 @@ local.properties
 *.apk
 *.aab
 *.ap_
+*.jks
+*.keystore
+signing.properties
 .kotlin/
 .DS_Store
 captures/

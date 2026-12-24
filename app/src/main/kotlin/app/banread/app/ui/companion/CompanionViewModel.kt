@@ -206,6 +206,7 @@ class CompanionViewModel(
         selectedText: String = "",
         initialToolId: ToolId? = null,
         selectedBlockIds: List<BlockId> = emptyList(),
+        initialThreadId: String? = null,
         onJumpedToReader: ((ReadingAnchor) -> Unit)? = null,
     ) {
         onJumpCallback = onJumpedToReader
@@ -274,7 +275,14 @@ class CompanionViewModel(
                 focusedTerm = if (isNewWork) "" else _uiState.value.focusedTerm,
             )
 
-            loadChapterCompanionData(workId, currentOrdinal, restoreLatestThread = isNewWork)
+            loadChapterCompanionData(
+                workId = workId,
+                ordinal = currentOrdinal,
+                restoreLatestThread = isNewWork && initialThreadId == null,
+            )
+            if (initialThreadId != null) {
+                selectQaThread(initialThreadId)
+            }
             refreshChapterSkeleton(workId, currentOrdinal, profile.readType.raw)
 
             val cachedIds = _uiState.value.cachedToolIds

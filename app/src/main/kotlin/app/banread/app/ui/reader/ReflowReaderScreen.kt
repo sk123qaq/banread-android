@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.view.WindowManager
 import android.webkit.WebView
@@ -54,7 +53,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -123,6 +121,7 @@ fun ReflowReaderScreen(
         selectedBlockIds: List<app.banread.model.BlockId>,
     ) -> Unit,
     onReaderChapterChanged: (app.banread.model.ChapterOrdinal) -> Unit = {},
+    onOpenArchive: () -> Unit = {},
     companionRunningCount: Int = 0,
     companionHasUnreadDone: Boolean = false,
     companionPinsJson: String = "[]",
@@ -453,13 +452,7 @@ fun ReflowReaderScreen(
                 onBack = onBackToDetail,
                 onSearch = viewModel::openSearch,
                 onToggleBookmark = viewModel::toggleBookmark,
-                onShare = {
-                    shareAnnotationsMarkdown(
-                        context = context,
-                        markdown = viewModel.exportAnnotationsMarkdown(),
-                        onFallbackCopied = { viewModel.showStatusBanner("已复制批注 Markdown") },
-                    )
-                },
+                onOpenArchive = onOpenArchive,
             )
         }
 
@@ -543,13 +536,6 @@ fun ReflowReaderScreen(
                 },
                 onEditAnnotation = viewModel::openEditAnnotation,
                 onDeleteAnnotation = viewModel::deleteAnnotationById,
-                onExportMarkdown = {
-                    shareAnnotationsMarkdown(
-                        context = context,
-                        markdown = viewModel.exportAnnotationsMarkdown(),
-                        onFallbackCopied = { viewModel.showStatusBanner("已复制批注 Markdown") },
-                    )
-                },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -733,7 +719,7 @@ private fun ReaderErrorCard(
                     Text("重试")
                 }
                 TextButton(onClick = onBackToDetail) {
-                    Text("返回目录", color = palette.ink2)
+                    Text("返回", color = palette.ink2)
                 }
             }
         }
@@ -747,7 +733,7 @@ private fun ReaderTopHud(
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
-    onShare: () -> Unit,
+    onOpenArchive: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
     Surface(
@@ -770,7 +756,7 @@ private fun ReaderTopHud(
                 IconButton(onClick = onBack, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回目录",
+                        contentDescription = "返回",
                         tint = palette.ink,
                     )
                 }
@@ -800,12 +786,12 @@ private fun ReaderTopHud(
                         modifier = Modifier.size(18.dp),
                     )
                 }
-                IconButton(onClick = onShare, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onOpenArchive, modifier = Modifier.size(44.dp)) {
                     Icon(
-                        imageVector = Icons.Filled.Share,
-                        contentDescription = "分享批注",
+                        imageVector = BanReadIcons.BookArchive,
+                        contentDescription = "读书档案",
                         tint = palette.ink,
-                        modifier = Modifier.size(17.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -1236,26 +1222,6 @@ private fun SelectionNoteDialog(
             }
         },
     )
-}
-
-private fun shareAnnotationsMarkdown(
-    context: Context,
-    markdown: String,
-    onFallbackCopied: () -> Unit,
-) {
-    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, markdown)
-    }
-    val shared = runCatching {
-        context.startActivity(Intent.createChooser(sendIntent, "导出批注"))
-    }.isSuccess
-    if (shared) return
-    runCatching {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("banread_annotations", markdown))
-    }
-    onFallbackCopied()
 }
 
 private fun anchorSnippetOf(anchor: ReadingAnchor): String = when (anchor) {

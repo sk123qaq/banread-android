@@ -9,6 +9,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,39 +17,43 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -65,40 +70,38 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.banread.app.ui.bookshelf.AdaptiveBookCover
 import app.banread.app.ui.components.BanReadIcons
-import app.banread.app.ui.components.BanReadSealDot
 import app.banread.app.ui.components.BanReadSurfaceCard
 import app.banread.app.ui.components.BanReadTopBar
 import app.banread.app.ui.components.CompactActionButton
 import app.banread.app.ui.components.EditBookMetadataDialog
 import app.banread.app.ui.components.PerspectivePickerDialog
 import app.banread.app.ui.components.SingleLinePill
-import app.banread.app.ui.components.banReadFloatingShadow
 import app.banread.app.ui.components.formatProfileBadge
 import app.banread.app.ui.theme.BanReadTheme
 import app.banread.model.AnnotationTokens
-import app.banread.model.ChapterOutlineItem
 import app.banread.model.CompanionArchiveItem
+import app.banread.model.CompanionQaThreadSummary
+import app.banread.model.CompanionQaTurn
 import app.banread.model.NoteLogEntry
-import app.banread.model.ReadingAnchor
 import app.banread.model.ReadingSurfaceMode
 import app.banread.model.WorkId
-import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -108,16 +111,17 @@ fun BookDetailScreen(
     onNavigateToReader: (ReadingSurfaceMode) -> Unit,
     onShareBook: (WorkId) -> Unit = {},
     onOpenCompanionArchiveItem: (PendingArchiveJump) -> Unit = {},
+    showContinueReadingButton: Boolean = true,
+    onBookDeleted: () -> Unit = onBack,
 ) {
     val state by viewModel.uiState.collectAsState()
     val palette = BanReadTheme.palette
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var shareMenuExpanded by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmClearCache by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
-    var didAutoScroll by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.pendingNavigationMode) {
         val mode = state.pendingNavigationMode ?: return@LaunchedEffect
@@ -134,7 +138,7 @@ fun BookDetailScreen(
     LaunchedEffect(state.bookDeleted) {
         if (state.bookDeleted) {
             viewModel.consumeBookDeleted()
-            onBack()
+            onBookDeleted()
         }
     }
 
@@ -147,7 +151,7 @@ fun BookDetailScreen(
     LaunchedEffect(state.exportedMarkdown) {
         val markdown = state.exportedMarkdown ?: return@LaunchedEffect
         viewModel.consumeExportedMarkdown()
-        shareOrCopyMarkdown(context, state.summary?.title ?: "批注导出", markdown)
+        shareOrCopyMarkdown(context, state.summary?.title ?: "读书档案", markdown)
     }
 
     val outline = state.outline
@@ -163,57 +167,86 @@ fun BookDetailScreen(
         "阅读视角"
     }
 
-    LaunchedEffect(state.currentOrdinal, outline, state.selectedTab, state.frontBackExpanded) {
-        if (state.selectedTab != BookDetailTab.TOC) return@LaunchedEffect
-        val ordinal = state.currentOrdinal ?: return@LaunchedEffect
-        val current = outline ?: return@LaunchedEffect
-        val inFrontBack = current.frontBackChapters.any { it.ordinal == ordinal }
-        if (inFrontBack && !state.frontBackExpanded) {
-            viewModel.toggleFrontBackExpanded()
-            return@LaunchedEffect
-        }
-        if (!didAutoScroll) {
-            val bodyIndex = current.bodyChapters.indexOfFirst { it.ordinal == ordinal }
-            val notesIndex = current.notesChapters.indexOfFirst { it.ordinal == ordinal }
-            val frontBackIndex = current.frontBackChapters.indexOfFirst { it.ordinal == ordinal }
-            val target = when {
-                bodyIndex >= 0 -> TOC_BODY_START_INDEX + bodyIndex
-                notesIndex >= 0 -> TOC_BODY_START_INDEX + current.bodyChapters.size +
-                    (if (current.notesChapters.isNotEmpty()) 1 else 0) + notesIndex
-                frontBackIndex >= 0 -> TOC_BODY_START_INDEX + current.bodyChapters.size +
-                    (if (current.notesChapters.isNotEmpty()) 1 + current.notesChapters.size else 0)
-                else -> -1
-            }
-            if (target >= 0) {
-                try {
-                    listState.scrollToItem(target)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                }
-                didAutoScroll = true
-            }
-        }
-    }
+    val allEntriesCount = state.allArchiveEntries.size
+    val filteredEntries = state.filteredArchiveEntries
+    val groupedEntries = state.groupedArchiveEntries
+    val hasActiveFilter = state.archiveFilter != ArchiveFilter.ALL ||
+        state.highlightColorFilter != null ||
+        state.searchQuery.isNotBlank()
+    val showColorFilters = (
+        state.archiveFilter == ArchiveFilter.ALL ||
+            state.archiveFilter == ArchiveFilter.HIGHLIGHT ||
+            state.archiveFilter == ArchiveFilter.WITH_NOTE
+        ) && state.notes.any { !AnnotationTokens.isBookmark(it.colorToken) }
+    val canOpenCompanion = summary?.supportedModes?.contains(ReadingSurfaceMode.REFLOWABLE) == true
 
     Scaffold(
         containerColor = palette.paper,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             BanReadTopBar(
-                title = "书页详情与目录",
+                title = "读书档案",
                 onBack = onBack,
                 actions = {
-                    IconButton(
-                        onClick = { summary?.workId?.let(onShareBook) },
-                        enabled = summary != null,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = "分享此书",
-                            tint = palette.ink2,
-                        )
+                    Box {
+                        IconButton(
+                            onClick = { shareMenuExpanded = true },
+                            enabled = summary != null && !state.isExportingArchive,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            if (state.isExportingArchive) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.cinnabar,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = "导出与分享",
+                                    tint = palette.ink2,
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = shareMenuExpanded,
+                            onDismissRequest = { shareMenuExpanded = false },
+                            containerColor = palette.surface,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("导出当前视图 Markdown（${filteredEntries.size} 条）") },
+                                enabled = filteredEntries.isNotEmpty(),
+                                onClick = {
+                                    shareMenuExpanded = false
+                                    viewModel.exportArchive(filteredOnly = true)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("导出全书档案 Markdown（$allEntriesCount 条）") },
+                                enabled = allEntriesCount > 0,
+                                onClick = {
+                                    shareMenuExpanded = false
+                                    viewModel.exportArchive(filteredOnly = false)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("仅导出批注与书签 Markdown（${state.notes.size} 条）") },
+                                enabled = state.notes.isNotEmpty(),
+                                onClick = {
+                                    shareMenuExpanded = false
+                                    viewModel.exportAnnotations()
+                                },
+                            )
+                            HorizontalDivider(color = palette.line)
+                            DropdownMenuItem(
+                                text = { Text("分享此书文件") },
+                                enabled = summary != null,
+                                onClick = {
+                                    shareMenuExpanded = false
+                                    summary?.workId?.let(onShareBook)
+                                },
+                            )
+                        }
                     }
                     Box {
                         IconButton(
@@ -239,12 +272,28 @@ fun BookDetailScreen(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("清理本书伴读缓存") },
+                                text = { Text("切换阅读视角（$badgeText）") },
+                                enabled = activeProfile != null,
+                                onClick = {
+                                    menuExpanded = false
+                                    viewModel.openPerspectivePicker()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    val suffix = if (state.unpinnedCompanionCount > 0) {
+                                        "（${state.unpinnedCompanionCount} 条可清）"
+                                    } else {
+                                        ""
+                                    }
+                                    Text("清理未置顶伴读缓存$suffix")
+                                },
                                 onClick = {
                                     menuExpanded = false
                                     confirmClearCache = true
                                 },
                             )
+                            HorizontalDivider(color = palette.line)
                             DropdownMenuItem(
                                 text = { Text("移出书架", color = palette.danger) },
                                 onClick = {
@@ -272,7 +321,7 @@ fun BookDetailScreen(
 
             outline == null -> {
                 ErrorStateCard(
-                    message = state.errorMessage ?: "无法加载书籍目录",
+                    message = state.errorMessage ?: "无法加载读书档案",
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
@@ -292,7 +341,6 @@ fun BookDetailScreen(
                 ) {
                     val extraSide = ((this.maxWidth - 640.dp) / 2).coerceAtLeast(0.dp)
                     LazyColumn(
-                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 12.dp + extraSide,
@@ -301,136 +349,132 @@ fun BookDetailScreen(
                             bottom = 28.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                    item(key = "hero") {
-                        DetailHeroCard(
-                            state = state,
-                            badgeText = badgeText,
-                            onOpenPerspective = viewModel::openPerspectivePicker,
-                            onContinue = viewModel::onContinueReadingClicked,
-                        )
-                    }
-
-                    item(key = "tabs") {
-                        DetailTabBar(
-                            selectedTab = state.selectedTab,
-                            annotationCount = state.notes.size,
-                            archiveCount = state.archiveItems.size,
-                            onSelect = viewModel::selectTab,
-                        )
-                    }
-
-                    when (state.selectedTab) {
-                        BookDetailTab.TOC -> {
-                            items(outline.bodyChapters, key = { "body_${it.ordinal.value}" }) { chapter ->
-                                ChapterOutlineRow(
-                                    item = chapter,
-                                    isCurrent = chapter.ordinal == state.currentOrdinal,
-                                    onClick = { viewModel.onChapterClicked(chapter) },
-                                )
-                            }
-                            if (outline.notesChapters.isNotEmpty()) {
-                                item(key = "notes_header") {
-                                    Text(
-                                        text = "全书注释与考据（${outline.notesChapters.size}）",
-                                        color = palette.ink2,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
-                                }
-                                items(outline.notesChapters, key = { "notes_${it.ordinal.value}" }) { noteCh ->
-                                    ChapterOutlineRow(
-                                        item = noteCh,
-                                        isCurrent = noteCh.ordinal == state.currentOrdinal,
-                                        badgeOverride = "注释",
-                                        onClick = { viewModel.onChapterClicked(noteCh) },
-                                    )
-                                }
-                            }
-                            if (outline.frontBackChapters.isNotEmpty()) {
-                                item(key = "front_back_capsule") {
-                                    FrontBackCollapsibleSection(
-                                        items = outline.frontBackChapters,
-                                        expanded = state.frontBackExpanded,
-                                        currentOrdinal = state.currentOrdinal,
-                                        onToggle = viewModel::toggleFrontBackExpanded,
-                                        onItemClick = viewModel::onChapterClicked,
-                                    )
-                                }
-                            }
+                        item(key = "header_summary") {
+                            CompactBookArchiveHeader(
+                                state = state,
+                                badgeText = badgeText,
+                                showContinueButton = showContinueReadingButton,
+                                onOpenPerspective = viewModel::openPerspectivePicker,
+                                onContinue = viewModel::onContinueReadingClicked,
+                            )
                         }
 
-                        BookDetailTab.ANNOTATIONS -> {
-                            item(key = "annotation_filters") {
-                                AnnotationFilterRow(
-                                    selected = state.annotationFilter,
-                                    onSelect = viewModel::setAnnotationFilter,
-                                    onExport = viewModel::exportAnnotations,
-                                )
-                            }
-                            if (state.filteredNotes.isEmpty()) {
-                                item(key = "annotations_empty") {
-                                    EmptyTabCard(
-                                        title = "还没有批注或书签",
-                                        detail = "阅读时选中文字即可高亮、写笔记或添加书签。",
-                                    )
-                                }
-                            } else {
-                                items(state.filteredNotes, key = { "note_${it.noteId}" }) { entry ->
-                                    AnnotationCard(
-                                        entry = entry,
-                                        ordinalLabel = ordinalLabel(outline, entry),
-                                        chapterLabel = chapterTitle(outline, entry),
-                                        onJump = { viewModel.jumpToAnnotation(entry) },
-                                        onCycleColor = { viewModel.cycleHighlightColor(entry) },
-                                        onEditNote = { viewModel.openNoteEditor(entry) },
-                                        onDelete = { viewModel.deleteAnnotation(entry) },
-                                    )
-                                }
-                            }
+                        item(key = "archive_toolbar") {
+                            ArchiveToolbarSection(
+                                state = state,
+                                allCount = allEntriesCount,
+                                filteredCount = filteredEntries.size,
+                                showColorFilters = showColorFilters,
+                                hasActiveFilter = hasActiveFilter,
+                                showCollapseAll = state.sortOrder == ArchiveSortOrder.BY_CHAPTER && groupedEntries.size > 1,
+                                onQueryChange = viewModel::updateSearchQuery,
+                                onSelectFilter = viewModel::setArchiveFilter,
+                                onToggleColor = viewModel::toggleHighlightColorFilter,
+                                onResetFilters = viewModel::resetArchiveFilters,
+                                onToggleSort = {
+                                    val next = if (state.sortOrder == ArchiveSortOrder.BY_CHAPTER) {
+                                        ArchiveSortOrder.BY_TIME
+                                    } else {
+                                        ArchiveSortOrder.BY_CHAPTER
+                                    }
+                                    viewModel.setSortOrder(next)
+                                },
+                                onToggleCollapseAll = viewModel::toggleCollapseAllGroups,
+                            )
                         }
 
-                        BookDetailTab.ARCHIVE -> {
-                            if (state.archiveItems.isEmpty()) {
-                                item(key = "archive_empty") {
-                                    EmptyTabCard(
-                                        title = "还没有伴读归档",
-                                        detail = "在阅读器中运行细读、图解或追问后，结果会汇总到这里。",
-                                    )
-                                }
-                            } else {
-                                items(
-                                    state.archiveItems,
-                                    key = { "archive_${it.scopeKey}_${it.toolId.raw}_${it.promptVersion}" },
-                                ) { item ->
-                                    val canJump = item.ordinal != null &&
-                                        state.summary?.supportedModes?.contains(ReadingSurfaceMode.REFLOWABLE) == true
-                                    val chapterLabel = item.ordinal?.let { ord ->
-                                        val chapterName = (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
-                                            .firstOrNull { it.ordinal == ord }
-                                            ?.title
-                                        if (!chapterName.isNullOrBlank()) {
-                                            "第 ${ord.value} 章 · $chapterName"
+                        when {
+                            allEntriesCount == 0 -> {
+                                item(key = "archive_all_empty") {
+                                    EmptyArchiveCard(
+                                        title = "还没有读书档案",
+                                        detail = if (state.isPdfOnly) {
+                                            "在 PDF 阅读器中添加书签或保存框选图问笔记后，会汇总到这里。"
                                         } else {
-                                            "第 ${ord.value} 章"
+                                            "阅读时的高亮、笔记、书签，以及 AI 伴读、桌面旁批和历史追问都会汇总到这里。"
+                                        },
+                                    )
+                                }
+                            }
+
+                            filteredEntries.isEmpty() -> {
+                                item(key = "archive_filter_empty") {
+                                    EmptyArchiveCard(
+                                        title = "未找到匹配的档案内容",
+                                        detail = "当前搜索词或筛选条件下没有记录。",
+                                        actionLabel = "重置筛选",
+                                        onAction = viewModel::resetArchiveFilters,
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                groupedEntries.forEach { group ->
+                                    val isByChapter = state.sortOrder == ArchiveSortOrder.BY_CHAPTER
+                                    val collapsed = isByChapter && group.groupKey in state.collapsedGroupKeys
+                                    if (isByChapter) {
+                                        item(key = "grp_${group.groupKey}") {
+                                            ArchiveGroupHeader(
+                                                group = group,
+                                                collapsed = collapsed,
+                                                onToggle = { viewModel.toggleGroupCollapsed(group.groupKey) },
+                                            )
                                         }
                                     }
-                                    ArchiveCard(
-                                        item = item,
-                                        chapterLabel = chapterLabel,
-                                        canJump = canJump,
-                                        busy = state.isCompanionBusy,
-                                        onJump = { viewModel.jumpToArchiveItem(item) },
-                                        onTogglePin = { viewModel.toggleArchivePin(item) },
-                                        onDelete = { viewModel.deleteArchiveItem(item) },
-                                    )
+                                    if (!collapsed) {
+                                        items(group.items, key = { it.key }) { item ->
+                                            val locationTag = if (state.sortOrder == ArchiveSortOrder.BY_TIME) {
+                                                resolveArchiveGroupTitle(outline, item.ordinal, item.pdfPageIndex)
+                                            } else {
+                                                null
+                                            }
+                                            when (item) {
+                                                is BookArchiveEntry.Annotation -> {
+                                                    ArchiveAnnotationCard(
+                                                        entry = item.entry,
+                                                        locationTag = locationTag,
+                                                        onJump = { viewModel.jumpToAnnotation(item.entry) },
+                                                        onCycleColor = { viewModel.cycleHighlightColor(item.entry) },
+                                                        onEditNote = { viewModel.openNoteEditor(item.entry) },
+                                                        onDelete = { viewModel.deleteAnnotation(item.entry) },
+                                                    )
+                                                }
+
+                                                is BookArchiveEntry.CompanionItem -> {
+                                                    ArchiveCompanionCard(
+                                                        item = item.item,
+                                                        locationTag = locationTag,
+                                                        canJump = canOpenCompanion && item.item.ordinal != null,
+                                                        busy = state.isCompanionBusy,
+                                                        onJump = { viewModel.jumpToArchiveItem(item.item) },
+                                                        onTogglePin = { viewModel.toggleArchivePin(item.item) },
+                                                        onDelete = { viewModel.deleteArchiveItem(item.item) },
+                                                    )
+                                                }
+
+                                                is BookArchiveEntry.QaThread -> {
+                                                    val expanded = state.expandedQaThreadId == item.thread.threadId
+                                                    ArchiveQaThreadCard(
+                                                        thread = item.thread,
+                                                        locationTag = locationTag,
+                                                        expanded = expanded,
+                                                        loading = state.loadingQaThreadId == item.thread.threadId,
+                                                        turns = state.qaTurnsByThread[item.thread.threadId].orEmpty(),
+                                                        canJump = canOpenCompanion && item.thread.ordinal != null,
+                                                        busy = state.isCompanionBusy,
+                                                        onToggleExpand = { viewModel.toggleExpandQaThread(item.thread.threadId) },
+                                                        onJump = { viewModel.jumpToQaThread(item.thread) },
+                                                        onDelete = { viewModel.deleteQaThread(item.thread.threadId) },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
                 }
             }
         }
@@ -469,8 +513,8 @@ fun BookDetailScreen(
         AlertDialog(
             onDismissRequest = { confirmClearCache = false },
             containerColor = palette.surface,
-            title = { Text("清理本书伴读缓存？") },
-            text = { Text("将释放本书未置顶的伴读缓存产物（置顶笔记与图谱保持豁免）。") },
+            title = { Text("清理未置顶伴读缓存？") },
+            text = { Text("将释放本书未置顶的伴读缓存产物，已置顶的笔记与图谱以及历史追问都会保留。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearCache = false
@@ -492,7 +536,7 @@ fun BookDetailScreen(
             onDismissRequest = { confirmDelete = false },
             containerColor = palette.surface,
             title = { Text("移出书架") },
-            text = { Text("将《${outline?.title ?: summary?.title ?: "这本书"}》及其阅读进度移出本机？") },
+            text = { Text("将《${outline?.title ?: summary?.title ?: "这本书"}》及其阅读进度、批注移出本机？") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -510,13 +554,12 @@ fun BookDetailScreen(
     }
 }
 
-private const val TOC_BODY_START_INDEX = 2
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailHeroCard(
+private fun CompactBookArchiveHeader(
     state: BookDetailUiState,
     badgeText: String,
+    showContinueButton: Boolean,
     onOpenPerspective: () -> Unit,
     onContinue: () -> Unit,
 ) {
@@ -524,183 +567,90 @@ private fun DetailHeroCard(
     val summary = state.summary
     val outline = state.outline ?: return
     val progress = state.progressPercent.coerceIn(0, 100)
-    val isPdf = summary != null && ReadingSurfaceMode.PDF_FIXED in summary.supportedModes &&
-        ReadingSurfaceMode.REFLOWABLE !in summary.supportedModes
+    val isPdf = state.isPdfOnly
+    val metaLine = buildString {
+        val author = summary?.author?.ifBlank { "未知作者" }.orEmpty()
+        if (author.isNotBlank()) append(author).append(" · ")
+        append("已读 ").append(progress).append('%')
+        when {
+            isPdf && state.totalPdfPages > 0 -> {
+                val page = (state.currentPageIndex ?: 0) + 1
+                append(" · 第 ").append(page).append(" / ").append(state.totalPdfPages).append(" 页")
+            }
+            isPdf -> append(" · PDF 文档")
+            progress >= 100 -> append(" · 共 ").append(state.totalBodyChapters).append(" 章")
+            else -> append(" · 剩约 ").append(state.remainingMinutes).append(" / ").append(state.totalMinutes).append(" 分钟")
+        }
+    }
     val ctaLabel = when {
         progress <= 0 -> "开始阅读 →"
-        isPdf -> {
-            val page = (state.currentPageIndex ?: 0) + 1
-            "继续阅读 · 第 $page 页 ($progress%) →"
-        }
-        state.currentOrdinal != null ->
-            "继续阅读 · 第 ${state.currentOrdinal.value} 章 ($progress%) →"
-        else -> "继续阅读 ($progress%) →"
+        isPdf -> "继续阅读 · 第 ${(state.currentPageIndex ?: 0) + 1} 页 →"
+        state.currentOrdinal != null -> "继续阅读 · 第 ${state.currentOrdinal.value} 章 →"
+        else -> "继续阅读 →"
     }
 
     BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            if (summary != null) {
-                AdaptiveBookCover(
-                    work = summary,
-                    progressPercent = progress,
-                    modifier = Modifier
-                        .width(96.dp)
-                        .aspectRatio(2f / 3f),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "《${outline.title}》",
                     color = palette.ink,
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 16.sp,
+                    lineHeight = 21.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = summary?.author?.ifBlank { "未知作者" } ?: "",
-                    color = palette.ink2,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (summary != null) {
-                        SingleLinePill(
-                            text = summary.format.uppercase() + if (summary.isScannedPdf) " · 扫描版" else "",
-                            containerColor = palette.surfaceSubtle,
-                            contentColor = palette.ink2,
-                            borderColor = palette.lineStrong,
-                        )
-                    }
+                if (summary != null) {
                     SingleLinePill(
-                        text = "阅读视角 · $badgeText ▾",
-                        containerColor = palette.cinnabarSoft,
-                        contentColor = palette.cinnabar,
-                        borderColor = palette.cinnabar,
-                        onClick = onOpenPerspective,
+                        text = summary.format.uppercase() + if (summary.isScannedPdf) " · 扫描" else "",
+                        containerColor = palette.surfaceSubtle,
+                        contentColor = palette.ink2,
+                        borderColor = palette.lineStrong,
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                LinearProgressIndicator(
-                    progress = { progress / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp),
-                    color = palette.cinnabar,
-                    trackColor = palette.surfaceSubtle,
-                )
-                Text(
-                    text = if (isPdf) {
-                        if (state.totalPdfPages > 0) "已读 $progress% · 共 ${state.totalPdfPages} 页" else "已读 $progress% · PDF 文档"
-                    } else {
-                        "已读 $progress% · 正文 ${state.totalBodyChapters} 章"
-                    },
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                )
-                Text(
-                    text = when {
-                        progress >= 100 && !isPdf -> "已通读 · 总 ${state.totalMinutes} 分钟"
-                        progress >= 100 && isPdf -> "已通读 · 共 ${state.totalPdfPages.coerceAtLeast(1)} 页"
-                        isPdf && state.totalPdfPages > 0 -> "第 ${(state.currentPageIndex ?: 0) + 1} / ${state.totalPdfPages} 页"
-                        isPdf -> "PDF 文档"
-                        else -> "预计剩余 ${state.remainingMinutes} 分钟 / 总 ${state.totalMinutes} 分钟"
-                    },
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                )
-                Spacer(Modifier.height(2.dp))
-                CompactActionButton(
-                    label = ctaLabel,
-                    primary = true,
-                    onClick = onContinue,
-                )
             }
-        }
-    }
-}
-
-@Composable
-private fun DetailTabBar(
-    selectedTab: BookDetailTab,
-    annotationCount: Int,
-    archiveCount: Int,
-    onSelect: (BookDetailTab) -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    val tabs = listOf(
-        BookDetailTab.TOC to "目录",
-        BookDetailTab.ANNOTATIONS to "批注与书签 ($annotationCount)",
-        BookDetailTab.ARCHIVE to "伴读归档 ($archiveCount)",
-    )
-    val useFloating = palette.floatingStyle
-    val tabShape = RoundedCornerShape(palette.cornerButton)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(if (useFloating) 8.dp else 6.dp),
-    ) {
-        tabs.forEach { (tab, label) ->
-            val selected = tab == selectedTab
-            Surface(
+            Text(
+                text = metaLine,
+                color = palette.ink3,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            LinearProgressIndicator(
+                progress = { progress / 100f },
                 modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 44.dp)
-                    .then(
-                        if (useFloating) {
-                            Modifier.banReadFloatingShadow(if (selected) 6.dp else 2.dp, tabShape, palette)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clip(tabShape)
-                    .selectable(
-                        selected = selected,
-                        onClick = { onSelect(tab) },
-                        role = Role.Tab,
-                    ),
-                color = if (useFloating) palette.surface else if (selected) palette.selectedContainer else palette.surface,
-                shape = tabShape,
-                border = if (useFloating) {
-                    null
-                } else {
-                    BorderStroke(
-                        if (selected) 1.5.dp else palette.borderWidth,
-                        if (selected) palette.cinnabar else palette.line,
-                    )
-                },
-                shadowElevation = 0.dp,
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = palette.cinnabar,
+                trackColor = palette.surfaceSubtle,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (useFloating && selected) {
-                        BanReadSealDot(color = palette.cinnabar, size = 6.5.dp)
-                        Spacer(Modifier.width(5.dp))
-                    }
-                    Text(
-                        text = label,
-                        color = if (selected) palette.selectedContent else palette.ink2,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                SingleLinePill(
+                    text = "视角 · $badgeText ▾",
+                    containerColor = palette.cinnabarSoft,
+                    contentColor = palette.cinnabar,
+                    borderColor = palette.cinnabar,
+                    onClick = onOpenPerspective,
+                )
+                if (showContinueButton) {
+                    CompactActionButton(
+                        label = ctaLabel,
+                        primary = true,
+                        onClick = onContinue,
                     )
                 }
             }
@@ -709,37 +659,305 @@ private fun DetailTabBar(
 }
 
 @Composable
-private fun AnnotationFilterRow(
-    selected: AnnotationFilter,
-    onSelect: (AnnotationFilter) -> Unit,
-    onExport: () -> Unit,
+private fun ArchiveToolbarSection(
+    state: BookDetailUiState,
+    allCount: Int,
+    filteredCount: Int,
+    showColorFilters: Boolean,
+    hasActiveFilter: Boolean,
+    showCollapseAll: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSelectFilter: (ArchiveFilter) -> Unit,
+    onToggleColor: (String) -> Unit,
+    onResetFilters: () -> Unit,
+    onToggleSort: () -> Unit,
+    onToggleCollapseAll: () -> Unit,
 ) {
     val palette = BanReadTheme.palette
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ArchiveSearchField(
+            query = state.searchQuery,
+            onQueryChange = onQueryChange,
+        )
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(ArchiveFilter.entries, key = { it.name }) { filter ->
+                val selected = filter == state.archiveFilter
+                val label = if (filter == ArchiveFilter.ALL && allCount > 0) {
+                    "${filter.label} ($allCount)"
+                } else {
+                    filter.label
+                }
+                SingleLinePill(
+                    text = label,
+                    containerColor = if (selected) palette.selectedContainer else palette.surface,
+                    contentColor = if (selected) palette.selectedContent else palette.ink2,
+                    borderColor = if (selected) palette.cinnabar else palette.line,
+                    selected = selected,
+                    role = Role.Tab,
+                    onClick = { onSelectFilter(filter) },
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showColorFilters,
+            enter = expandVertically(animationSpec = palette.tweenSpec()),
+            exit = shrinkVertically(animationSpec = palette.tweenSpec()),
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(archiveHighlightColorKeys, key = { it }) { colorKey ->
+                    val selected = state.highlightColorFilter == colorKey
+                    val dotColor = archiveAnnotationColor(colorKey, palette.isEink)
+                    Surface(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onToggleColor(colorKey) },
+                        color = if (selected) palette.selectedContainer else palette.surface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(
+                            if (selected) 1.5.dp else palette.borderWidth,
+                            if (selected) palette.cinnabar else palette.line,
+                        ),
+                        shadowElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .background(dotColor, CircleShape)
+                                    .border(0.75.dp, palette.ink3.copy(alpha = 0.4f), CircleShape),
+                            )
+                            Text(
+                                text = archiveColorLabel(colorKey),
+                                color = if (selected) palette.selectedContent else palette.ink2,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "批注筛选",
-                color = palette.ink2,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            CompactActionButton(label = "导出 Markdown", onClick = onExport)
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(AnnotationFilter.entries, key = { it.name }) { filter ->
-                SingleLinePill(
-                    text = filter.label,
-                    containerColor = if (filter == selected) palette.selectedContainer else palette.surface,
-                    contentColor = if (filter == selected) palette.selectedContent else palette.ink2,
-                    borderColor = if (filter == selected) palette.cinnabar else palette.line,
-                    selected = filter == selected,
-                    role = Role.Tab,
-                    onClick = { onSelect(filter) },
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (hasActiveFilter) "筛选结果 $filteredCount / $allCount" else "共 $allCount 条",
+                    color = palette.ink3,
+                    fontSize = 12.sp,
                 )
+                if (hasActiveFilter) {
+                    Text(
+                        text = "重置",
+                        color = palette.cinnabar,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable(onClick = onResetFilters)
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (showCollapseAll) {
+                    SingleLinePill(
+                        text = if (state.allGroupsCollapsed) "全部展开" else "全部折叠",
+                        containerColor = palette.surface,
+                        contentColor = palette.ink2,
+                        borderColor = palette.line,
+                        onClick = onToggleCollapseAll,
+                    )
+                }
+                val sortLabel = if (state.sortOrder == ArchiveSortOrder.BY_CHAPTER) {
+                    if (state.isPdfOnly) "按页码" else "按章节"
+                } else {
+                    "按时间"
+                }
+                SingleLinePill(
+                    text = sortLabel,
+                    leadingIcon = BanReadIcons.Sort,
+                    containerColor = palette.surface,
+                    contentColor = palette.ink2,
+                    borderColor = palette.lineStrong,
+                    onClick = onToggleSort,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 44.dp),
+        color = palette.surface,
+        shape = RoundedCornerShape(palette.cornerCard),
+        border = BorderStroke(palette.borderWidth, palette.lineStrong),
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 44.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = "搜索",
+                tint = palette.ink3,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "搜索摘录、笔记、伴读、追问…",
+                        color = palette.ink3,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = palette.ink, fontSize = 13.sp),
+                    cursorBrush = SolidColor(palette.cinnabar),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("archive_search_input"),
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "清空搜索",
+                        tint = palette.ink3,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveGroupHeader(
+    group: BookArchiveGroup,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .clip(RoundedCornerShape(palette.cornerButton))
+            .clickable(onClick = onToggle),
+        color = palette.surfaceSubtle,
+        shape = RoundedCornerShape(palette.cornerButton),
+        border = BorderStroke(palette.borderWidth, palette.line),
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 44.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = if (collapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                contentDescription = if (collapsed) "展开分组" else "折叠分组",
+                tint = palette.ink2,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = group.title,
+                color = palette.ink,
+                fontFamily = FontFamily.Serif,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (group.badgeSummary.isNotBlank()) {
+                Text(
+                    text = group.badgeSummary,
+                    color = palette.ink3,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentArchiveCard(
+    accentColor: Color,
+    content: @Composable () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = palette.surface,
+        shape = RoundedCornerShape(palette.cornerCard),
+        border = BorderStroke(palette.borderWidth, palette.line),
+        shadowElevation = palette.cardElevation,
+    ) {
+        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .fillMaxHeight()
+                    .background(accentColor),
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                content()
             }
         }
     }
@@ -747,10 +965,9 @@ private fun AnnotationFilterRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AnnotationCard(
+private fun ArchiveAnnotationCard(
     entry: NoteLogEntry,
-    ordinalLabel: String,
-    chapterLabel: String,
+    locationTag: String?,
     onJump: () -> Unit,
     onCycleColor: () -> Unit,
     onEditNote: () -> Unit,
@@ -759,14 +976,10 @@ private fun AnnotationCard(
     val palette = BanReadTheme.palette
     val isBookmark = AnnotationTokens.isBookmark(entry.colorToken)
     val colorKey = AnnotationTokens.parseColorKey(entry.colorToken)
-    val snippet = anchorSnippet(entry)
-    val chipColor = if (isBookmark) palette.cinnabar else annotationColor(colorKey, palette.isEink)
-    val locationText = if (entry.anchor is ReadingAnchor.PdfPage) {
-        ordinalLabel
-    } else {
-        "$ordinalLabel · $chapterLabel"
-    }
-    BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
+    val snippet = archiveAnchorSnippet(entry)
+    val accent = if (isBookmark) palette.cinnabar else archiveAnnotationColor(colorKey, palette.isEink)
+
+    AccentArchiveCard(accentColor = accent) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -783,47 +996,57 @@ private fun AnnotationCard(
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
-                            .background(chipColor, RoundedCornerShape(999.dp)),
+                            .size(9.dp)
+                            .background(accent, CircleShape),
                     )
                     Text(
-                        text = colorLabelOf(colorKey),
+                        text = archiveColorLabel(colorKey),
                         color = palette.ink2,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                Text(
-                    text = locationText,
-                    color = palette.ink3,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                if (locationTag != null) {
+                    Text(
+                        text = locationTag,
+                        color = palette.ink3,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             Text(
                 text = snippet.ifBlank { if (isBookmark) "整章书签" else "（无原文摘录）" },
                 color = palette.ink,
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
-                maxLines = 3,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
             if (entry.comment.isNotBlank()) {
-                Text(
-                    text = entry.comment,
-                    color = palette.ink2,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Surface(
+                    color = palette.surfaceSubtle,
+                    shape = RoundedCornerShape(palette.shapeSm),
+                ) {
+                    Text(
+                        text = entry.comment,
+                        color = palette.ink2,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                    )
+                }
             }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 SmallAction("直跳原文", onJump)
                 if (!isBookmark) SmallAction("换色", onCycleColor)
@@ -836,9 +1059,9 @@ private fun AnnotationCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ArchiveCard(
+private fun ArchiveCompanionCard(
     item: CompanionArchiveItem,
-    chapterLabel: String?,
+    locationTag: String?,
     canJump: Boolean,
     busy: Boolean,
     onJump: () -> Unit,
@@ -848,10 +1071,10 @@ private fun ArchiveCard(
     val palette = BanReadTheme.palette
     val badge = when {
         item.isDesktopNote -> "桌面置顶笔记"
-        item.isDiagram -> "章节图谱"
+        item.isDiagram -> "伴读图谱"
         else -> "伴读档案"
     }
-    BanReadSurfaceCard(padding = PaddingValues(12.dp)) {
+    AccentArchiveCard(accentColor = palette.pine) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -864,9 +1087,9 @@ private fun ArchiveCard(
                     contentColor = palette.pine,
                     borderColor = palette.pine,
                 )
-                if (chapterLabel != null) {
+                if (locationTag != null) {
                     Text(
-                        text = chapterLabel,
+                        text = locationTag,
                         color = palette.ink3,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -906,16 +1129,151 @@ private fun ArchiveCard(
             }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 SmallAction("直达查看", onJump, enabled = canJump && !busy)
                 SmallAction(
-                    label = if (item.isPinned) "已置顶防清理" else "置顶防清理",
+                    label = if (item.isPinned) "取消置顶" else "置顶防清理",
                     onClick = onTogglePin,
                     enabled = !busy,
                     leadingIcon = BanReadIcons.Pin,
                 )
+                SmallAction("删除", onDelete, danger = true, enabled = !busy)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ArchiveQaThreadCard(
+    thread: CompanionQaThreadSummary,
+    locationTag: String?,
+    expanded: Boolean,
+    loading: Boolean,
+    turns: List<CompanionQaTurn>,
+    canJump: Boolean,
+    busy: Boolean,
+    onToggleExpand: () -> Unit,
+    onJump: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = BanReadTheme.palette
+    AccentArchiveCard(accentColor = palette.indigo) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SingleLinePill(
+                    text = "追问",
+                    containerColor = palette.surfaceSubtle,
+                    contentColor = palette.indigo,
+                    borderColor = palette.indigo,
+                )
+                Text(
+                    text = "${thread.turnCount} 条对话",
+                    color = palette.ink3,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                if (locationTag != null) {
+                    Text(
+                        text = locationTag,
+                        color = palette.ink3,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "收起追问" else "展开追问",
+                    tint = palette.ink3,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = thread.previewTitle.ifBlank { "未命名追问对话" },
+                color = palette.ink,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = if (expanded) 4 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand),
+            )
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = palette.tweenSpec()),
+                exit = shrinkVertically(animationSpec = palette.tweenSpec()),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    when {
+                        loading -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.8.dp,
+                                color = palette.indigo,
+                            )
+                            Text("正在加载对话…", color = palette.ink3, fontSize = 12.sp)
+                        }
+                        turns.isEmpty() -> Text(
+                            text = "暂无详细对话内容",
+                            color = palette.ink3,
+                            fontSize = 12.sp,
+                        )
+                        else -> turns.sortedBy { it.turnIndex }.forEach { turn ->
+                            val isUser = turn.role == "user"
+                            Surface(
+                                color = if (isUser) palette.surfaceSubtle else palette.paper,
+                                shape = RoundedCornerShape(palette.shapeSm),
+                                border = BorderStroke(palette.borderWidth, palette.line),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = if (isUser) "问" else "答",
+                                        color = if (isUser) palette.indigo else palette.pine,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = turn.content.trim(),
+                                        color = palette.ink2,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                SmallAction("直达追问", onJump, enabled = canJump && !busy)
+                SmallAction(if (expanded) "收起" else "展开全文", onToggleExpand)
                 SmallAction("删除", onDelete, danger = true, enabled = !busy)
             }
         }
@@ -936,7 +1294,12 @@ private fun SmallAction(
         danger -> palette.danger
         else -> palette.cinnabar
     }
-    TextButton(onClick = onClick, enabled = enabled) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+    ) {
         if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
@@ -956,18 +1319,23 @@ private fun SmallAction(
 }
 
 @Composable
-private fun EmptyTabCard(title: String, detail: String) {
+private fun EmptyArchiveCard(
+    title: String,
+    detail: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     val palette = BanReadTheme.palette
-    BanReadSurfaceCard(padding = PaddingValues(16.dp)) {
+    BanReadSurfaceCard(padding = PaddingValues(18.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = title,
                 color = palette.ink,
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
@@ -976,6 +1344,9 @@ private fun EmptyTabCard(title: String, detail: String) {
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
             )
+            if (actionLabel != null && onAction != null) {
+                CompactActionButton(label = actionLabel, onClick = onAction)
+            }
         }
     }
 }
@@ -1038,190 +1409,7 @@ private fun NoteEditorDialog(
     )
 }
 
-@Composable
-private fun ChapterOutlineRow(
-    item: ChapterOutlineItem,
-    isCurrent: Boolean,
-    badgeOverride: String? = null,
-    onClick: () -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    val borderColor = when {
-        isCurrent -> palette.cinnabar
-        palette.isEink -> Color.Black
-        else -> palette.line
-    }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        color = if (isCurrent) palette.selectedContainer else palette.surface,
-        shape = RoundedCornerShape(palette.cornerCard),
-        border = BorderStroke(if (isCurrent) 1.5.dp else palette.borderWidth, borderColor),
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = item.ordinal.twoDigit(),
-                color = if (isCurrent) palette.selectedContent else palette.ink3,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                softWrap = false,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    color = palette.ink,
-                    fontSize = 13.5.sp,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.estimatedMinutes > 0 || item.merged) {
-                    Text(
-                        text = buildString {
-                            if (item.estimatedMinutes > 0) append("约 ${item.estimatedMinutes} 分钟")
-                            if (item.merged) {
-                                if (isNotEmpty()) append(" · ")
-                                append("合并节")
-                            }
-                        },
-                        color = palette.ink3,
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-            when {
-                isCurrent -> SingleLinePill(
-                    text = "在读",
-                    containerColor = palette.cinnabar,
-                    contentColor = palette.onAccent,
-                    borderColor = palette.cinnabar,
-                )
-                badgeOverride != null -> SingleLinePill(
-                    text = badgeOverride,
-                    containerColor = palette.pineSoft,
-                    contentColor = palette.pine,
-                    borderColor = palette.pine,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FrontBackCollapsibleSection(
-    items: List<ChapterOutlineItem>,
-    expanded: Boolean,
-    currentOrdinal: app.banread.model.ChapterOrdinal?,
-    onToggle: () -> Unit,
-    onItemClick: (ChapterOutlineItem) -> Unit,
-) {
-    val palette = BanReadTheme.palette
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggle),
-            color = palette.surfaceSubtle,
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(palette.borderWidth, palette.lineStrong),
-            shadowElevation = 0.dp,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "扉页与附录 · ${items.size} 节 [${if (expanded) "收起" else "展开"}]",
-                    color = palette.ink2,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                    contentDescription = if (expanded) "收起" else "展开",
-                    tint = palette.ink2,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(animationSpec = palette.tweenSpec()),
-            exit = shrinkVertically(animationSpec = palette.tweenSpec()),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items.forEach { fb ->
-                    ChapterOutlineRow(
-                        item = fb,
-                        isCurrent = fb.ordinal == currentOrdinal,
-                        badgeOverride = "附录",
-                        onClick = { onItemClick(fb) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun ordinalLabel(outline: app.banread.model.WorkOutline, entry: NoteLogEntry): String {
-    val pdfAnchor = entry.anchor as? ReadingAnchor.PdfPage
-    if (pdfAnchor != null) {
-        return "第 ${pdfAnchor.pageIndex + 1} 页"
-    }
-    val ordinal = entry.anchor.ordinal
-    val all = outline.bodyChapters + outline.notesChapters + outline.frontBackChapters
-    return when {
-        outline.bodyChapters.any { it.ordinal == ordinal } -> "第 ${ordinal.value} 章"
-        outline.notesChapters.any { it.ordinal == ordinal } -> "注释 ${ordinal.twoDigit()}"
-        outline.frontBackChapters.any { it.ordinal == ordinal } -> "附录 ${ordinal.twoDigit()}"
-        all.isEmpty() -> "第 ${ordinal.value} 章"
-        else -> "第 ${ordinal.value} 节"
-    }
-}
-
-private fun chapterTitle(outline: app.banread.model.WorkOutline, entry: NoteLogEntry): String {
-    if (entry.anchor is ReadingAnchor.PdfPage) {
-        return outline.title
-    }
-    val ordinal = entry.anchor.ordinal
-    return (outline.bodyChapters + outline.notesChapters + outline.frontBackChapters)
-        .firstOrNull { it.ordinal == ordinal }
-        ?.title
-        ?: "未命名章节"
-}
-
-private fun anchorSnippet(entry: NoteLogEntry): String = when (val anchor = entry.anchor) {
-    is app.banread.model.ReadingAnchor.BlockOffset -> anchor.snippet
-    is app.banread.model.ReadingAnchor.ReflowCfi -> anchor.textQuote.exact
-    is app.banread.model.ReadingAnchor.PdfPage -> "第 ${anchor.pageIndex + 1} 页"
-}
-
-private fun colorLabelOf(key: String): String = when (key) {
-    "GREEN" -> "竹青"
-    "BLUE" -> "群青"
-    "PINK" -> "胭脂"
-    "PURPLE" -> "丁香"
-    else -> "鹅黄"
-}
-
-private fun annotationColor(key: String, isEink: Boolean): Color = when (key) {
+private fun archiveAnnotationColor(key: String, isEink: Boolean): Color = when (key) {
     "GREEN" -> if (isEink) Color(0xFF4A6B58) else Color(0xFF7FA98F)
     "BLUE" -> if (isEink) Color(0xFF44586F) else Color(0xFF8FA6C2)
     "PINK" -> if (isEink) Color(0xFF6E4A52) else Color(0xFFC79BA4)
@@ -1232,15 +1420,15 @@ private fun annotationColor(key: String, isEink: Boolean): Color = when (key) {
 private fun shareOrCopyMarkdown(context: Context, title: String, markdown: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/markdown"
-        putExtra(Intent.EXTRA_SUBJECT, "《$title》批注")
+        putExtra(Intent.EXTRA_SUBJECT, "《$title》读书档案")
         putExtra(Intent.EXTRA_TEXT, markdown)
     }
-    val chooser = Intent.createChooser(intent, "导出批注").apply {
+    val chooser = Intent.createChooser(intent, "导出读书档案").apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(chooser) }.onFailure {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("批注导出", markdown))
-        android.widget.Toast.makeText(context, "已复制批注 Markdown 到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
+        clipboard.setPrimaryClip(ClipData.newPlainText("读书档案", markdown))
+        android.widget.Toast.makeText(context, "已复制读书档案 Markdown 到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
     }
 }

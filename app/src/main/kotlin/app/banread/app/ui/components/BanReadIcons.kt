@@ -98,6 +98,17 @@ object BanReadIcons {
         moveTo(2.5f, 20f); lineTo(21.5f, 20f)
     }
 
+    val BookArchive: ImageVector = strokeIcon("BookArchive") {
+        moveTo(5f, 4.5f); curveTo(5f, 3.67f, 5.67f, 3f, 6.5f, 3f)
+        lineTo(18.5f, 3f); curveTo(19.05f, 3f, 19.5f, 3.45f, 19.5f, 4f)
+        lineTo(19.5f, 20f); curveTo(19.5f, 20.55f, 19.05f, 21f, 18.5f, 21f)
+        lineTo(6.5f, 21f); curveTo(5.67f, 21f, 5f, 20.33f, 5f, 19.5f); close()
+        moveTo(8.5f, 3f); lineTo(8.5f, 21f)
+        moveTo(11.5f, 8.5f); lineTo(16.5f, 8.5f)
+        moveTo(11.5f, 12.5f); lineTo(16.5f, 12.5f)
+        moveTo(11.5f, 16.5f); lineTo(14.5f, 16.5f)
+    }
+
     val ListBullet: ImageVector = strokeIcon("ListBullet") {
         moveTo(9f, 6f); lineTo(20f, 6f)
         moveTo(9f, 12f); lineTo(20f, 12f)
