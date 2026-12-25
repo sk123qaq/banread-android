@@ -3,10 +3,19 @@
 <p>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white" />
   <img alt="Kotlin & Jetpack Compose" src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" />
-  <img alt="Version 0.1.0" src="https://img.shields.io/badge/Version-0.1.0-A8442F" />
+  <img alt="Version 0.2.0" src="https://img.shields.io/badge/Version-0.2.0-A8442F" />
 </p>
 
 **伴读 BanRead** 是一款面向深度阅读的**本地优先（Local-First）** Android AI 伴读阅读器，兼顾多格式本地书库管理、流式与 PDF 双引擎阅读、自备密钥（BYOK）分学科 AI 伴读，以及多端加密分片同步、桌面网关协同与局域网/离线传书。
+
+---
+
+## 下载安装
+
+前往 [GitHub Releases](https://github.com/sk123qaq/banread-android/releases/latest) 下载最新的签名 APK（`banread-v*-release.apk`）及 `.sha256` 校验文件，在 Android 8.0+ 设备上直接安装即可使用，无需自行配置构建环境。
+
+- 安装包名：`app.banread.app`
+- 导入本地电子书即可离线阅读；如需 AI 伴读，在设置中心填入自己的 API Key（仅本地加密保管）。
 
 ---
 
@@ -15,12 +24,12 @@
 <table>
   <tr>
     <td align="center">
-      <img src="docs/screenshots/01-bookshelf.png" width="240" alt="书架总览（暖纸主题）" /><br />
-      <sub>书架总览（暖纸主题）</sub>
+      <img src="docs/screenshots/01-bookshelf.png" width="240" alt="书架总览（水墨留白主题）" /><br />
+      <sub>书架总览（水墨留白主题）</sub>
     </td>
     <td align="center">
-      <img src="docs/screenshots/02-book-detail.png" width="240" alt="书页详情与目录" /><br />
-      <sub>书页详情与目录</sub>
+      <img src="docs/screenshots/02-book-detail.png" width="240" alt="读书档案与批注聚合" /><br />
+      <sub>读书档案与批注聚合</sub>
     </td>
     <td align="center">
       <img src="docs/screenshots/03-reader-reflow.png" width="240" alt="流式排版阅读" /><br />
@@ -29,16 +38,16 @@
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/screenshots/04-companion-sheet.png" width="240" alt="分学科 AI 伴读抽屉" /><br />
-      <sub>分学科 AI 伴读抽屉</sub>
+      <img src="docs/screenshots/04-companion-sheet.png" width="240" alt="三态 AI 伴读抽屉" /><br />
+      <sub>三态 AI 伴读抽屉</sub>
     </td>
     <td align="center">
-      <img src="docs/screenshots/05-reader-night.png" width="240" alt="夜墨主题与阅读控制栏" /><br />
-      <sub>夜墨主题与阅读控制栏</sub>
+      <img src="docs/screenshots/05-reader-night.png" width="240" alt="八套内置纸色主题切换" /><br />
+      <sub>八套内置纸色主题切换</sub>
     </td>
     <td align="center">
-      <img src="docs/screenshots/06-settings.png" width="240" alt="设置中心（快捷传书、主题切换与同步设置）" /><br />
-      <sub>设置中心（快捷传书、主题切换与同步设置）</sub>
+      <img src="docs/screenshots/06-settings.png" width="240" alt="收发中心与设置（接收、发送与八套主题）" /><br />
+      <sub>收发中心与设置</sub>
     </td>
   </tr>
 </table>
@@ -59,7 +68,7 @@
 - **PDF 固定版式阅读引擎（原生 `PdfRenderer`）**：
   - 支持双击与双指缩放（`1x–5x`）、自动裁白边、夜间反色、页码跳转与本页书签。
   - 支持**框选图问（VLM 视觉问答）**：框选页面任意区域向视觉模型提问并保存为笔记；含文本层的 PDF 支持切换至流式重排阅读。
-- **8 套内置纸色主题**：提供 **素白**、**暖纸**、**水墨留白**（宣纸 + 墨色骨架、朱砂印章色）、**青绿千里**（绢本底 + 石青石绿矿物色）、**夜墨**、**群青夜读**（黛蓝入夜、月白字）、**纯黑（AMOLED）** 与 **墨水屏（高对比无动画）**，支持跟随系统深色模式自动切换。设计稿见 `artifacts/prototypes/shuhua/`。
+- **8 套内置纸色主题**：提供 **素白**、**暖纸**、**水墨留白**（宣纸 + 墨色骨架、朱砂印章色）、**青绿千里**（绢本底 + 石青石绿矿物色）、**夜墨**、**群青夜读**（黛蓝入夜、月白字）、**纯黑（AMOLED）** 与 **墨水屏（高对比无动画）**，支持跟随系统深色模式自动切换。
 
 ### 3. 分学科 AI 伴读（BYOK · 原文证据锚定）
 - **6+1 类阅读视角与工具矩阵**：覆盖 **实用型书、想象文学、历史书、科学与数学、哲学书、社会科学、图册与视觉**，可根据书籍学科元数据自动匹配，也支持随时手动切换视角。
@@ -122,12 +131,6 @@ sdk.dir=/path/to/Android/Sdk
 # 构建 Debug APK（仅用于模拟器验证 / 调试）
 ./gradlew :app:assembleDebug
 
-# 构建签名 Release APK（统一用于真机安装与原地升级，包名 app.banread.app）
+# 构建签名 Release APK（需通过环境变量或 Gradle 属性配置自有签名密钥）
 ./gradlew :app:assembleRelease
 ```
-
-### 真机安装与跨机原地升级约定
-
-- **统一安装 `app-release.apk`（包名 `app.banread.app`）**，不要在真机上混装 `app-debug.apk`（`app.banread.app.debug`）。
-- **`versionCode` 自动递增**：默认取 `git rev-list --count HEAD`（也支持通过环境变量 `BANREAD_VERSION_CODE` 或 `-Pbanread.versionCode=<N>` 覆盖），保证每次合并新代码后构建的 APK 均可覆盖更新。
-- **固定签名配置**（仓库外管理，切勿提交到 Git）：默认读取 `~/.config/banread/signing.properties`（可通过 `BANREAD_SIGNING_PROPS` / `-Pbanread.signingProps` 覆盖），也支持 `BANREAD_KEYSTORE_*` 环境变量或 `banread.keystore.*` Gradle 属性。其中 `storeFile` 写为相对文件名时会自动按 `signing.properties` 所在目录解析，**多台电脑打包时直接将整个 `~/.config/banread/` 目录安全复制过去即可保持同一签名**。
