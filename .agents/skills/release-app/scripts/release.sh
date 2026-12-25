@@ -113,7 +113,7 @@ else
 fi
 
 if [[ -n "${AAPT2}" ]]; then
-  BADGING="$("${AAPT2}" dump badging "${APK_SRC}" | head -n1)"
+  BADGING="$("${AAPT2}" dump badging "${APK_SRC}" | sed -n '1p')"
   echo "==> APK badging: ${BADGING}"
   if ! grep -q "name='app.banread.app'" <<<"${BADGING}"; then
     echo "ERROR: APK package name is not app.banread.app" >&2
